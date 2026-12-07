@@ -5,6 +5,7 @@ import { api, Json } from './api'
 import { ErrorLine } from './ui'
 import { ResourceDetail, ResourceList, ResourceWizard } from './resources'
 import { ActivityPage, Automations, Marketplace, Overview, Plugins, Runtimes, SettingsPage } from './pages'
+import { GettingStarted } from './onboarding'
 import './style.css'
 
 const navigation = [
@@ -22,6 +23,7 @@ function currentPage() { const id = location.hash.slice(1) || 'overview'; return
 function App() {
   const [page, setPage] = useState(currentPage), [data, setData] = useState<Json>({}), [error, setError] = useState(''), [toast, setToast] = useState('')
   const [loading, setLoading] = useState(true), [wizard, setWizard] = useState(false), [detail, setDetail] = useState<Json | null>(null), [filter, setFilter] = useState('')
+  const [wizardDefaults, setWizardDefaults] = useState<Json | undefined>()
   const selected = navigation.find(n => n.id === page)!
   const refresh = useCallback(async () => {
     setError('')
@@ -45,12 +47,15 @@ function App() {
   }, [page])
   const go = (id: string) => { location.hash = id }
   const refreshed = () => { void refresh() }
+  const addHealth = () => { setWizardDefaults({ id: 'host', name: '只读主机健康' }); setWizard(true) }
+  const addResource = () => { setWizardDefaults(undefined); setWizard(true) }
   return <div className="app-shell"><a className="skip-link" href="#main">跳到主要内容</a><aside className="sidebar"><a className="brand" href="#overview"><span className="brand-symbol"><ShieldCheck size={25} /></span><span>MachinePilot<small>本地维护工作台</small></span></a><nav aria-label="主导航">{navigation.map(n => { const Icon = n.icon; return <a key={n.id} href={'#' + n.id} aria-current={page === n.id ? 'page' : undefined}><Icon size={19} /><span>{n.title}<small>{n.en}</small></span></a> })}</nav><div className="sidebar-foot"><span className="local-dot" />仅本机访问<p>策略持久化，权限按资源。<br />没有授权，不替你执行。</p></div></aside><div className="workspace"><div className="topbar"><span><span className="connection-dot" />本地控制台</span><span>127.0.0.1 <ShieldCheck size={14} /></span></div><main id="main"><header className="page-heading"><div><h1>{selected.title}</h1><p>{selected.description}</p></div><button onClick={refreshed} aria-label="刷新数据"><RefreshCw size={16} />刷新</button></header><ErrorLine error={error} />
     {loading && <div className="loading" role="status">正在读取本机策略与运行事实…</div>}
     {!loading && !data.resources && <div className="empty"><h2>无法读取本地平台</h2><p>确认服务已启动，检查上方具体错误，然后刷新。不会用演示数据替代。</p><button onClick={refreshed}>重新读取</button></div>}
     {data.resources && <>
+      {data.resources.length === 0 && ['overview', 'resources'].includes(page) && <GettingStarted plugins={data.plugins} refresh={refreshed} addHealth={addHealth} />}
       {page === 'overview' && <Overview data={data.overview} plugins={data.plugins} resources={data.resources} select={id => { setFilter(id); go('resources') }} activity={() => go('activity')} />}
-      {page === 'resources' && <ResourceList resources={data.resources} filter={filter} open={setDetail} add={() => setWizard(true)} />}
+      {page === 'resources' && <ResourceList resources={data.resources} filter={filter} open={setDetail} add={addResource} />}
       {page === 'automations' && <Automations values={data.automations} refresh={refreshed} open={setDetail} notify={setToast} />}
       {page === 'plugins' && <Plugins plugins={data.plugins} refresh={refreshed} notify={setToast} />}
       {page === 'marketplace' && <Marketplace data={data.marketplace} refresh={refreshed} notify={setToast} />}
@@ -58,7 +63,7 @@ function App() {
       {page === 'activity' && <ActivityPage values={data.activity} refresh={refreshed} notify={setToast} />}
       {page === 'settings' && <SettingsPage data={data.settings} refresh={refreshed} notify={setToast} />}
     </>}
-    </main><footer className="main-footer"><span>MachinePilot / 本地优先</span><span><CircleHelp size={14} />未知状态如实保留；预览不会替代执行验收。</span></footer></div>{wizard && <ResourceWizard plugins={data.plugins ?? []} onClose={() => setWizard(false)} onSaved={refreshed} />}{detail && <ResourceDetail resource={detail} onClose={() => setDetail(null)} refresh={refreshed} notify={setToast} />}{toast && <div className="toast" role="status">{toast}</div>}</div>
+    </main><footer className="main-footer"><span>MachinePilot / 本地优先</span><span><CircleHelp size={14} />未知状态如实保留；预览不会替代执行验收。</span></footer></div>{wizard && <ResourceWizard plugins={data.plugins ?? []} defaults={wizardDefaults} onClose={() => setWizard(false)} onSaved={() => { setFilter(''); go('resources'); refreshed() }} />}{detail && <ResourceDetail resource={detail} onClose={() => setDetail(null)} refresh={refreshed} notify={setToast} />}{toast && <div className="toast" role="status">{toast}</div>}</div>
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)

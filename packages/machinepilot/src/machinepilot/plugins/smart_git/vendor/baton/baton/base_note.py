@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The base a writer ran on, and the facts the base note (bin/partials/base-note.md) states (#412).
 
 Evidence is {"sha": origin/main or "", "fetch": "fetched" | "failed" | "tick"}, taken right before a writer

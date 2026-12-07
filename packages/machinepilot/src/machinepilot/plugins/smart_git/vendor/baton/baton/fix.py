@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Fix runs for the bash runner (migration slice 4b, #275): `fix_pr`, `cursor_fix` and
 `verify_with_fixes` of run.sh.
 

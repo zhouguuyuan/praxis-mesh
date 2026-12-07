@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The dev run for one issue (migration slice 4e, #284): the issue item of run.sh.
 
 Spec review first when the issue has no agreed plan, then a vendor implements it in a worktree,

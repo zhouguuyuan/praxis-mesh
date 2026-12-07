@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Typed TOML contract for runner initialization (#288).
 
 Loading and validation only: no environment mutation, subprocesses, directory creation,

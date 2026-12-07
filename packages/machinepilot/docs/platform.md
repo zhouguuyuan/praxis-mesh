@@ -1,5 +1,32 @@
 # 平台使用与扩展 SDK
 
+[返回 README](../README.md) · [成熟引擎与迁移](legacy.md) · [贡献指南](../CONTRIBUTING.md)
+
+## 安装部署与常见问题
+
+新安装先按 [README 快速开始](../README.md#快速开始)使用专用虚拟环境和隔离 `--home`。不要先迁移、安装 systemd 服务或配置模型。`examples/resources/host-health.yaml` 可直接登记；CLI 与 Web 必须指向同一 `--home` 才共享资源。
+
+| 现象 | 下一步 |
+| --- | --- |
+| `mach` 不存在 | 源码安装后使用 `.venv/bin/mach`，或先激活专用虚拟环境；不用 sudo pip |
+| 界面打开但资源不可执行 | 插件启用、资源启用是两步；检查活动结果、缺失命令和沙箱，不把 Web 可访问当成执行验收 |
+| `bwrap` 不存在 | 安装发行版的 bubblewrap；例如 Debian/Ubuntu 的 `sudo apt install bubblewrap`，由用户自行确认系统包安装 |
+| 系统拒绝创建 namespace | 使用支持非特权 bwrap 的运行环境，检查发行版/AppArmor/容器限制；不关闭安全机制或退回无隔离执行 |
+| 端口已占用 | 换一个未占用的回环端口，并在浏览器访问该端口；不要停止不相关服务 |
+| 资源已存在 | 检查当前 `--home`，不要重复 `create`；编辑使用带 revision 的 `save` |
+| 旧预览失效 | 配置、插件/Runtime 或对象身份已变；重新预览再明确执行 |
+| 没有模型或不想付费 | 只读健康、确定性规则不要求模型；不要在 Runtime 中填假凭据来通过检查 |
+
+确认要接管默认用户布局的 Web 后，再运行以下命令；这是显式部署，不属于隔离演示：
+
+```bash
+mach console install
+mach console status
+mach console rollback
+```
+
+安装只管理 Web unit 和部署回退点，不自动启用新业务 timer。已有部署、Clean/Git 策略与恢复语义见[成熟引擎说明](legacy.md)。不要给隔离测试配置执行真实用户服务安装。
+
 ## 先跑一条只读路径
 
 在安装 `platform` extras 后，保存 `host.yaml`：
@@ -107,7 +134,9 @@ MicroAgent 支持有界多轮，只开放 list_directory/stat_file/read_file/sea
 
 Claude CLI 使用 no-tools/strict MCP/safe-mode/dontAsk 并校验成功与 permission_denials；Codex 使用 exec JSONL/read-only/ephemeral；OpenCode 使用 run JSON 与全部工具 deny；External 使用单 JSON stdin/stdout。后三者没有统一的原生 max_turns，界面如实展示能力限制。平台 `provider` 映射目前只由 MicroAgent 消费；CLI/External 配置顶层 provider 会在保存时明确拒绝，避免静默改用默认服务。CLI 使用其自身认证与明确 model；External 通过请求 model 接收选择，Runtime 扩展则使用其 config 的 endpoint/model/凭据引用。未安装命令、不兼容协议或认证失败会阻断，不静默放权/换 provider。CLI Harness 不挂载受管资源目录，只看到明确提供的上下文；需要受控文件工具时使用 MicroAgent。真实模型验证会消耗额度，不能为验证接通擅自调用。
 
-本机对外 HTTP(S) 使用既有 `127.0.0.1:7890` 代理，回环本地 provider 直连。远程执行主机需按其网络契约配置，不能把本机回环代理当远端可用地址。
+### 网络与代理
+
+当前部分联网适配沿用 `127.0.0.1:7890` 本地代理约定（例如项目依赖联网更新及 MicroAgent 的部分外部 provider 路径），这不是所有 Linux 用户默认都有的网络条件。平台不会替你安装或启动代理；没有相应代理时不要启用依赖该约定的联网任务。只读健康示例不联网，本地 provider 的回环连接直连。外部 CLI 使用其自身网络配置；远程执行主机不能把本机回环代理当远端可用地址。通用可配置代理尚未覆盖所有适配器，不能把设置一个环境变量宣称为全平台已支持。
 
 ## 三类扩展 SDK
 

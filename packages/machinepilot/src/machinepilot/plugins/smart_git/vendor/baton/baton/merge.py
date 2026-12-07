@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Merge, or hand a reviewed PR to the owner (migration slice 4c, #280): `merge_or_handoff`,
 `ci_green`, `ci_fix_round`, `finish_merged_task` and `remove_worktree` of run.sh.
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,6 +9,16 @@ description = "本地优先、插件化的 AI-native 电脑维护平台"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
+license = "MIT AND Apache-2.0 AND ISC AND 0BSD"
+license-files = ["LICENSE", "THIRD_PARTY.md", "licenses/*.txt", "src/machinepilot/plugins/smart_git/vendor/baton/LICENSE", "src/machinepilot/plugins/smart_git/vendor/baton/NOTICE"]
+keywords = ["local-first", "automation", "maintenance", "plugins"]
+classifiers = ["Development Status :: 3 - Alpha", "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+
+[project.urls]
+Homepage = "https://github.com/zhouguuyuan/MachinePilot"
+Documentation = "https://github.com/zhouguuyuan/MachinePilot/blob/main/docs/platform.md"
+Issues = "https://github.com/zhouguuyuan/MachinePilot/issues"
+Source = "https://github.com/zhouguuyuan/MachinePilot"
 
 [project.optional-dependencies]
 platform = [
@@ -26,6 +36,9 @@ machinepilot = "machinepilot.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 exclude = ["*.__pycache__", "*.tests", "*.tests.*"]
+
+[tool.setuptools.data-files]
+"share/machinepilot/examples" = ["examples/resources/host-health.yaml"]
 
 [tool.setuptools.package-data]
 "machinepilot" = ["static/index.html", "static/assets/*", "marketplace/index.json", "marketplace/examples/**/*"]

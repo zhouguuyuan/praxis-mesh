@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The review loop for the bash runner (migration slice 4c, #280): `run_review`,
 `review_loop` and the review context of run.sh.
 

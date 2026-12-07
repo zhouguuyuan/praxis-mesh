@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """A fresh start after the owner closes an issue's PR (#303, parts 2 and 3 of #155).
 
 Baton never closes a PR, so a closed, unmerged PR of an issue is the owner rejecting that work.

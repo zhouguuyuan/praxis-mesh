@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The spec review loop for the bash runner (migration slice 4d, #282): `spec_loop` and its
 helpers of run.sh.
 

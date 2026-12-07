@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """One agent run, any vendor, start to settled (phase 4 prerequisite, #276): the body of
 roles.sh's agent_run.
 

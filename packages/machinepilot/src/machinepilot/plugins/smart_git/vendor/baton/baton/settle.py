@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """How an agent run ends, for the bash runner (migration slice 4a, #273): the run count,
 the quota snapshot, the cooldown file, runner.log and Telegram, and the quota probe.
 

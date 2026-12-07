@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The scan for the bash runner (migration slice 4d, #282): `scan_area` and `file_scan`
 of run.sh.
 

@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """GitHub PR helpers for the bash runner (migration slice 3a, #263).
 
 Each command reads the PR through `gh` (its own auth, `-R GH_REPO`) with the same

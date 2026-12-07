@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Each watched repository's nightly hook on its origin/main: python -m baton.nightly.
 
 For checks CI doesn't run (such as a Playwright suite), so a merged change is run again every

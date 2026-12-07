@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The intake decision point (#238, ADR 0009), in observation mode.
 
 dev.run asks the advisor for a task profile when it picks an issue up and again once the spec is

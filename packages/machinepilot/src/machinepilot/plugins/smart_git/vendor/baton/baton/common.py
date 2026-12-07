@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """What every vendor adapter shares: the CLI process, its stream-json log, git."""
 import json
 import os

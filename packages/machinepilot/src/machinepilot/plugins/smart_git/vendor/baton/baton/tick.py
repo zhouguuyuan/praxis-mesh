@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """The tick and the entry point (migration slice 4e, #284): the control flow of python -m baton.
 
 The Python bootstrap loads typed TOML and prepares one Session for scheduled/manual

@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Claude Code (`claude -p`). Read-only and GitHub access come from the settings file
 and guard.sh (a PreToolUse hook that reads BATON_AGENT_*), not from this adapter."""
 import json

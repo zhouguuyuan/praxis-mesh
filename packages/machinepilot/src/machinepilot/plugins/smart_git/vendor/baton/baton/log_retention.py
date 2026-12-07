@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Retention of the `logs/` tree (#599), run by `tick.housekeeping` under its lock.
 
 - `runner-YYYY-MM-DD.log`: compressed from the day before yesterday on, deleted after 90 days.

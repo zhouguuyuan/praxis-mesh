@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 # PreToolUse hook for the unattended agents. Reads the tool call as JSON on
 # stdin; prints a "deny" decision for anything that could deploy, tag, touch
 # infrastructure, read secrets or leave the agent's worktree. Silence means

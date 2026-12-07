@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """What git runs on the runner's behalf: a repository's config and hooks.
 
 The runner runs git in a worktree after an agent worked there (status, commit checks, push),

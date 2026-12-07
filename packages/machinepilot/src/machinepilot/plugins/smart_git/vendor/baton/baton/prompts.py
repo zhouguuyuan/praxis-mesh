@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Prompt templates: replace {{KEY}} placeholders.
 
     python -m baton.prompts TEMPLATE KEY VALUE [KEY VALUE ...]

@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """One-off move of a single-repository runner's files into one repository's directories (#327).
 
     python -m baton.migrate OWNER/NAME --clone OLD_CLONE

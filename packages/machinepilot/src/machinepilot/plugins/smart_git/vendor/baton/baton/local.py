@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """本机部署的限制：复用 Baton 状态、Claude 原生沙箱和现有 guard。"""
 import json
 import math

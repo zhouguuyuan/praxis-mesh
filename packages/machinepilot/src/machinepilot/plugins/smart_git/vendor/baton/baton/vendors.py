@@ -1,3 +1,4 @@
+# Modified for MachinePilot (2026): local maintenance and platform integration; see THIRD_PARTY.md.
 """Vendor selection and PR provenance for the bash runner.
 
 A pick only reads the quota module's status-tagged readings (ADR 0015); it never probes.

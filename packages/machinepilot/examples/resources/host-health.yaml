@@ -1,0 +1,12 @@
+# 只读、手动、无 AI 的首次使用示例；登记不会启用资源。
+id: host
+name: 只读主机健康
+plugin: smart-health
+enabled: false
+policy:
+  consecutive_samples: 3
+permissions: {}
+schedule:
+  owner: manual
+  trigger: manual
+runtimes: {}

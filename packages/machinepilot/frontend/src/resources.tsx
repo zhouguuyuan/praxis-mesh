@@ -7,9 +7,9 @@ export const names: Record<string, string> = { 'smart-clean': '智能清理', 's
 export const permissionNames: Record<string, string> = { read_content: '读取文件正文', write: '修改授权路径', trash: '可恢复隔离', archive: '版本化归档', permanent_delete: '永久删除', ai: '调用 AI', network: '网络访问', backup: '写入备份仓库', restore: '恢复或撤销', service_restart: '启动 / 停止 / 重启指定服务', dependency_update: '更新依赖声明与锁文件', git_commit: 'Git 提交', git_merge: 'Git 合并', git_push: 'Git Push', deploy: '部署' }
 const initial = { id: '', name: '', plugin: 'smart-health', path: null, enabled: false, policy: {}, permissions: { read_paths: [], write_paths: [] }, schedule: { owner: 'manual', trigger: 'manual', interval_seconds: 3600, timeout_seconds: 600, timezone: 'local', coalesce: true, debounce_seconds: 3 }, runtimes: {} }
 
-export function ResourceWizard({ plugins, onClose, onSaved }: { plugins: Json[], onClose: () => void, onSaved: () => void }) {
+export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugins: Json[], onClose: () => void, onSaved: () => void, defaults?: Json }) {
   const [step, setStep] = useState(0)
-  const [draft, setDraft] = useState<Json>(structuredClone(initial))
+  const [draft, setDraft] = useState<Json>(() => ({ ...structuredClone(initial), ...structuredClone(defaults ?? {}) }))
   const [policy, setPolicy] = useState('{}')
   const [paths, setPaths] = useState('{"read_paths": [], "write_paths": []}')
   const [runtimes, setRuntimes] = useState<Json>({ runtimes: {} })
