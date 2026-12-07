@@ -28,8 +28,13 @@ export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugin
   useEffect(() => { void choose('smart-health') }, [])
   function next() {
     try {
-      if (!draft.id || !draft.name) throw new Error('填写资源标识和名称')
-      setDraft({ ...draft, policy: JSON.parse(policy), permissions: { ...draft.permissions, ...JSON.parse(paths) } })
+      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(draft.id)) throw new Error('资源标识须以小写字母开头，仅含小写字母、数字、下划线或连字符，最多 64 字符')
+      if (!draft.name.trim() || draft.name.length > 160) throw new Error('名称不能为空，且最多 160 字符')
+      if (draft.path && !draft.path.startsWith('/')) throw new Error('资源路径须为绝对路径；主机健康可留空')
+      const parsedPolicy = JSON.parse(policy), parsedPaths = JSON.parse(paths)
+      if (!parsedPolicy || typeof parsedPolicy !== 'object' || Array.isArray(parsedPolicy)) throw new Error('持久策略须为 JSON 对象，不能是数组或 null')
+      if (!parsedPaths || typeof parsedPaths !== 'object' || Array.isArray(parsedPaths)) throw new Error('附加授权路径须为 JSON 对象')
+      setDraft({ ...draft, policy: parsedPolicy, permissions: { ...draft.permissions, ...parsedPaths } })
       setError(''); setStep(step + 1)
     } catch (e) { setError((e as Error).message) }
   }
@@ -64,7 +69,7 @@ export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugin
   </Modal>
 }
 
-export function ResourceDetail({ resource, onClose, refresh, notify }: { resource: Json, onClose: () => void, refresh: () => void, notify: (s: string) => void }) {
+export function ResourceDetail({ resource, onClose, refresh, notify }: { resource: Json, onClose: () => void, refresh: () => Promise<void>, notify: (s: string) => void }) {
   const [tab, setTab] = useState('strategy')
   const [plan, setPlan] = useState<Json | null>(null)
   const [output, setOutput] = useState<unknown>(resource.latest ?? null)
@@ -85,7 +90,7 @@ export function ResourceDetail({ resource, onClose, refresh, notify }: { resourc
         const value = JSON.parse(configuration)
         for (const key of ['origin', 'editable', 'isolation', 'latest']) delete value[key]
         result = await api(resourceUrl(resource.id, 'save'), { resource: value, revision: resource.revision })
-        setPlan(null); notify('配置已保存；旧计划已失效'); refresh(); onClose()
+        setPlan(null); notify('配置已保存；旧计划已失效'); await refresh(); onClose()
       } else if (kind === 'register-proposal') {
         if (proposalTarget === null || !proposalId) throw new Error('选择提案并填写新资源标识')
         result = await api(resourceUrl(resource.id, 'proposal/' + proposalTarget), { id: proposalId, name: proposalId, policy: JSON.parse(proposalPolicy) })
@@ -102,15 +107,18 @@ export function ResourceDetail({ resource, onClose, refresh, notify }: { resourc
       } else if (kind === 'enabled') {
         result = await api(resourceUrl(resource.id, 'enabled'), { enabled: !resource.enabled, revision: resource.revision })
         if (result.status === 'blocked' || result.status === 'failed') throw new Error(pretty(result))
-        notify(resource.enabled ? '资源已暂停' : '资源已启用'); refresh(); onClose()
+        notify(resource.enabled ? '资源已暂停' : '资源已启用'); await refresh(); onClose()
       } else {
         if (kind === 'run' && (!plan || !['ready', 'unchanged'].includes(plan.status))) throw new Error('先预览并核对当前动作')
         result = await api(resourceUrl(resource.id, kind), kind === 'run' ? { action, preview_id: plan?.preview_id } : { action })
-        if (kind === 'plan') setPlan(result)
-        if (kind === 'run') { setRunId(result.run_id); notify('任务已入队：' + result.run_id); refresh() }
+        if (kind === 'plan') { setPlan(result); setRunId('') }
+        if (kind === 'run') { setPlan(null); setRunId(result.run_id); notify('任务已入队：' + result.run_id); refresh() }
       }
       setOutput(result); setTab('output')
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    } catch (e) {
+      if (kind === 'run') setPlan(null)
+      setError((e as Error).message)
+    } finally { setBusy(false) }
   }
   return <Modal title={resource.name ?? resource.id} open onClose={onClose} wide><div className="detail-summary"><Status value={resource.enabled ? 'enabled' : 'disabled'} /><span>{names[resource.plugin] ?? resource.plugin}</span><span>{native ? '现役引擎 / systemd owner' : '独立资源 worker'}</span></div><p className="path">{resource.path ?? '主机级资源'}</p><ErrorLine error={error} />
     <div className="toolbar"><button disabled={busy} onClick={() => void perform('discover')}><Search size={16} />探测</button><button disabled={busy} onClick={() => void perform('plan')}><FileSearch size={16} />预览</button><button className="primary" disabled={busy || !resource.enabled || !plan || !['ready', 'unchanged'].includes(plan.status)} onClick={() => void perform('run')}><Play size={16} />执行此计划</button>{(!native || resource.id.startsWith('clean:')) && <button disabled={busy} onClick={() => void perform('enabled')}><Pause size={16} />{resource.enabled ? '暂停资源' : '启用资源'}</button>}</div>

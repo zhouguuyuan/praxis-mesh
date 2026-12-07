@@ -46,7 +46,7 @@ function App() {
     return () => clearInterval(id)
   }, [page])
   const go = (id: string) => { location.hash = id }
-  const refreshed = () => { void refresh() }
+  const refreshed = () => refresh()
   const addHealth = () => { setWizardDefaults({ id: 'host', name: '只读主机健康' }); setWizard(true) }
   const addResource = () => { setWizardDefaults(undefined); setWizard(true) }
   return <div className="app-shell"><a className="skip-link" href="#main">跳到主要内容</a><aside className="sidebar"><a className="brand" href="#overview"><span className="brand-symbol"><ShieldCheck size={25} /></span><span>MachinePilot<small>本地维护工作台</small></span></a><nav aria-label="主导航">{navigation.map(n => { const Icon = n.icon; return <a key={n.id} href={'#' + n.id} aria-current={page === n.id ? 'page' : undefined}><Icon size={19} /><span>{n.title}<small>{n.en}</small></span></a> })}</nav><div className="sidebar-foot"><span className="local-dot" />仅本机访问<p>策略持久化，权限按资源。<br />没有授权，不替你执行。</p></div></aside><div className="workspace"><div className="topbar"><span><span className="connection-dot" />本地控制台</span><span>127.0.0.1 <ShieldCheck size={14} /></span></div><main id="main"><header className="page-heading"><div><h1>{selected.title}</h1><p>{selected.description}</p></div><button onClick={refreshed} aria-label="刷新数据"><RefreshCw size={16} />刷新</button></header><ErrorLine error={error} />
