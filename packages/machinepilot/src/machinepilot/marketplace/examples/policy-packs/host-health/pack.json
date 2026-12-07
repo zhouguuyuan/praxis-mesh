@@ -1,0 +1,1 @@
+{"resources":[{"id":"host-health","plugin":"smart-health","name":"主机健康基线","path":null,"policy":{"cpu_percent":95,"memory_percent":90,"disk_percent":90,"consecutive_samples":3,"diagnose":false},"schedule":{"owner":"daemon","trigger":"interval","interval_seconds":30}}]}

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "开发工作空间",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "max_depth": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 3
+    },
+    "max_directories": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 5000
+    },
+    "max_entries": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000,
+      "default": 20000
+    },
+    "scan_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 60,
+      "default": 10
+    },
+    "inactive_days": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 30
+    },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        ".git",
+        "node_modules",
+        ".venv",
+        "__pycache__"
+      ]
+    },
+    "agent_state_paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "ports": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "required": []
+}

@@ -1,0 +1,1 @@
+{"type":"object","properties":{"base_url":{"type":"string"},"model":{"type":"string"},"api_key_env":{"type":"string"}},"required":["base_url","model"],"additionalProperties":false}

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "文件生命周期",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "retention_days": {
+      "type": "number",
+      "minimum": 0,
+      "default": 14
+    },
+    "include": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "**"
+      ]
+    },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "max_entries": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "default": 100000
+    },
+    "max_files": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 10000
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 536870912
+    },
+    "scan_seconds": {
+      "type": "number",
+      "minimum": 0.01,
+      "default": 10
+    },
+    "mode": {
+      "enum": [
+        "trash",
+        "archive"
+      ],
+      "default": "trash"
+    },
+    "archive_directory": {
+      "type": "string"
+    },
+    "drift_review": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "required": []
+}

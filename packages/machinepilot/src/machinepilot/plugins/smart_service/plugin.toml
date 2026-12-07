@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-service"
+name = "长期服务"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "健康检查、状态调和与预授权恢复"
+resource_types = ["service"]
+permissions = ["service_restart", "network", "ai"]
+dependencies = ["systemctl"]
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

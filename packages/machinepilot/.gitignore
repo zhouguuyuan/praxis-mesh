@@ -1,0 +1,32 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.work/
+build/
+dist/
+*.egg-info/
+.env
+.env.*
+!.env.example
+*.local.json
+
+# 本机工具配置、依赖和浏览器测试产物
+.claude/
+.omc/
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+playwright-report/
+test-results/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 运行状态、日志与凭据不进入源码仓库
+*.log
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key

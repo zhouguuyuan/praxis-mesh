@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "版本化备份",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "repository": {
+      "type": "string"
+    },
+    "password_env": {
+      "type": "string"
+    },
+    "password_file": {
+      "type": "string"
+    },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "keep_daily": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 7
+    },
+    "keep_weekly": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 4
+    },
+    "keep_monthly": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 6
+    },
+    "database_mode": {
+      "enum": [
+        "refuse",
+        "sqlite-online",
+        "quiescent"
+      ],
+      "default": "refuse"
+    },
+    "database_quiescent": {
+      "type": "boolean",
+      "default": false
+    },
+    "snapshot_id": {"type": "string", "pattern": "^[a-f0-9]{8,64}$"},
+    "restore_directory": {
+      "type": "string"
+    },
+    "backend": {
+      "enum": [
+        "restic"
+      ],
+      "default": "restic"
+    }
+  },
+  "required": [
+    "repository"
+  ]
+}

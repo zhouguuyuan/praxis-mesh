@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "文件整理",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "rules": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "name_prefix": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "pattern",
+          "destination"
+        ]
+      }
+    },
+    "max_files": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1000
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 536870912
+    },
+    "max_entries": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 10000},
+    "scan_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 120, "default": 10},
+    "recursive": {
+      "type": "boolean",
+      "default": false
+    },
+    "classify_unknown": {
+      "type": "boolean",
+      "default": false
+    },
+    "include_hidden": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": []
+}

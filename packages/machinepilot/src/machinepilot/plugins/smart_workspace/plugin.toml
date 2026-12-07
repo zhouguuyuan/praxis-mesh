@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-workspace"
+name = "开发工作空间"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "项目、环境、worktree、端口与未完成状态关联"
+resource_types = ["workspace"]
+permissions = []
+dependencies = ["git"]
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

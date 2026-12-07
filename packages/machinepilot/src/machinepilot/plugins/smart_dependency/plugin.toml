@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-dependency"
+name = "依赖与更新"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "只读版本检查、隔离验证和授权锁文件应用"
+resource_types = ["project"]
+permissions = ["dependency_update", "network"]
+dependencies = []
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "T-C Registry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "policies"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1024,
+      "maximum": 65535
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "directory",
+              "claude_sessions",
+              "claude_outputs",
+              "package_cache",
+              "legacy_gc",
+              "system"
+            ]
+          },
+          "root": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "retention_days": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "interval_hours": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "min_keep": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "patterns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pinned_sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "layout": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "calendar": {
+            "type": "string",
+            "enum": [
+              "daily-0330",
+              "six-hourly-17"
+            ]
+          },
+          "one_shot": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+include machinepilot.py mach.py THIRD_PARTY.md
+recursive-include examples *.py
+graft docs
+graft src/machinepilot/plugins
+graft src/machinepilot/static
+graft src/machinepilot/marketplace
+include frontend/package.json frontend/package-lock.json frontend/tsconfig.json frontend/vite.config.ts frontend/index.html
+recursive-include frontend/src *.ts *.tsx *.css
+global-exclude __pycache__ *.py[cod]

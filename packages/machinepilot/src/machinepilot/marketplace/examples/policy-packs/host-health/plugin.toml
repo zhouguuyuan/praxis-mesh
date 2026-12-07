@@ -1,0 +1,9 @@
+[plugin]
+id = "smart-host-health-pack"
+name = "保守主机健康策略包"
+version = "1.0.0"
+api_version = 1
+type = "policy-pack"
+description = "数据示例：主机持续阈值，不含 AI、网络、写入许可或自动启用。"
+permissions = []
+license = "MIT"

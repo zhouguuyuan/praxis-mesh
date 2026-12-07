@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "machinepilot"
+version = "0.3.0"
+description = "本地优先、插件化的 AI-native 电脑维护平台"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+platform = [
+  "fastapi==0.165.2", "uvicorn==0.55.0", "pydantic==2.14.4",
+  "APScheduler==3.11.3", "psutil==7.2.2", "watchdog==6.0.0",
+  "PyYAML==6.0.4", "jsonschema==4.26.0", "httpx==0.29.0",
+]
+models = ["anthropic==2.17.0", "openai==3.65.0"]
+dev = ["pytest==9.2.0", "build>=1.2,<2"]
+
+[project.scripts]
+mach = "machinepilot.cli:main"
+machinepilot = "machinepilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+exclude = ["*.__pycache__", "*.tests", "*.tests.*"]
+
+[tool.setuptools.package-data]
+"machinepilot" = ["static/index.html", "static/assets/*", "marketplace/index.json", "marketplace/examples/**/*"]
+"*" = ["*.html", "*.md", "*.json", "*.toml", "*.sh", "*.patch", "LICENSE", "NOTICE", "*.txt", "baton"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

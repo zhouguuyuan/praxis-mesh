@@ -1,0 +1,140 @@
+"""Prompt templates: replace {{KEY}} placeholders.
+
+    python -m baton.prompts TEMPLATE KEY VALUE [KEY VALUE ...]
+
+The CLI fills adapter wording for the existing spec reviser template names.
+
+The templates name no repository (#326). Shared rules live in `partials/NAME.md` next to the
+templates; a `{{> NAME}}` line of the selected template (and only of it) is replaced by that
+file first, its lines indented like the marker. A writer or reviewer run passes BASE_FACTS and gets
+`partials/base-note.md` even when its template has no line for it. The watched repository fills in first, from its
+configuration: a same-named template in `repo.prompt_dir` replaces the shipped one (the spec
+revisers share one shipped template but keep their own names; see render_reviser),
+{{REPO_NOTES}} takes `repo.prompt_notes` for this template (its line goes when there are none),
+then {{OWNER}}, {{GH_REPO}}, {{CI_COMMAND}} and {{E2E_HOOK}}. The caller's keys follow, one after another in
+the order given, as the bash render did. Configuration is trusted and goes first, so text the
+caller passes in (an issue, a review) is never expanded as a placeholder of the repository's.
+"""
+import re
+import sys
+from pathlib import Path
+
+from . import agents, checks, session
+
+PARTIAL_LINE = re.compile(r"^([ \t]*)\{\{>[ \t]*([A-Za-z0-9_-]+)[ \t]*\}\}[ \t]*$", re.M)
+SPEC_REVISER_TEMPLATE = "spec-prompt.md"
+SHELL_SLOT = re.compile(r"^([ \t]*)\{\{SHELL_GUIDANCE\}\}[ \t]*$", re.M)
+SPEC_SHELL_LINE = re.compile(r"^([ \t]*\d+\.[ \t]+)\{\{SPEC_SHELL_RULES\}\}[ \t]*$", re.M)
+SPEC_SHELL_STANDALONE = re.compile(r"^([ \t]*)\{\{SPEC_SHELL_RULES\}\}[ \t]*$", re.M)
+SPEC_SHELL_INLINE = re.compile(r"^([ \t]*)(.*?)\{\{SPEC_SHELL_RULES\}\}(.*)$", re.M)
+PLAIN_SHELL ="Shell commands: keep them simple, one command per call."
+NOTES_LINE =re.compile(r"^[ \t]*\{\{REPO_NOTES\}\}[ \t]*\n?", re.M)
+READING_GUIDANCE = """\nRead narrowly: locate symbols with rg -n or git grep, then read the relevant line ranges and callers. Use rg -l when only filenames are needed. Keep exploratory output to about 100 lines per call; narrow a query that exceeds it and inspect every relevant match. Expand to a whole file or repository-wide search when needed to establish correctness. In follow-up rounds, start with the changed points and diff; reuse facts in the supplied context after checking they still hold.\n"""
+
+
+def name_of(template):
+    """dev-prompt.md -> dev, codex-spec-prompt.md -> codex-spec."""
+    return Path(template).name.removesuffix(".md").removesuffix("-prompt")
+
+
+def expand_partials(text, shipped, repo):
+    """TEXT with each `{{> name}}` line replaced by the partial `name.md`: the repository's
+    `prompt_dir/partials/` first, then the shipped SHIPPED directories. Partials do not include
+    partials, and an unknown one is an error."""
+    def partial(match):
+        indent, name = match[1], match[2]
+        for directory in ((repo.prompt_dir / "partials",) if repo.prompt_dir is not None else ()) + shipped:
+            if (directory / f"{name}.md").is_file():
+                found = (directory / f"{name}.md").read_text().rstrip("\n")
+                return "\n".join(indent + line if line else line for line in found.split("\n"))
+        raise ValueError(f"unknown prompt partial {name!r}")
+    return PARTIAL_LINE.sub(partial, text)
+
+
+def shell_guidance(text, adapter):
+    """TEXT with the trusted shell guidance slots resolved for ADAPTER: `{{SHELL_GUIDANCE}}` and the
+    spec reviser's numbered `{{SPEC_SHELL_RULES}}` line. An adapter that sets SHELL_PARTIAL gets a
+    heading and a `{{> shell-denials}}` line of its own (expanded afterwards); the others get plain
+    guidance, and the reviser keeps its adapter text. This runs on the template source, before the
+    caller's values are filled in, so caller text that looks like a slot stays literal."""
+    claude = bool(getattr(adapter, "SHELL_PARTIAL", False))
+
+    def slot(match):
+        indent = match[1]
+        return f"{indent}Shell commands:\n{indent}{{{{> shell-denials}}}}" if claude else indent + PLAIN_SHELL
+    text = SHELL_SLOT.sub(slot, text)
+    if claude:
+        text = SPEC_SHELL_LINE.sub(lambda m: f"{m[1]}Shell commands:\n{' ' * len(m[1])}{{{{> shell-denials}}}}", text)
+        text = SPEC_SHELL_STANDALONE.sub(lambda m: f"{m[1]}{{{{> shell-denials}}}}", text)
+        text = SPEC_SHELL_INLINE.sub(inline, text)
+    return text
+
+
+def inline(match):
+    """A line with other text around the placeholder: that text, then the partial on its own line.
+    Every placeholder on the line is resolved, so the text after one is handled the same way."""
+    indent, before, after = match[1], match[2].rstrip(), match[3].strip()
+    head = f"{indent}{before}\n" if before else ""
+    tail = "\n" + SPEC_SHELL_INLINE.sub(inline, indent + after) if after else ""
+    return f"{head}{indent}{{{{> shell-denials}}}}{tail}"
+
+
+def render(template, pairs, env=None, shipped_name=None, adapter=None):
+    """TEMPLATE's name picks the repository override and notes. Without an override the file
+    SHIPPED_NAME next to TEMPLATE is read, when given, instead of TEMPLATE itself. ADAPTER (a
+    registered adapter module) selects the shell guidance of the templates that have a slot."""
+    repo = session.resolve(env).repo
+    template = Path(template)
+    source = template.with_name(shipped_name) if shipped_name else template
+    shipped = (source.parent / "partials", source.resolve().parent / "partials")
+    if repo.prompt_dir is not None and (repo.prompt_dir / template.name).is_file():
+        source = repo.prompt_dir / template.name
+    given = dict(pairs)
+    text = shell_guidance(source.read_text().rstrip("\n"), adapter)
+    if "BASE_FACTS" in given and not any(match[2] == "base-note" for match in PARTIAL_LINE.finditer(text)):
+        text += "\n\n{{> base-note}}"   # an override without the line still gets the rule and the facts
+    text = expand_partials(text, shipped, repo)
+    notes = dict(repo.prompt_notes).get(name_of(template), "").strip()
+    text = text.replace("{{REPO_NOTES}}", notes) if notes else NOTES_LINE.sub("", text)
+    base = given.get("BASE", repo.base_ref)
+    for key, value in (("OWNER", repo.owner), ("GH_REPO", given.get("GH_REPO", repo.gh_repo)),
+                       ("READING_GUIDANCE", READING_GUIDANCE.strip()),
+                       ("CHECKS_HEADING", checks.HEADING),
+                       ("CI_COMMAND", repo.ci_command.replace("{base}", base)),
+                       ("E2E_HOOK", str(repo.e2e_hook or ""))):
+        text = text.replace("{{" + key + "}}", value)
+    for key, value in pairs:
+        text = text.replace("{{" + key + "}}", value)
+    return text
+
+
+def render_reviser(adapter, self_dir, pairs, env=None):
+    """The spec reviser prompt for ADAPTER (an adapter module): one shipped template for all of
+    them, filled with the adapter's SPEC_TEXT; its SPEC_TEMPLATE names the override and notes."""
+    return render(Path(self_dir) / adapter.SPEC_TEMPLATE, [*adapter.SPEC_TEXT.items(), *pairs], env,
+                  shipped_name=SPEC_REVISER_TEMPLATE, adapter=adapter)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        print("usage: python -m baton.prompts TEMPLATE [KEY VALUE ...]", file=sys.stderr)
+        return 2
+    template = Path(argv[0])
+    rest = argv[1:]
+    pairs = list(zip(rest[::2], rest[1::2]))
+    # Adapters that share a lookup name also share its wording.
+    # The registered vendor wins when several adapters share the name; the filename decides otherwise.
+    candidates = [(name, mod) for name, mod in agents.ADAPTERS.items() if mod.SPEC_TEMPLATE == template.name]
+    named = dict(pairs).get("VENDOR")
+    adapter = next((mod for name, mod in candidates if name == named), None) or next((mod for _, mod in candidates), None)
+    if adapter is None:
+        output = render(template, pairs)
+    else:
+        output = render_reviser(adapter, template.parent, pairs)
+    sys.stdout.write(output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

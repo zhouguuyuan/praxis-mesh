@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-organizer"
+name = "文件整理"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "按规则分类、无覆盖移动及操作撤销"
+resource_types = ["directory"]
+permissions = ["write", "read_content", "ai"]
+dependencies = []
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

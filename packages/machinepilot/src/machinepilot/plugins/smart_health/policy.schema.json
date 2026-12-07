@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "计算机健康",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cpu_percent": {
+      "type": "number",
+      "minimum": 0,
+      "default": 95
+    },
+    "memory_percent": {
+      "type": "number",
+      "minimum": 0,
+      "default": 90
+    },
+    "swap_percent": {
+      "type": "number",
+      "minimum": 0,
+      "default": 90
+    },
+    "disk_percent": {
+      "type": "number",
+      "minimum": 0,
+      "default": 90
+    },
+    "load_per_cpu": {
+      "type": "number",
+      "minimum": 0,
+      "default": 1.5
+    },
+    "consecutive_samples": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 3
+    },
+    "baseline_alpha": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "default": 0.2
+    },
+    "sample_interval_seconds": {
+      "type": "integer",
+      "minimum": 5,
+      "default": 30
+    },
+    "process_names": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "diagnose": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": []
+}
