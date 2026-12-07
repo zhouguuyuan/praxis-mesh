@@ -1,0 +1,4 @@
+# 构建产物通过源码重建；第三方许可保留上游原文与空白。
+src/machinepilot/static/assets/* -whitespace linguist-generated=true
+licenses/*.txt -whitespace linguist-vendored=true
+src/machinepilot/plugins/smart_git/vendor/baton/** linguist-vendored=true
