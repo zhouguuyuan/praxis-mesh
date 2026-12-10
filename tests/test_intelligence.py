@@ -136,7 +136,10 @@ def test_syntax_error_is_not_empty_success(tmp_path):
     assert result["semantic"]["model_understanding"] == "unknown"
 
 
-def test_other_language_remains_unsupported_not_fake_semantics(tmp_path):
+def test_other_language_remains_unsupported_not_fake_semantics(tmp_path, monkeypatch):
+    def unavailable(name):
+        raise ImportError("可选依赖未安装")
+    monkeypatch.setattr("agentos.intelligence_parsers._installed", unavailable)
     write(tmp_path, "src/app.ts", "export function start() { return 1; }")
     result = analyze(tmp_path)
     assert by_path(result)["src/app.ts"]["language"] == "typescript"

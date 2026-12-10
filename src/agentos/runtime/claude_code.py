@@ -8,6 +8,7 @@ class ClaudeCodeRuntime(ProcessRuntime):
     name = "claude-code"
     executable = "claude"
     supports_resume = True
+    supports_terminal = True
 
     def command(self, request: RuntimeRequest) -> list[str]:
         command = [self.executable, "--print", "--verbose", "--output-format", "stream-json"]

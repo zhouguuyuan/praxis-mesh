@@ -67,6 +67,7 @@ class RunHandle:
     result: ProcessResult | None = None
     thread: threading.Thread | None = None
     environment_plan: object | None = None
+    io_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class ProcessRuntime:
@@ -75,6 +76,8 @@ class ProcessRuntime:
     executable = ""
     supports_resume = False
     supports_read_only = False
+    supports_terminal = False
+    stdout_filename = "stdout.jsonl"
 
     def __init__(self, home: str | Path, *, executable: str | None = None, environment=None):
         self.home = Path(home).expanduser().resolve()
@@ -93,6 +96,9 @@ class ProcessRuntime:
             "cancel": True,
             "resume": self.supports_resume,
             "send": False,
+            "terminal_opt_in": bool(self.supports_terminal and os.name == "posix" and (
+                self.environment is None or getattr(self.environment, "name", None) in {"local", "worktree"}
+            )),
             "read_only": self.supports_read_only or bool(getattr(self.environment, "supports_read_only", False)),
             "permission_requests": False,
             "detail": "原生权限保持；本适配器不批准交互权限请求，也不提供 OS 沙箱",
@@ -105,6 +111,22 @@ class ProcessRuntime:
         return []
 
     def session(self, record: dict) -> str | None:
+        return None
+
+    def _spawn(self, command, cwd, request):
+        with tempfile.TemporaryFile() as stdin:
+            stdin.write(request.prompt.encode("utf-8"))
+            stdin.seek(0)
+            return subprocess.Popen(
+                command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, start_new_session=True,
+            )
+
+    def _read_stream(self, stream):
+        return os.read(stream.fileno(), 65536)
+
+    def _output_events(self, chunk):
+        """None 表示沿用 JSONL；可选终端适配器返回真实字节事件。"""
         return None
 
     def start(self, request: RuntimeRequest) -> RunHandle:
@@ -153,7 +175,7 @@ class ProcessRuntime:
                 raise ValueError("run_id 已启动，不能重复执行")
             directory.mkdir(mode=0o700)
             # 所有日志文件创建时即私有，不依赖用户 umask。
-            for name in ("stdout.jsonl", "stderr.log", "events.jsonl"):
+            for name in (self.stdout_filename, "stderr.log", "events.jsonl"):
                 fd = os.open(directory / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
             plan = None
@@ -163,13 +185,7 @@ class ProcessRuntime:
                     command, cwd = plan.argv, plan.cwd
                     if not command or not shutil.which(command[0]):
                         raise FileNotFoundError("未安装执行环境入口")
-                with tempfile.TemporaryFile() as stdin:
-                    stdin.write(request.prompt.encode("utf-8"))
-                    stdin.seek(0)
-                    process = subprocess.Popen(
-                        command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE, start_new_session=True,
-                    )
+                process = self._spawn(command, cwd, request)
                 if plan is not None:
                     plan.started = True
             except BaseException as exc:
@@ -313,11 +329,12 @@ class ProcessRuntime:
 
         selector = selectors.DefaultSelector()
         try:
-            assert process.stdout is not None and process.stderr is not None
+            assert process.stdout is not None
             for stream in (process.stdout, process.stderr):
-                os.set_blocking(stream.fileno(), False)
-                selector.register(stream, selectors.EVENT_READ)
-            with (handle.directory / "stdout.jsonl").open("wb") as output, \
+                if stream is not None:
+                    os.set_blocking(stream.fileno(), False)
+                    selector.register(stream, selectors.EVENT_READ)
+            with (handle.directory / self.stdout_filename).open("wb") as output, \
                     (handle.directory / "stderr.log").open("wb") as error_output, \
                     (handle.directory / "events.jsonl").open("a", encoding="utf-8") as events:
                 self._emit(events, RuntimeEvent("runtime.process_started", {
@@ -357,7 +374,7 @@ class ProcessRuntime:
                             self._terminate_group(process)
                         continue
                     stream = ready[0][0].fileobj
-                    chunk = os.read(stream.fileno(), 65536)
+                    chunk = self._read_stream(stream)
                     if not chunk:
                         selector.unregister(stream)
                         continue
@@ -376,9 +393,19 @@ class ProcessRuntime:
                     output.flush()
                     total += len(chunk)
                     if total > request.max_stdout_bytes:
+                        # 终端事件也保留本次落盘的预算内前缀，不丢最后一段可重放输出。
+                        output_events = self._output_events(chunk[:remaining])
+                        if output_events is not None:
+                            for event in output_events:
+                                self._emit(events, event)
                         error = "stdout_limit_exceeded"
                         self._terminate_group(process)
                         break
+                    output_events = self._output_events(chunk)
+                    if output_events is not None:
+                        for event in output_events:
+                            self._emit(events, event)
+                        continue
                     buffer += chunk
                     while b"\n" in buffer:
                         line, buffer = buffer.split(b"\n", 1)
@@ -412,9 +439,10 @@ class ProcessRuntime:
             self._terminate_group(process)
         finally:
             selector.close()
-            for stream in (process.stdout, process.stderr):
-                if stream:
-                    stream.close()
+            with handle.io_lock:
+                for stream in (process.stdout, process.stderr):
+                    if stream:
+                        stream.close()
             environment = {"kind": "local", "cwd": str(request.cwd)}
             if handle.environment_plan is not None:
                 try:
@@ -424,7 +452,7 @@ class ProcessRuntime:
                     error = error or f"environment_cleanup_error: {exc}"
             handle.result = ProcessResult(
                 request.run_id, process.returncode, session_id,
-                str(handle.directory / "stdout.jsonl"), str(handle.directory / "stderr.log"),
+                str(handle.directory / self.stdout_filename), str(handle.directory / "stderr.log"),
                 str(handle.directory / "events.jsonl"), cancelled, timed_out, error, environment,
             )
             handle.done.set()

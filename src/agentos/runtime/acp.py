@@ -17,8 +17,8 @@ class ACPRuntime(ProcessRuntime):
     supports_resume = True
 
     def __init__(self, home, *, agent_command=None, python_executable=None, environment=None):
-        if environment is not None and getattr(environment, "name", None) != "local":
-            raise NotImplementedError("ACP SDK worker 目前仅支持 Local 环境；不会把宿主路径转发给远端或容器")
+        if environment is not None and getattr(environment, "name", None) not in {"local", "worktree"}:
+            raise NotImplementedError("ACP SDK worker 目前仅支持 Local/Worktree 环境；不会把宿主路径转发给远端或容器")
         super().__init__(home, executable=python_executable or sys.executable, environment=environment)
         self.agent_command = list(agent_command or ["opencode", "acp"])
         if not self.agent_command or any(not isinstance(arg, str) or "\x00" in arg
@@ -35,9 +35,10 @@ class ACPRuntime(ProcessRuntime):
             "installed": bool(shutil.which(self.executable) and shutil.which(self.agent_command[0]))
                          and sdk_available is not False,
             "sdk_available": sdk_available,
-            "resume": "negotiated",
-            "model_selection": False,
-            "environments": ["local"],
+            "resume": True,
+            "resume_requires_agent_capability": "loadSession",
+            "model_selection": "negotiated",
+            "environments": ["local", "worktree"],
             "permission_requests": "deny-only",
             "cancel_transport": "session/cancel with process-group fallback",
             "detail": "复用官方 ACP SDK；不提供文件/终端客户端工具；权限请求明确拒绝，不自动授权",
@@ -45,18 +46,18 @@ class ACPRuntime(ProcessRuntime):
         return result
 
     def command(self, request: RuntimeRequest):
-        if request.model is not None:
-            raise NotImplementedError("通用 ACP 尚未实现模型选项协商；请使用 Agent 原生配置")
         if not shutil.which(self.agent_command[0]):
             raise FileNotFoundError(f"未安装 ACP Agent：{self.agent_command[0]}")
         if os.path.abspath(self.executable) == os.path.abspath(sys.executable):
             if importlib.util.find_spec("acp") is None:
                 raise ImportError("ACP 需要可选依赖：安装 agentos 的 acp extra，不会自动安装或联网")
         worker = Path(__file__).with_name("acp_worker.py")
-        command = [self.executable, "-I", str(worker), "--agent-json", json.dumps(self.agent_command),
-                   "--cwd", str(Path(request.cwd).expanduser().resolve())]
+        # worker 从环境准备后的实际进程 cwd 建立 ACP session，避免 Worktree 被原始宿主路径覆盖。
+        command = [self.executable, "-I", str(worker), "--agent-json", json.dumps(self.agent_command)]
         if request.session_id:
             command += [f"--session={request.session_id}"]
+        if request.model is not None:
+            command += [f"--model={request.model}"]
         return command
 
     def _request_cancel(self, handle):
@@ -89,6 +90,11 @@ class ACPRuntime(ProcessRuntime):
                     return [RuntimeEvent("tool.finished", update)]
             if update_kind == "usage_update":
                 return [RuntimeEvent("usage.updated", {"usage": update})]
+        if kind == "acp.model_selected":
+            return [RuntimeEvent("runtime.configured", {
+                "requested_model": record.get("requested_model"), "config_id": record.get("config_id"),
+                "session_id": record.get("session_id"),
+            })]
         if kind == "acp.prompt_finished":
             return [RuntimeEvent("agent.turn_ended", record)]
         if kind == "acp.permission_denied":

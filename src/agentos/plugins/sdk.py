@@ -103,7 +103,7 @@ class PluginSDK:
 
     def support(self, extension: Extension) -> dict:
         if extension.kind == "process":
-            return {"supported": False, "reason": "尚无已实现并验证的 OS 沙箱适配器；禁止裸跑第三方进程"}
+            return {"supported": False, "reason": "PluginSDK 不直接执行进程；须由 PluginManager 显式配置沙箱"}
         if (extension.point, extension.handler) not in self._handlers:
             return {"supported": False, "reason": f"宿主未注册 {extension.point}/{extension.handler} 处理器"}
         return {"supported": True, "reason": "可信宿主处理器消费声明式数据；不导入安装包代码"}

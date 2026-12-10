@@ -13,7 +13,8 @@ import time
 
 from .manifest import MANIFEST_FILE, PROFILES, Manifest, PluginError, UnsupportedPlugin, identifier, version
 from .sdk import HostServices, Invocation, PluginSDK, _data, _permissions
-from .sources import OWNER_MARKER, PackageLimits, copy_package, extract_github, fetch_github, github_source
+from .sources import (OWNER_MARKER, PackageLimits, copy_package, extract_github, fetch_github,
+                      github_source, package_subdirectory, select_package)
 
 
 def _safe_directory(path: Path):
@@ -35,8 +36,14 @@ class Registry:
             raise PluginError("invalid_registry", "不支持的插件索引结构")
         self._entries = {}
         for entry in document["plugins"]:
-            if not isinstance(entry, dict) or entry.keys() != {"id", "repository", "revision", "version", "description"}:
-                raise PluginError("invalid_registry", "索引条目必须完整且不含未知字段")
+            required = {"id", "repository", "revision", "version", "description"}
+            if (not isinstance(entry, dict) or not required <= entry.keys()
+                    or entry.keys() - (required | {"subdirectory"})):
+                raise PluginError("invalid_registry", "索引条目须完整，仅可额外声明 subdirectory")
+            if "subdirectory" in entry:
+                if not isinstance(entry["subdirectory"], str):
+                    raise PluginError("invalid_subdirectory", "索引 subdirectory 须为相对目录字符串")
+                package_subdirectory(entry["subdirectory"])
             key = identifier(entry["id"])
             if key in self._entries or not isinstance(entry["description"], str) or len(entry["description"]) > 2000:
                 raise PluginError("invalid_registry", "索引条目重复或描述无效")
@@ -67,7 +74,7 @@ class Registry:
 
 class PluginManager:
     def __init__(self, home: str | Path | None = None, *, platform_version: str | None = None,
-                 sdk: PluginSDK | None = None, limits: PackageLimits | None = None):
+                 sdk: PluginSDK | None = None, limits: PackageLimits | None = None, sandbox=None):
         if platform_version is None:
             from agentos import __version__
             platform_version = __version__
@@ -82,6 +89,8 @@ class PluginManager:
         if self.database.is_symlink():
             raise PluginError("unsafe_state", "插件注册数据库不能是符号链接")
         self.sdk = sdk or PluginSDK()
+        # 沙箱只能由可信宿主显式注入；Manifest、Profile 或权限勾选不能启用执行器。
+        self.sandbox = sandbox
         self.limits = limits or PackageLimits()
         with self._transaction() as conn:
             conn.executescript("""
@@ -132,9 +141,16 @@ class PluginManager:
         manifest = Manifest.from_json(json.loads(installed["manifest_json"]))
         return row, installed, manifest
 
+    def _support(self, extension, permissions=()):
+        if extension.kind == "process" and self.sandbox is not None:
+            if "network" in permissions:
+                return {"supported": False, "reason": "单进程沙箱不提供网络，不能共享宿主网络"}
+            return self.sandbox.support()
+        return self.sdk.support(extension)
+
     def _public(self, conn, plugin_id: str) -> dict:
         row, installed, manifest = self._load(conn, plugin_id)
-        support = [{"id": extension.id, "point": extension.point, **self.sdk.support(extension)}
+        support = [{"id": extension.id, "point": extension.point, **self._support(extension, manifest.permissions)}
                    for extension in manifest.extensions]
         return {"id": manifest.id, "version": manifest.version, "enabled": bool(row["enabled"]),
                 "granted_permissions": json.loads(row["grants_json"]), "manifest": manifest.to_dict(),
@@ -200,8 +216,9 @@ class PluginManager:
                                         expected_id=expected_id, expected_version=expected_version)
 
     def install_github(self, repository: str, revision: str, *, expected_id=None, expected_version=None,
-                       downloader=None, network_proxy="http://127.0.0.1:7890") -> dict:
+                       downloader=None, network_proxy="http://127.0.0.1:7890", subdirectory=None) -> dict:
         url = github_source(repository, revision)
+        subdirectory = package_subdirectory(subdirectory)
         # 每次下载与解包独享新目录；编写的Python/脚本始终在源码目录，不从下载目录启动解释器。
         with tempfile.TemporaryDirectory(prefix="github-", dir=self.staging) as temporary:
             root = Path(temporary)
@@ -212,17 +229,22 @@ class PluginManager:
             (root / "download.tar.gz").write_bytes(data)
             extracted = root / "extracted"
             extracted.mkdir(mode=0o700)
-            package = extract_github(data, extracted, self.limits)
+            repository_root = extract_github(data, extracted, self.limits, subdirectory=subdirectory)
+            package = select_package(repository_root, subdirectory)
             snapshot = root / "snapshot"
             copy_package(package, snapshot, self.limits)
-            return self._commit_install(snapshot, source={"kind": "github", "repository": repository,
-                                                         "revision": revision.lower()},
+            source = {"kind": "github", "repository": repository, "revision": revision.lower()}
+            if subdirectory is not None:
+                source["subdirectory"] = subdirectory
+            return self._commit_install(snapshot, source=source,
                                         expected_id=expected_id, expected_version=expected_version)
 
     def install_from_registry(self, registry: Registry, plugin_id: str, **kwargs) -> dict:
         row = registry.get(plugin_id)
+        if "subdirectory" in kwargs:
+            raise PluginError("source_mismatch", "索引安装不能覆盖条目绑定的 subdirectory")
         return self.install_github(row["repository"], row["revision"], expected_id=row["id"],
-                                   expected_version=row["version"], **kwargs)
+                                   expected_version=row["version"], subdirectory=row.get("subdirectory"), **kwargs)
 
     def _can_enable(self, manifest: Manifest, grants: frozenset[str]):
         if not manifest.compatible(self.platform_version):
@@ -230,7 +252,7 @@ class PluginManager:
         if not set(manifest.permissions) <= grants:
             raise PluginError("permission_required", "插件请求了尚未明确授予的权限；不会自动放行")
         for extension in manifest.extensions:
-            support = self.sdk.support(extension)
+            support = self._support(extension, manifest.permissions)
             if not support["supported"]:
                 raise UnsupportedPlugin(support["reason"])
 
@@ -267,7 +289,8 @@ class PluginManager:
                          (selected_version, int(enabled), json.dumps(sorted(grants)), plugin_id))
             return self._public(conn, plugin_id)
 
-    async def invoke(self, plugin_id: str, extension_id: str, arguments: dict | None = None, *, host: HostServices | None = None):
+    async def invoke(self, plugin_id: str, extension_id: str, arguments: dict | None = None, *,
+                     host: HostServices | None = None, workspace=None, workspace_access="read-only"):
         with self._transaction() as conn:
             row, _, manifest = self._load(conn, plugin_id)
             if not row["enabled"]:
@@ -281,7 +304,14 @@ class PluginManager:
         if not isinstance(arguments, dict):
             raise PluginError("invalid_data", "插件参数必须是对象")
         invocation = Invocation(manifest.id, manifest.version, extension, _data(arguments), frozenset(grants))
-        result = await self.sdk.invoke(invocation, host)
+        if extension.kind == "process":
+            result = await self.sandbox.invoke(invocation, self._slot(manifest.id, manifest.version),
+                                               workspace=workspace, workspace_access=workspace_access,
+                                               protected=(self.root.parent,))
+        else:
+            if workspace is not None:
+                raise PluginError("invalid_access", "workspace 挂载参数只适用于显式进程沙箱")
+            result = await self.sdk.invoke(invocation, host)
         return {"plugin_id": manifest.id, "version": manifest.version, "extension_id": extension.id,
                 "instruction_priority": "data_only", "result": result}
 

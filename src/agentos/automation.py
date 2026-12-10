@@ -95,6 +95,25 @@ class AutomationService:
         # 自有扩展表，不改变 Core schema、版本或 Task/Run 生命周期。
         self.store.connection.executescript(SCHEMA)
 
+    @staticmethod
+    def disable_workspace_jobs(db, workspace_id, *, now) -> list[str]:
+        """在回收所属的现有事务内停用 jobs；未启用自动化时不创建扩展表。"""
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_jobs'").fetchone():
+            return []
+        if not db.in_transaction:
+            raise ValueError("工作空间 job 停用须与回收处于同一现有事务")
+        now = finite(now, "now")
+        ids = [row[0] for row in db.execute(
+            "SELECT id FROM automation_jobs WHERE workspace_id=? AND enabled=1 ORDER BY id", (workspace_id,)
+        ).fetchall()]
+        if ids:
+            db.execute("UPDATE automation_jobs SET enabled=0,updated_at=? WHERE workspace_id=? AND enabled=1",
+                       (now, workspace_id))
+            for job_id in ids:
+                Store.emit(db, "automation.job_disabled", workspace_id=workspace_id,
+                           payload={"job_id": job_id, "reason": "workspace_recycled"})
+        return ids
+
     def register(self, name: str, callback: Callable):
         text(name, "callback name")
         if not callable(callback):

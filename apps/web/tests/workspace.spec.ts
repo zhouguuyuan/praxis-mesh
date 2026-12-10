@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test';
+import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('临时策略、周期地图计划与显式保守回收的真实 UI',async({page},testInfo)=>{
+  const root=await mkdtemp(join(tmpdir(),'agentos-workspace-lifecycle-'));
+  try {
+    await writeFile(join(root,'main.py'),'source_preserved = True\n');
+    await page.goto('/');
+    await page.getByRole('button',{name:'设置',exact:true}).click();
+    await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
+    await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
+    await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'工作空间',exact:true}).click();
+    await page.getByRole('button',{name:'接入目录',exact:true}).click();
+    await page.getByLabel('本机绝对路径').fill(root);
+    await page.getByLabel('空间策略').selectOption('temporary');
+    await page.getByRole('button',{name:'登记临时工作空间',exact:true}).click();
+    await page.keyboard.press('Escape');
+    await page.getByLabel('选择工作空间').selectOption({label:root.split('/').pop()+' / 临时'});
+    await page.getByRole('button',{name:'项目认知',exact:true}).click();
+    await page.getByRole('button',{name:'扫描 / 增量更新',exact:true}).click();
+    await expect(page.locator('.react-flow__node')).toHaveCount(1);
+    const maintenance=page.getByRole('region',{name:'项目地图周期维护'});
+    await expect(maintenance).toContainText('当前新鲜度未知');
+    await maintenance.getByLabel('扫描间隔（秒）').fill('60');
+    await maintenance.getByRole('button',{name:'创建周期扫描计划（默认禁用）',exact:true}).click();
+    await expect(maintenance).toContainText('每 60 秒增量扫描');
+    await expect(maintenance).toContainText('已禁用');
+    await maintenance.getByRole('button',{name:'启用周期扫描',exact:true}).click();
+    await expect(maintenance).toContainText('已启用');
+    await maintenance.getByRole('button',{name:'停用周期扫描',exact:true}).click();
+    await expect(maintenance).toContainText('已禁用');
+    await page.getByRole('button',{name:'工作空间',exact:true}).click();
+    const lifecycle=page.getByRole('region',{name:'工作空间生命周期'});
+    await lifecycle.getByRole('button',{name:'创建清理计划（默认禁用）',exact:true}).click();
+    await expect(lifecycle).toContainText('已禁用；仅预览');
+    await lifecycle.getByRole('button',{name:'启用清理计划',exact:true}).click();
+    await expect(lifecycle).toContainText('已启用；仅预览');
+    await lifecycle.getByRole('button',{name:'停用清理计划',exact:true}).click();
+    await expect(lifecycle.getByRole('button',{name:'预览临时空间回收',exact:true})).toBeDisabled();
+    await lifecycle.getByRole('button',{name:'设为空闲',exact:true}).click();
+    await lifecycle.getByRole('button',{name:'预览临时空间回收',exact:true}).click();
+    await expect(lifecycle).toContainText('源文件删除：否；成果删除：否');
+    await lifecycle.getByRole('button',{name:'确认只回收此空间的派生地图',exact:true}).click();
+    await expect(lifecycle).toContainText('回收已执行；历史记录和用户文件保留');
+    expect(await readFile(join(root,'main.py'),'utf8')).toBe('source_preserved = True\n');
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath('workspace-lifecycle-phone.png'),fullPage:true});
+  } finally {await rm(root,{recursive:true,force:true});}
+});

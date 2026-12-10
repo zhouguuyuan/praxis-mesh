@@ -1,6 +1,6 @@
 # 模型协同：需求归平台，服务选路归网关
 
-`agentos.orchestration` 是纯标准库模块，只提出 `deterministic / sub / super` 能力需求、检查公开候选元数据并给出恢复建议。它不发模型请求，不管理账号，不新增重试／熔断／模型池，不改变生产 canonical 顺序，也不是任务完成判定器。
+`agentos.orchestration` 使用标准库提出 `deterministic / sub / super` 能力需求、检查公开候选元数据并给出恢复建议。`propose` 本身没有执行副作用；显式 `execute_proposal` 将需求交给同一个 Platform 一次执行，不维护第二套任务或推理循环。模块不管理账号、不新增重试／熔断／模型池、不改变生产 canonical 顺序，也不是任务完成判定器。
 
 ## 最短使用路径
 
@@ -31,6 +31,60 @@ print(json.dumps(proposal.to_dict(), ensure_ascii=False, indent=2))
 `ModelProfile` 提供 `id / tier / capabilities / context_limit / pricing / availability`。缺少的能力、窗口、价格、可用性保持 `None` 或 `unknown`，不是不支持、耗尽或免费。`context_tokens` 是调用方提供的完整窗口需求；本模块不猜 tokenizer，也不把价格估算 token 数当作完整上下文需求。
 
 `proposal.requirement` 可以交给已有的模型服务适配器。`proposal.matches` 只列出公开候选的兼容性，不选定实际 provider／账号／模型，不授权执行。`ModelRequirement` 也可由已获授权的新任务直接显式构建；不需要伪造复杂度或改写先前启动事实来请求 Super。
+
+## 从 Task 到真实执行
+
+`execute_proposal` 只供已获任务与资源授权的宿主调用。它读取真实 Task、调用同一 `propose`，按所需等级读取显式绑定，再调用一次 `Platform.run` 或 `Platform.program`。不会遍历候选执行、创建模型池或在失败后自行换目标。
+
+```python
+from agentos.orchestration import RuntimeBinding, TaskFeatures, execute_proposal
+
+# platform 和 task 来自正常 SDK 工作流；不是新建一套任务状态。
+# 此调用会启动原生 Agent，可能消耗额度，不是 dry-run。
+run = execute_proposal(
+    platform,
+    task.id,
+    TaskFeatures(complexity="medium", risk="low"),
+    bindings={
+        "sub": RuntimeBinding("codex", options={"timeout": 600}),
+        "super": RuntimeBinding("claude-code", options={"timeout": 600}),
+    },
+    transport="native",
+)
+```
+
+这是**配置绑定示例**，不宣称 Codex 等于 Sub、Claude Code 等于 Super；它们可以互换，也可在同一 Runtime 下显式设置不同模型。模型等级由宿主配置生产者提供，不从 Runtime、角色或 alias 推断。现有 gateway 和 SeatMux 也只是 RuntimeBinding 的显式目标，账号、具体服务和 canonical 顺序仍归原有系统。
+
+- `RuntimeBinding(runtime, model=None, profile_id=None, options={})`：模型可以保留原生默认值；已选目录元数据用显式 `profile_id` 关联，不以模型名字碰撞猜测。options 不得覆盖 Task、runtime、model 或隐式 session 恢复；私有连接参数不写入路由事件。
+- `ProgramBinding(operation, callback)`：确定性操作复用 `Platform.program`；callback 仅来自可信宿主，不从项目配置、模型文本或插件声明动态导入。
+- 缺少所需等级的绑定会明确拒绝，不降级、不拿另一个 Runtime 或账号补位。已知能力／窗口／预算不符或明确不可用不执行；缺失元数据和可用性保持 `unknown`，不是虚构“资源耗尽”。
+- 明确预算需要关联 profile、输入／输出单价和 token 估算。未知或估算超预算不执行；估算不是供应商账单硬上限，实际成本仍从原生证据读取。
+- 本 Task 的历史包含权限拒绝、已启动、启动未知或局部成果时，不以换模型重放。明确未启动的能力不足可建议升级，但执行升级还需要 `allow_upgrade=True` 承接宿主的**真实既有批准**；这个参数本身不授权新增费用、权限或生产操作。
+- native 路径完全绕过 GatewayDiscovery；deterministic 路径不发现模型。gateway 目录只读取一次，保留其顺序，不建立第二套池。
+
+Task 作用域的 `route.proposed / route.selected / route.dispatched / route.rejected / route.failed` 事件记录同一 `route_id`，派工返回后关联真实 Run ID。`route.dispatched` 只表示调用已返回真实 Run；其中 `run_status` 可为 failed、blocked 或 unknown，不能把它解释为用户目标已完成。异常保留并向调用方传播，不自动再派一次。
+
+`execute_proposal` 返回 Core 实际持久化的 Run，不改写原生收据、不镜像任务状态、不自动验收。需要恢复已执行会话时使用现有显式恢复入口，先核实原运行事实。
+
+### CLI 与 SDK 薄入口
+
+```bash
+agentos run-adaptive TASK_ID \
+  --features features.json \
+  --bindings bindings.json \
+  --transport native
+# 如已有公开目录快照，再传 --profiles profiles.json；gateway 按需显式选择。
+```
+
+`features.json` 使用 TaskFeatures 字段，例如 `{"complexity":"medium","risk":"low"}`。`bindings.json` 示例：
+
+```json
+{"sub":{"runtime":"codex","model":null,"options":{"timeout":300}}}
+```
+
+这些是宿主为具体任务提供的显式能力需求与执行配置，不取代 gateway canonical 池。需要 Super 而没有相应绑定时明确拒绝，不拿 Sub 填补。CLI 不提供 `allow_upgrade`，不导入 callable 或 executable，不支持通过此入口启动交互 PTY。需要确定性 callable 或已有真实升级批准时，可信宿主使用 SDK；配置文件不是权限或付费批准。
+
+`Platform.run_adaptive(task_id, features, *, bindings=..., profiles=..., discovery=..., transport=..., allow_upgrade=...)` 与公开 `execute_proposal` 参数相同，仅薄转调，结果和事件仍为同一份 Core 数据。普通原生 `run` 入口不以这些高级配置为前置条件。
 
 ## 需求规则
 
@@ -108,10 +162,10 @@ assert advice.can_replay is False
 ## 验证
 
 ```bash
-python3 -m pytest tests/test_orchestration.py -q
+python3 -m pytest tests/test_orchestration.py tests/test_orchestration_execution.py -q
 ```
 
-测试使用合成目录和事件，覆盖普通程序／Sub／Super、native bypass、目录顺序、未知元数据、预算不足、能力与窗口匹配、已启动／部分成果／权限拒绝不重放、环境故障不升级。没有真实模型生成、生产配置改写、模型池更新或账号操作。
+建议层测试使用合成目录和事件；执行层测试使用真实 Platform、临时文件和合成原生子进程。覆盖普通程序／Sub／Super 到真实 Run、同源 Task 事件、native bypass、目录单次读取与顺序、未知元数据、预算不足、能力与窗口匹配、已启动／部分成果／权限拒绝不重放、能力升级批准、环境故障不升级、失败保留成果且不 fallback。没有真实模型生成、生产配置改写、模型池更新或账号操作。
 
 ## 参考与取舍
 

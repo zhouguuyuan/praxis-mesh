@@ -87,8 +87,11 @@ def test_reference_text_cannot_add_an_undeclared_tool():
 
 
 def test_gateway_passes_discovered_tool_identity_to_translated_http_upstream(tmp_path, monkeypatch):
+    from dataclasses import replace
+
     import httpx
-    from test_gateway_translation import OPENAI_REPLY, _gateway
+    from llm_gateway.engine import Gateway
+    from test_gateway_translation import OPENAI_REPLY, _write_cfg
 
     monkeypatch.setenv("TRANSLATE_KEY", "sk-test")
     body = request([{"type": "tool_reference", "tool_name": "repo_lookup"}])
@@ -106,7 +109,12 @@ def test_gateway_passes_discovered_tool_identity_to_translated_http_upstream(tmp
         seen.append(outgoing)
         return httpx.Response(200, json=OPENAI_REPLY)
 
-    gateway = _gateway(tmp_path, upstream)
+    cfg = _write_cfg(tmp_path)
+    # 仅给合成上游声明其测试能力；保留真实路由能力门禁，不改生产配置。
+    model = cfg.providers["ds"].models["ds-chat"]
+    cfg.providers["ds"].models["ds-chat"] = replace(model, capabilities=frozenset({"tool_calling"}))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    gateway = Gateway(cfg, tmp_path / "ledger.db", client=client)
 
     async def run():
         try:

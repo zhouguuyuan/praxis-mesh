@@ -20,6 +20,14 @@ class ExternalSub:
     executable: str
     home: str
     timeout: float = 300
+    allowed_tools: tuple[str, ...] = ()
+
+
+def validate_allowed_tools(names) -> tuple[str, ...]:
+    if (not isinstance(names, (list, tuple)) or any(not isinstance(name, str) or not name
+            or name.startswith("-") or any(char.isspace() or char in "*?[]" for char in name) for name in names)):
+        raise ValueError("工具授权须为精确的非空工具名称列表，不接受空白、选项或通配符")
+    return tuple(names)
 
 
 def parse_external_sub(raw) -> ExternalSub | None:
@@ -168,6 +176,11 @@ def run_external_sub(spec: ExternalSub | None, prompt: str, cwd: str) -> tuple[d
     if spec is None:
         result, code, diagnostic = failed("not_configured", "未配置 external_sub", 2)
         return {**result, "native_started": False}, code, diagnostic
+    try:
+        allowed_tools = validate_allowed_tools(spec.allowed_tools)
+    except ValueError as exc:
+        result, code, diagnostic = failed("invalid_allowed_tools", str(exc), 2)
+        return {**result, "native_started": False}, code, diagnostic
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > 2 * 1024 * 1024:
         return failed("invalid_prompt", "任务须非空且不超过2MiB", 2)
     workspace = Path(cwd).expanduser().resolve()
@@ -179,6 +192,8 @@ def run_external_sub(spec: ExternalSub | None, prompt: str, cwd: str) -> tuple[d
         "--account", "auto", "--model", MODEL, "--cwd", str(workspace),
         "--timeout", str(spec.timeout), "--json",
     ]
+    for name in allowed_tools:
+        argv.extend(["--allow-tool", name])
     try:
         proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

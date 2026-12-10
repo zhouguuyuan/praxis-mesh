@@ -65,7 +65,7 @@ export function semanticRegions(map: ProjectMap): Region[] {
 const labels: Record<string, string> = {
   queued: '排队', pending: '待执行', running: '运行中', succeeded: '已完成', awaiting_acceptance: '等待目标验收',
   failed: '失败', blocked: '受阻', cancelled: '已取消', active: '活跃',
-  idle: '空闲', archived: '已归档', ephemeral: '临时', persistent: '持久',
+  idle: '空闲', archived: '已归档', recycled: '已回收', temporary: '临时', ephemeral: '临时', persistent: '持久',
   external: '外部', unknown: '未知', thinking: '推理中', executing: '执行中',
   monitoring: '监控中', waiting: '等待', needs_input: '需要输入', completed: '已结束',
 };

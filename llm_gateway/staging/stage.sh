@@ -141,6 +141,7 @@ cmd_accept() {
   run_batch release_controls "$REPO/tests/test_release_disabled_controls.py" "$REPO/tests/test_cpa_verify.py" "$REPO/tests/test_cpa_release.py"
   run_batch unified_targets "$REPO/tests/test_execution_targets.py" "$REPO/tests/test_target_validation.py" "$REPO/tests/test_sub_executor.py"
   run_batch sub_pool "$REPO/tests/test_sub_pool.py" "$REPO/tests/test_native_messages.py" "$REPO/tests/test_external_sub.py"
+  run_batch tool_regressions "$REPO/tests/test_sub_permissions.py" "$REPO/tests/test_codec_tool_search.py" "$REPO/tests/test_staging_tool_regressions.py"
   run_batch server_search "$REPO/tests/test_server_search_bridge.py" "$REPO/tests/test_server_search_capability.py"
   run_batch workbuddy_removal "$REPO/tests/test_workbuddy_removal.py" "$REPO/tests/test_native_release.py"
   run_batch unified_management "$REPO/tests/test_model_management.py" "$REPO/tests/test_unified_sub_verify.py" "$REPO/tests/test_unified_sub_release.py"

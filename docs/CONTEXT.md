@@ -43,7 +43,37 @@ with Store() as store:
 
 实现 `VectorSearch.search(query, limit) -> list[str]` 即可接入本地向量索引。返回值是记忆 ID，原文与访问边界仍由 ContextEngine 持有。不同检索器的原始分数不可直接相加，使用排名进行 RRF 融合。
 
-本轮没有安装或下载 BGE-M3、SentenceTransformers、Qdrant，也没有宣称已完成这些库的实际集成。外部 embedding 服务、模型下载或网络存储需要独立选择与授权；默认 SQLite 路径不依赖它们。
+`agentos.vectors.QdrantMemoryIndex` 已对接官方 Qdrant Client 的本地持久模式，不能传 URL 或 API key，不开启服务、不上传内容。只显式索引选中的记忆 ID；vector payload 保存 ID、版本、模型标识与作用域键，不复制原文。查询先按作用域筛选，再由 SQLite 复核；失效、其他任务片／Session、已更新但尚未重建的旧向量都不会返回。不同模型标识分离，collection 维度不符会拒绝，不覆盖旧数据。
+
+```bash
+python -m pip install -e '.[vectors]'       # 仅可选 Qdrant Client
+# 需要本地 BGE-M3 时才安装较重的 torch/SentenceTransformers 依赖：
+python -m pip install -e '.[embeddings]'
+```
+
+```python
+from pathlib import Path
+from agentos.sdk import Platform
+from agentos.vectors import BGEM3Embedder, QdrantMemoryIndex
+
+# 这些值由宿主明确选择；模型目录必须已存在，不自动下载权重。
+embedder = BGEM3Embedder(model_path, batch_size=2)
+with QdrantMemoryIndex(Path(data_home) / "vectors", embedder) as index:
+    with Platform(data_home, context_index=index) as api:
+        memory = api.context(workspace_id=workspace_id)
+        scope = memory.workspace_scope(workspace_id)
+        record = memory.write(scope, "经验证的项目经验", source="明确测试来源")
+        index.index(api.store, scope, [record["id"]])
+        matches = memory.search(scope, "相关问题")
+        # 同一个索引会被实际 Run 的 Context 构建消费，作用域从 Run 推导。
+        run = api.run(task_id, "codex")  # 显式执行；保留原生审批及验收边界
+```
+
+`BGEM3Embedder` 仅做 1024 维 dense embedding，不宣称实现 BGE-M3 的 sparse／ColBERT 路径。只加载所选本地 SentenceTransformers 标准 Transformer/Pooling/Normalize 模块，CPU、`local_files_only=True`、`trust_remote_code=False`、safetensors；不会为了缺权重而联网或运行自定义模型代码。供应的权重真实性与许可仍由宿主核实，长文受模型自身序列长度限制，不冒充全文精确匹配。
+
+向量适配器异常时仍用 SQLite FTS5，`engine.vector_status` 与构建结果的 `retrieval.vector` 明确标记 degraded 和异常类型，不把异常里的私有内容复制进上下文。索引生命周期由可信宿主负责，`Platform.close()` 不擅自关闭共享索引。默认 CLI/API/MCP 不加载权重，Core 也不依赖这些包。
+
+真实 Qdrant Client 1.16.2 本地持久化、作用域过滤、重启、失效及 `Platform.run → 原生合成进程收到向量检索上下文` 已测试。BGE-M3 加载参数与安全拒绝仅做合成契约测试；没有下载或运行真实权重，语义质量、CPU/RAM 和端到端收益仍未验收。
 
 ## 验证
 

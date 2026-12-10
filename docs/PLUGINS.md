@@ -2,7 +2,7 @@
 
 插件作者可以用 Manifest 声明扩展，使用者可以安装固定快照、启停、切换版本及卸载；声明式上下文、宿主能力调用与顺序 Workflow 已有实际消费路径。
 
-**当前边界：** 不导入安装包里的 Python 模块，不执行 `setup.py`、安装 Hook 或 Shell 脚本。第三方进程扩展可以安装元数据，但没有已实现并验证的 OS 沙箱适配器，启用返回 `UnsupportedPlugin`。Manifest 权限不是沙箱、原生工具审批或业务授权。官方 GitHub 索引仓库尚未由此模块创建或发布。
+**当前边界：** 宿主不导入安装包里的 Python 模块，安装过程不执行 `setup.py`、Hook 或脚本。进程扩展只有在可信宿主显式注入 `BubblewrapSandbox`、真实隔离探测通过且权限明确授予后才能执行；默认 CLI/API 仍不启用进程执行器。Manifest 权限不是原生工具审批或业务授权。官方 GitHub 索引仓库尚未由此模块创建或发布。
 
 ## 离线运行示例
 
@@ -53,7 +53,7 @@ PY
 | `profiles` | `developer/team/researcher/automation` 中的标签；不是授权 |
 | `extensions` | 1–64 个不重复扩展，每个有 `id/point/kind` |
 
-支持的扩展点名称：`runtime`、`model_provider`、`context_provider`、`analyzer`、`workflow`、`trigger`、`tool`、`ui_extension`、`integration`。**扩展点可声明不等于已有执行器**；`PluginSDK.support()` 返回当前宿主的真实支持状态。
+支持的扩展点名称：`runtime`、`model_provider`、`context_provider`、`analyzer`、`workflow`、`trigger`、`tool`、`ui_extension`、`integration`。**扩展点可声明不等于已有执行器**；声明式处理器由 `PluginSDK.support()` 查询，宿主沙箱的实际支持状态由 `PluginManager.get()/list()` 的 `extensions` 字段查询。
 
 声明式扩展的 `kind="declarative"`，指定 `handler` 与 JSON 兼容的 `config`，不得混用 `command`。现有内建处理器：
 
@@ -63,7 +63,7 @@ PY
 | `tool/integration/analyzer/trigger` | `capability.call` | 调用 `HostServices` 中明确登记的能力；没有能力则返回 Unsupported，不退化成命令 |
 | `workflow` | `workflow.sequence` | 按序调用 1–32 个宿主能力步骤；拒绝或错误传播，不重试后继步骤 |
 
-进程扩展的 `kind="process"`，声明 `command=["binary", "argument", ...]` 与 `process.execute`。当前不能启用或运行；仅安装元数据不构成进程执行验收。未来沙箱必须证明文件系统、网络、进程与资源限制后才能接入，不以可执行文件存在作为证明。
+进程扩展的 `kind="process"`，声明 `command=["binary", "argument", ...]` 与 `process.execute`，协议与宿主接线见下面的“隔离进程扩展”。仅安装元数据不构成进程执行授权或运行验收。
 
 ## 权限与宿主能力
 
@@ -92,12 +92,75 @@ host.register("project.summary", project_summary,
 
 Workflow 不承诺事务回滚：如果某步骤在原生服务中产生效果，后续失败不能抹去该效果。步骤的 Task/Run/Events 与取消属于宿主服务，插件模块只负责声明消费，既不伪造任务成功，也不重放失败操作。
 
+## 隔离进程扩展
+
+可信宿主可以显式提供 Linux 单进程沙箱。实现复用系统 `bubblewrap`、`prlimit` 和 `libseccomp.so.2`，不安装系统包、不创建服务或修改系统权限。工具、内核命名空间、seccomp 或资源限制不可用时返回 `UnsupportedPlugin`，不会退化成裸进程。
+
+包中的 Manifest 可以声明：
+
+```toml
+[[extensions]]
+id = "main"
+point = "tool"
+kind = "process"
+command = ["/usr/bin/python3", "-I", "/plugin/worker.py"]
+```
+
+完整 Manifest 仍须声明 `permissions = ["process.execute"]`。`worker.py` 在隔离进程内执行，不在宿主 import。示例处理器只接收标准输入的一份 JSON：
+
+```python
+import json
+import sys
+
+request = json.load(sys.stdin)
+print(json.dumps({"received": request["arguments"]}))
+```
+
+可信宿主接线：
+
+```python
+import asyncio
+from pathlib import Path
+from agentos.plugins import PluginManager
+from agentos.plugins.sandbox import BubblewrapSandbox, SandboxLimits
+
+sandbox = BubblewrapSandbox(limits=SandboxLimits())
+print(sandbox.support())  # 真实启动系统 true；不会执行插件或调用模型。
+manager = PluginManager(sandbox=sandbox)
+manager.install_directory(Path("path/to/plugin"))
+manager.enable("example.process", granted_permissions=["process.execute"])
+result = asyncio.run(manager.invoke("example.process", "main", {"goal": "离线处理"}))
+print(result["result"]["data"])
+```
+
+默认保护边界：
+
+- 独立 user/PID/network/IPC/UTS/mount 命名空间，丢弃全部 capability，禁止后续 user namespace；新会话、父退出时终止、关闭无关文件描述符。
+- 只读系统 `/usr` 与运行库、只读 `/plugin` 执行快照、私有 `/proc`、最小设备和有界临时目录。没有宿主 HOME、运行数据、凭证环境或网络代理。不会导入宿主 Python site 配置；示例解释器显式使用 `-I`。
+- seccomp 禁止 fork/clone/线程、新命名空间、socket、ptrace、挂载和 io_uring 等高风险入口，因此**最多一个插件进程**，不声称支持 Node 等需要线程的执行环境。默认不提供 HostServices RPC。
+- 默认 wall 10 秒、CPU 2 秒、地址空间 256 MiB、stdout+stderr 共 64 KiB、单文件 1 MiB、临时文件系统 16 MiB、打开描述符 64 个、禁用 core dump。CPU/地址空间覆盖单进程插件；地址空间不是 RSS 账单，Workspace 写入也不是总磁盘配额。
+- stdout 必须是单个严格 JSON 对象，重复字段、NaN、多份文档、非零退出和输出超限都失败；stderr 也计入共享输出预算。不自动重试。取消调用方的 asyncio Task、超时或失败会回收实际创建的进程组和执行快照。
+
+进程协议输入包含 `schema="agentos.plugin-process/1"`、`plugin_id/version/extension_id`、`arguments`、`workspace` 与 `workspace_access`。默认 `workspace=null`。如宿主明确挂载项目：
+
+```python
+# Manifest 和 enable 都必须包含 workspace.read；写入还必须包含 workspace.write。
+result = await manager.invoke(
+    "example.process", "main", {"goal": "分析"},
+    workspace=Path("/explicit/project"), workspace_access="read-only",
+)
+```
+
+只接受现有、非符号链接目录；逐级以 `O_NOFOLLOW` 打开并固定目录句柄，再通过 bubblewrap 的 `--ro-bind-fd/--bind-fd` 挂载，防止校验后路径被替换。挂载句柄不会传给插件。拒绝系统目录、整个 HOME、HOME 的父目录，以及与平台数据根任意祖先/后代重叠的目录。HOME 内的独立项目可明确授权。挂载后项目内的文件属于已授权读取范围，**不会声称自动发现并隐藏项目内所有秘密**；不要为不可信插件授权含敏感文件的项目。`read-write` 是真实文件写权限，不代表资金、部署或其他业务授权。此版本始终不提供网络；请求 `network` 的进程插件明确不支持，而非共享宿主网络。
+
+停用、回退 Profile 或移除宿主的 `sandbox=` 注入可阻止后续执行；已运行调用必须通过其 asyncio Task 显式取消。删除沙箱不会删除原插件源码或 Workspace 成果。
+
 ## 安装、版本与回退
 
 公开生命周期入口为 `agentos.plugins.PluginManager`，CLI/API 应薄调用这些方法，不读其内部表：
 
 - `install_directory(path, expected_id=None, expected_version=None)`：复制受预算约束的本地快照，不修改原始目录。
-- `install_github(repository, revision, ...)`：只接受 `owner/repository` 与完整 40 位 Git commit。分支和可移动 tag 被拒绝。
+- `install_github(repository, revision, subdirectory=None, ...)`：只接受 `owner/repository` 与完整 40 位 Git commit。分支和可移动 tag 被拒绝。默认包位于仓库根；显式 `subdirectory="examples/plugin"` 可选择单仓中的插件包，来源记录保留该路径。
 - `versions(id)`、`select_version(id, version)`：列出和选择已安装版本。
 - `enable(id, granted_permissions=...)`、`disable(id)`、`get(id)`、`list()`。
 - `uninstall(id)`：删除登记与经过所有权检查的平台快照，保留原始本地目录。
@@ -112,13 +175,35 @@ Workflow 不承诺事务回滚：如果某步骤在原生服务中产生效果�
 
 归档下载只向 `codeload.github.com` 发送通用 User-Agent，不附带用户身份或认证。每次下载在新的独立空目录解包，解释器不从该目录启动。默认本地代理为 `http://127.0.0.1:7890`；远程执行宿主由其配置显式传入 `network_proxy=None` 直连。
 
-下载、gzip 展开、文件数量、单文件和总文件体积都受 `PackageLimits` 约束。拒绝绝对路径、路径穿越、链接、设备、FIFO、稀疏成员、重复条目和多根归档；不使用 `extractall()`。固定 commit 提供明确来源版本，不等于插件经过安全审计或获得执行授权。
+下载、gzip 展开、文件数量、单文件和总文件体积都受 `PackageLimits` 约束。拒绝绝对路径、路径穿越、链接、设备、FIFO、稀疏成员、重复条目、文件/目录拓扑冲突和多根归档；不使用 `extractall()`。固定 commit 提供明确来源版本，不等于插件经过安全审计或获得执行授权。
+
+`subdirectory` 是严格相对 POSIX 目录，不是 URL 片段；拒绝绝对路径、空分量、`.`、`..`、反斜线、控制字符及 URL 编码/分隔字符。选目录时逐级 `O_NOFOLLOW`，不会跟随链接。索引可绑定该字段，`install_from_registry()` 不允许调用方覆盖条目路径。
+
+根安装保留原有全归档最多 512 个成员的预算。显式子目录安装时，全归档最多检查 `max_archive_entries=4096` 个成员头，只将所选包落盘，目标包仍最多 512 个成员。两种方式都保留下载 8 MiB、gzip 展开 tar 20 MiB、所选文件 2 MiB、包总量 16 MiB 与深度 24 的默认限制。未选内容不运行、不落盘，但其路径、类型、链接、重复和拓扑仍检查；危险的外部条目同样导致安装失败。这样可以从含大量无关源码的单仓选择小插件，而不是放宽插件包本身的限制。
 
 下载失败不自动重试。安装只解析元数据与复制快照，永不执行归档中的安装脚本。
 
 ## Registry 与 Profile
 
-`Registry` 读取 `agentos.plugin-index/1` JSON，条目必须包含 `id/repository/revision/version/description`。`install_from_registry()` 仍走同一个安装器，并验证 Manifest 的 ID、版本与索引一致。索引条目不是信任背书、权限或模型费用批准。
+`Registry` 读取 `agentos.plugin-index/1` JSON，条目必须包含 `id/repository/revision/version/description`，可选 `subdirectory` 字符串绑定仓库内包路径。旧条目省略该字段仍表示仓库根，返回结构不被补造字段。`install_from_registry()` 走同一个安装器，校验 Manifest 的 ID、版本与索引一致，也不能被参数覆盖索引路径。索引条目不是信任背书、权限或模型费用批准。
+
+现有 CLI 入口复用这些公共方法：
+
+```bash
+./agentos plugin registry --index /explicit/index.json
+./agentos plugin install-index example.context --index /explicit/index.json
+./agentos plugin enable example.context
+./agentos plugin invoke example.context summary --arguments /explicit/arguments.json
+```
+
+`arguments.json` 是明确的输入数据；仓库示例模板需要 `workspace_name` 与 `task_goal`。索引中的 revision 必须是真实、已选定的完整 commit，不要用未来 SHA 或移动分支占位。安装不会自动启用。直接 SDK 选择子目录：
+
+```python
+# repository/revision 来自调用方明确选择的真实来源，不在这里伪造官方发布条目。
+manager.install_github(repository, revision, subdirectory="examples/plugin")
+```
+
+进程插件需要宿主额外明确提供沙箱；CLI 使用 `./agentos plugin --process-sandbox enable PLUGIN_ID --grant process.execute`，执行也必须带 `--process-sandbox invoke ...`。Workspace 挂载通过实际登记的 `--workspace-id` 选择，权限和只读/写策略仍校验。该开关不是网络请求或 Manifest 可以自动设置的批准。
 
 本模块提供索引读取和固定来源安装，**未创建官方 GitHub 索引仓库，也未完成社区 PR 发布流程**。
 
@@ -139,15 +224,17 @@ Profile 不安装缺失插件，不调用模型、不联网，也不授予新权
 ## 复现验证与研究取舍
 
 ```bash
-python -m pytest tests/test_plugins.py -o addopts= -q
+python -m pytest tests/test_plugins.py tests/test_plugin_process.py -o addopts= -q
 ```
 
-测试使用本地目录、合成归档和显式注入的可信能力回调；不联网、不运行第三方代码、不调用真实模型。它们验证生命周期、声明式执行与拒绝路径，不证明未来进程沙箱或官方索引上线。
+生命周期测试使用本地目录、合成归档和可信能力回调。进程测试会在真实沙箱内运行仓库测试自行生成的无模型程序，验证权限、文件系统、网络、fork/线程拒绝、CPU/内存/文件/输出上限、超时与取消回收；不联网、不调用真实模型。缺少宿主沙箱时实际进程测试明确 skip，不能把 skip 当运行验收。这些测试不证明任意第三方插件安全，也不代表官方索引上线。
 
 研究参考：
 
 - [Python 插件发现指南](https://packaging.python.org/en/latest/guides/creating-and-discovering-plugins/) 与 [Entry points 规范](https://packaging.python.org/en/latest/specifications/entry-points/)：复用注册/兼容概念，但不自动加载未知可执行 entry point。
 - [`packaging` 版本与范围解析](https://packaging.pypa.io/en/stable/specifiers.html)：直接复用成熟 PEP 440 实现，不自行比较版本字符串。
+- [bubblewrap 的安全模型](https://github.com/containers/bubblewrap/blob/main/README.md)：复用现有命名空间/挂载工具，策略由宿主明确构造，不把二进制存在当安全证明。
+- [libseccomp BPF 导出](https://man7.org/linux/man-pages/man3/seccomp_export_bpf.3.html)：使用系统库解析本机 ABI 并生成过滤器，不自行维护系统调用编号。
 - [Spec Kit Extension Architecture](https://github.com/github/spec-kit/blob/main/design/extension.md)：参考声明式扩展、固定来源与安装边界；未复制其实现，不把 Manifest 校验当沙箱。
 
 本阶段没有发布外部仓库、改变生产服务或替用户批准第三方进程执行。

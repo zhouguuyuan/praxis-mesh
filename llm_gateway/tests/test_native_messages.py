@@ -4,11 +4,10 @@ import json
 
 import httpx
 import pytest
-from test_execution_targets import _write
-
 from llm_gateway.app import create_app
 from llm_gateway.config import GatewayConfig
 from llm_gateway.external_sub import ExternalSub
+from test_execution_targets import _write
 
 
 @pytest.fixture
@@ -76,6 +75,192 @@ def test_complete_pool_native_tool_loop(native_app, trailing_role):
                 assert not gw.native_messages.sessions
                 models = (await client.get("/v1/models")).json()["data"]
                 assert "agentos-subordinate" in {m["id"] for m in models}
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("before,after", [(None, True), (True, False), (True, None)])
+@pytest.mark.parametrize("explicit_session", [False, True])
+def test_deferred_loading_hint_changes_keep_native_session(native_app, before, after, explicit_session):
+    async def check():
+        gw = native_app.state.gateway
+        headers = {"x-session-id": "deferred-hints"} if explicit_session else {}
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                if before is not None:
+                    body["tools"][0]["defer_loading"] = before
+                first = await client.post("/v1/messages", json=body, headers=headers)
+                assert first.status_code == 200, first.text
+                session = next(iter(gw.native_messages.sessions.values()))
+                process = session.process
+                body["messages"] += [{"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_test", "content": "实际内容"}]}]
+                if after is None:
+                    body["tools"][0].pop("defer_loading", None)
+                else:
+                    body["tools"][0]["defer_loading"] = after
+                last = await client.post("/v1/messages", json=body, headers=headers)
+                assert last.status_code == 200, last.text
+                assert last.json()["stop_reason"] == "end_turn"
+                assert "实际内容" in json.dumps(last.json(), ensure_ascii=False)
+                assert session.process is process
+                assert process.returncode is not None
+                assert not gw.native_messages.sessions
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("explicit_session", [False, True])
+@pytest.mark.parametrize("reverse_initial", [False, True])
+def test_tool_order_changes_keep_native_session(native_app, explicit_session, reverse_initial):
+    async def check():
+        gw = native_app.state.gateway
+        headers = {"x-session-id": "tool-order"} if explicit_session else {}
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                body["tools"].append({"name": "Other", "input_schema": {"type": "object"}})
+                if reverse_initial:
+                    body["tools"].reverse()
+                first = await client.post("/v1/messages", json=body, headers=headers)
+                assert first.status_code == 200, first.text
+                session = next(iter(gw.native_messages.sessions.values()))
+                process = session.process
+                body["messages"] += [{"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_test", "content": "实际内容"}]}]
+                body["tools"].reverse()
+                last = await client.post("/v1/messages", json=body, headers=headers)
+                assert last.status_code == 200, last.text
+                assert last.json()["stop_reason"] == "end_turn"
+                assert "实际内容" in json.dumps(last.json(), ensure_ascii=False)
+                assert session.process is process
+                assert process.returncode is not None
+                assert not gw.native_messages.sessions
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("is_error", [False, True])
+def test_custom_tool_search_definitions_and_references_pass_through(native_app, monkeypatch, is_error):
+    from llm_gateway.native_messages import NativeSession
+
+    replace_native_worker(native_app, '''#!/usr/bin/env python3
+import sys,json
+def emit(v):print(json.dumps(v),flush=True)
+initial=json.loads(sys.stdin.readline())
+emit({"type":"ready","account":"test-account","auth_method":"oauth-personal"})
+emit({"type":"tool","id":"search_result","name":"ToolSearch","input":{"query":"Read"}})
+result=json.loads(sys.stdin.readline())
+emit({"type":"text","text":json.dumps(result)})
+emit({"type":"done","status":"success","protocol":"acp","auth_method":"oauth-personal","stop_reason":"end_turn","process_cleanup":"exited","native_exit_code":0})
+''')
+    sent = []
+    original_send = NativeSession.send
+
+    async def send(session, command):
+        sent.append(json.loads(json.dumps(command)))
+        await original_send(session, command)
+
+    monkeypatch.setattr(NativeSession, "send", send)
+
+    async def check():
+        gw = native_app.state.gateway
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                body["tools"][0]["defer_loading"] = True
+                body["tools"].insert(0, {"type": "custom", "name": "ToolSearch", "description": "搜索客户端工具",
+                    "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}})
+                first = await client.post("/v1/messages", json=body)
+                assert first.status_code == 200, first.text
+                assert first.json()["stop_reason"] == "tool_use"
+                assert sent[0]["tools"] == body["tools"]
+                content = [{"type": "text", "text": "匹配工具"}, {"type": "tool_reference", "tool_name": "Read"}]
+                body["messages"] += [{"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "search_result",
+                        "content": content, "is_error": is_error}]}]
+                last = await client.post("/v1/messages", json=body)
+                assert last.status_code == 200, last.text
+                expected = {"type": "tool_result", "id": "search_result", "content": content, "is_error": is_error}
+                assert sent[1] == expected
+                text = next(block["text"] for block in last.json()["content"] if block["type"] == "text")
+                assert json.loads(text) == expected
+                assert sum(command["type"] == "start" for command in sent) == 1
+                assert last.json()["stop_reason"] == "end_turn"
+                assert not gw.native_messages.sessions
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("mutation", ["name", "schema", "type", "add", "remove"])
+def test_actual_tool_catalog_changes_remain_rejected(native_app, monkeypatch, mutation):
+    from llm_gateway.native_messages import NativeSession
+
+    sent = []
+    original_send = NativeSession.send
+
+    async def send(session, command):
+        sent.append(command["type"])
+        await original_send(session, command)
+
+    monkeypatch.setattr(NativeSession, "send", send)
+
+    async def check():
+        gw = native_app.state.gateway
+        headers = {"x-session-id": "catalog-identity"}
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                first = await client.post("/v1/messages", json=body, headers=headers)
+                assert first.status_code == 200, first.text
+                session = next(iter(gw.native_messages.sessions.values()))
+                body["messages"] += [{"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_test", "content": "data"}]}]
+                if mutation == "name":
+                    body["tools"][0]["name"] = "OtherRead"
+                elif mutation == "schema":
+                    body["tools"][0]["input_schema"]["required"] = ["file_path"]
+                elif mutation == "type":
+                    body["tools"][0]["type"] = "tool_search_tool_regex_20251119"
+                elif mutation == "add":
+                    body["tools"].append({"name": "Extra", "input_schema": {"type": "object"}})
+                else:
+                    body["tools"] = []
+                result = await client.post("/v1/messages", json=body, headers=headers)
+                assert result.status_code == 400, result.text
+                expected = "unsupported_server_tool" if mutation == "type" else "tool_catalog_changed"
+                assert result.json()["error"]["type"] == expected
+                assert sent == ["start"]
+                assert next(iter(gw.native_messages.sessions.values())) is session
+                assert session.pending == {"toolu_test"}
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("tool_type", ["tool_search_tool_regex_20251119", "tool_search_tool_bm25_20251119"])
+def test_server_tool_search_rejected_before_native_start(native_app, monkeypatch, tool_type):
+    async def forbidden(*args, **kwargs):
+        pytest.fail("未支持的服务端工具不得启动原生进程或回退")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden)
+    monkeypatch.setattr(native_app.state.gateway.router, "task_admission", forbidden)
+
+    async def check():
+        gw = native_app.state.gateway
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                body["tools"].insert(0, {"type": tool_type, "name": "tool_search_tool"})
+                result = await client.post("/v1/messages", json=body)
+                assert result.status_code == 400, result.text
+                assert result.json()["error"]["type"] == "unsupported_server_tool"
+                assert not gw.native_messages.sessions
         finally:
             await gw.aclose()
     asyncio.run(check())
@@ -337,6 +522,7 @@ def test_foreign_tool_result_never_starts_another_task(native_app):
 @pytest.mark.parametrize("stream", [False, True])
 def test_native_server_search_without_client_schema(native_app, monkeypatch, stream):
     from pathlib import Path
+
     from llm_gateway import native_messages
 
     Path(native_app.state.gateway.cfg.external_sub.executable).write_text('''#!/usr/bin/env python3
@@ -402,6 +588,39 @@ def test_extra_foreign_result_is_not_silently_dropped(native_app):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("bad_id", [[], {}, ["toolu_test"], {"id": "toolu_test"}, None, "", 1, True])
+def test_invalid_result_id_can_be_corrected_without_replaying(native_app, bad_id):
+    async def check():
+        gw = native_app.state.gateway
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native_app), base_url="http://test") as client:
+                body = request()
+                first = await client.post("/v1/messages", json=body)
+                assert first.status_code == 200, first.text
+                session = next(iter(gw.native_messages.sessions.values()))
+                process = session.process
+                result = {"type": "tool_result", "tool_use_id": bad_id, "content": "实际内容"}
+                body["messages"] += [{"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [result]}]
+                rejected = await client.post("/v1/messages", json=body)
+                assert rejected.status_code == 400, rejected.text
+                assert rejected.json()["error"]["type"] == "invalid_tool_result"
+                assert next(iter(gw.native_messages.sessions.values())) is session
+                assert session.pending == {"toolu_test"}
+                assert session.process is process and process.returncode is None
+                assert not session.lock.locked()
+                result["tool_use_id"] = "toolu_test"
+                corrected = await client.post("/v1/messages", json=body)
+                assert corrected.status_code == 200, corrected.text
+                assert corrected.json()["stop_reason"] == "end_turn"
+                assert "实际内容" in json.dumps(corrected.json(), ensure_ascii=False)
+                assert session.process is process and process.returncode is not None
+                assert not gw.native_messages.sessions
+        finally:
+            await gw.aclose()
+    asyncio.run(check())
+
+
 def test_changed_tool_choice_is_not_silently_ignored(native_app):
     async def check():
         gw = native_app.state.gateway
@@ -423,6 +642,7 @@ def test_changed_tool_choice_is_not_silently_ignored(native_app):
 @pytest.mark.parametrize("search_fails", [False, True])
 def test_search_limits_errors_and_cleanup(native_app, monkeypatch, search_fails):
     from pathlib import Path
+
     from llm_gateway import native_messages
     from llm_gateway.server_search import SearchError
 

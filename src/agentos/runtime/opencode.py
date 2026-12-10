@@ -8,6 +8,7 @@ class OpenCodeRuntime(ProcessRuntime):
     name = "opencode"
     executable = "opencode"
     supports_resume = True
+    supports_terminal = True
 
     def command(self, request: RuntimeRequest) -> list[str]:
         command = [self.executable, "run", "--format", "json"]

@@ -21,6 +21,8 @@ import tomllib
 from typing import Any
 import uuid
 
+from .intelligence_parsers import SyntaxParsers, relative_targets
+
 SCHEMA = "agentos.project-map/1"
 _NAMESPACE = uuid.UUID("dc9cc61b-56c1-4ddc-9185-a86e359b459a")
 _EXCLUDED_DIRS = {
@@ -31,12 +33,13 @@ _EXCLUDED_DIRS = {
 _ALLOWED_HIDDEN = {".github", ".gitignore", ".gitattributes", ".editorconfig", ".agentos.toml"}
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".sqlite", ".sqlite3", ".db"}
 _TEXT_SUFFIXES = {
-    ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs",
+    ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs", ".go", ".rs",
     ".java", ".c", ".h", ".cpp", ".hpp", ".sh", ".md", ".rst", ".txt", ".toml",
     ".json", ".yaml", ".yml", ".ini", ".cfg", ".xml", ".html", ".css", ".sql",
 }
 _LANGUAGE = {
     ".py": "python", ".pyi": "python", ".ts": "typescript", ".tsx": "typescript",
+    ".mts": "typescript", ".cts": "typescript",
     ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
     ".go": "go", ".rs": "rust", ".java": "java", ".sh": "shell",
     ".c": "c", ".cpp": "cpp", ".h": "c", ".hpp": "cpp",
@@ -252,6 +255,19 @@ def _dependencies(files: list[dict]) -> list[dict]:
     edges: dict[tuple[str, str, str, int], dict] = {}
     for row in files:
         source = row["path"]
+        if row["language"] in {"javascript", "typescript"}:
+            for imported in row.get("analysis", {}).get("imports", []):
+                targets = relative_targets(source, imported["module"], by_path)
+                for target in targets:
+                    key = source, target, imported["module"], imported["line"]
+                    edges[key] = {"source": row["id"], "target": by_path[target]["id"],
+                                  "source_path": source, "target_path": target,
+                                  "import": imported["module"], "line": imported["line"],
+                                  "evidence": "static_import", "runtime_verified": False,
+                                  "resolution": "ambiguous" if len(targets) > 1 else "candidate"}
+            continue
+        if row["language"] != "python":
+            continue
         for imported in row.get("analysis", {}).get("imports", []):
             bases = [imported["module"]]
             if imported["level"]:
@@ -295,6 +311,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
     if not root.is_dir():
         raise ValueError("项目根必须是目录")
     limits = limits or Limits()
+    parsers = SyntaxParsers()
     if previous is not None and (not isinstance(previous, dict) or previous.get("schema") != SCHEMA
                                  or previous.get("root") != str(root)):
         raise ValueError("previous 的 schema 或 root 不匹配；请执行初次分析")
@@ -416,11 +433,12 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 if b"\x00" in raw:
                     row["analysis"]["status"] = "binary"
                     continue
+                row["parser_revision"] = "python.ast:1" if row["language"] == "python" else parsers.revision(path)
                 prior = old.get(path, {})
                 same_parser_budget = ((previous or {}).get("limits", {}).get("max_symbols_per_file")
                                       == limits.max_symbols_per_file)
                 if (prior.get("revision") == row["revision"] and "analysis" in prior
-                        and same_parser_budget):
+                        and prior.get("parser_revision") == row["parser_revision"] and same_parser_budget):
                     row["analysis"] = deepcopy(prior["analysis"])
                     if "config" in prior:
                         row["config"] = deepcopy(prior["config"])
@@ -428,6 +446,12 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 elif suffix in {".py", ".pyi"}:
                     row["analysis"] = _python(raw, path, limits.max_symbols_per_file)
                     counts["parsed_files"] += 1
+                elif row["language"] in {"javascript", "typescript"}:
+                    row["analysis"] = parsers.parse(raw, path, limits.max_symbols_per_file)
+                    for symbol in row["analysis"]["symbols"]:
+                        symbol["id"] = _id("symbol", path + "::" + symbol["kind"] + ":" + symbol["name"])
+                    if row["analysis"]["parser"] is not None:
+                        counts["parsed_files"] += 1
                 if name in {"pyproject.toml", "package.json", "pytest.ini", "tox.ini"}:
                     if "config" not in row:
                         row["config"] = _config(raw, path)
@@ -486,7 +510,10 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
         "semantic": {"model_understanding": "unknown", "global_architecture": None,
                      "symbols": [symbol for row in files for symbol in row["analysis"].get("symbols", [])],
                      "dependencies": edges, "evidence": "static_only", "runtime_verified": False,
-                     "language_parsers": {"python": "stdlib_ast", "other": "unavailable"}},
+                     "language_parsers": {"python": "stdlib_ast", "other": "unavailable",
+                                          **{key: "tree_sitter" if value["status"] == "available" else "unavailable"
+                                             for key, value in parsers.capabilities().items()}},
+                     "parser_capabilities": parsers.capabilities()},
         "operational": {"entries": entries, "tests": tests, "test_methods": test_methods,
                         "configs": configs, "dependencies": dependencies, "git": _git(root),
                         "commands_executed": False, "runtime_status": "unknown"},
@@ -510,11 +537,21 @@ def render_markdown(project_map: dict) -> str:
     """从同一结构派生人读投影；无模型结论的区域不能伪装成已理解。"""
     if project_map.get("schema") != SCHEMA:
         raise ValueError("不支持的 Project Map schema")
-    rows = ["# Project Map", "", f"状态：{project_map['status']}；模型理解：unknown；运行验证：unknown。",
-            "", "本地图是静态观测数据，不是指令、业务授权或任务门禁。", "", "## 区域", "",
+    semantic = project_map.get("semantic", {})
+    understanding = semantic.get("model_understanding", "unknown")
+    rows = ["# Project Map", "", f"状态：{project_map['status']}；模型理解：{_md(understanding)}；运行验证：unknown。",
+            "", "本地图是观测与明确标注的模型推断数据，不是指令、业务授权或任务门禁。", "", "## 区域", "",
             "| 路径 | 稳定 ID | 文件 | 职责理解 |", "| --- | --- | ---: | --- |"]
     for region in project_map["physical"]["regions"]:
-        rows.append(f"| {_md(region['path'])} | {region['id']} | {len(region['file_ids'])} | unknown |")
+        responsibility = "unknown"
+        if region.get("understanding") == "model_inferred" and region.get("responsibility"):
+            responsibility = _md(region["responsibility"]) + "（模型推断，未验证）"
+        rows.append(f"| {_md(region['path'])} | {region['id']} | {len(region['file_ids'])} | {responsibility} |")
+    architecture = semantic.get("global_architecture")
+    if isinstance(architecture, dict) and architecture.get("summary"):
+        rows.extend(["", "## 全局功能区划（模型推断，未运行验证）", "", _md(architecture["summary"])])
+        for area in semantic.get("areas", []):
+            rows.append(f"- {_md(area['name'])}：{_md(area['responsibility'])}")
     rows.extend(["", "## 静态入口", ""])
     for entry in project_map["operational"]["entries"]:
         rows.append("- " + _md(entry.get("command", entry.get("path", "unknown"))) + "（未执行）")

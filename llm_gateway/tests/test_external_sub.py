@@ -11,6 +11,7 @@ import httpx
 import pytest
 import yaml
 from llm_gateway.app import create_app
+from llm_gateway.config import ConfigError, GatewayConfig
 from llm_gateway.external_sub import (
     MODEL,
     ExternalSub,
@@ -18,8 +19,6 @@ from llm_gateway.external_sub import (
     parse_external_sub,
     run_external_sub,
 )
-
-from llm_gateway.config import ConfigError, GatewayConfig
 
 
 @pytest.fixture
@@ -63,6 +62,32 @@ def test_fixed_argv_stdin_and_honest_receipt(fake):
         "--home", spec.home, "run", "--agent", "antigravity", "--account", "auto",
         "--model", MODEL, "--cwd", str(cwd), "--timeout", "1", "--json",
     ]
+
+
+def test_explicit_tool_permissions_reach_seatmux_without_changing_default(fake):
+    spec, cwd, _ = fake
+    granted = replace(spec, allowed_tools=("run_shell_command", "view_file"))
+    result, code, _ = run_external_sub(granted, "任务", str(cwd))
+    assert code == 0 and result["status"] == "success"
+    argv = json.loads((cwd / "argv.json").read_text())
+    assert argv[-4:] == ["--allow-tool", "run_shell_command", "--allow-tool", "view_file"]
+    assert spec.allowed_tools == ()
+    result, code, _ = run_external_sub(spec, "任务", str(cwd))
+    assert code == 0 and "--allow-tool" not in json.loads((cwd / "argv.json").read_text())
+
+
+@pytest.mark.parametrize("tools", [("",), ("*",), ("run_*",), ("tool?",), ("--all",),
+    ("run_shell_command --all",), (None,), (True,), "run_shell_command"])
+def test_invalid_tool_grants_fail_before_spawning(fake, monkeypatch, tools):
+    spec, cwd, _ = fake
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("非法授权不得启动任务")
+
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    result, code, _ = run_external_sub(replace(spec, allowed_tools=tools), "任务", str(cwd))
+    assert code == 2 and result["error"]["code"] == "invalid_allowed_tools"
+    assert result["native_started"] is False
 
 
 @pytest.mark.parametrize("change", [
@@ -242,14 +267,22 @@ def test_official_quota_snapshots_are_readonly_and_honest(fake, monkeypatch, def
         db.execute("INSERT INTO leases VALUES('a')")
         snapshot = {"source": "official-cli", "observed_at": 950, "ttl": 120,
                     "windows": [{"name": "week", "remaining": 0.6, "resets_at": 1100}], "error": None}
-        if defect == "expired": snapshot["observed_at"] = 800
-        if defect == "reset": snapshot["windows"][0]["resets_at"] = 999
-        if defect == "future": snapshot["observed_at"] = 1001
-        if defect == "error": snapshot["error"] = "quota_unavailable"
-        if defect == "boolean": snapshot["windows"][0]["remaining"] = True
-        if defect == "source": snapshot["source"] = "local-estimate"
-        if defect == "empty": snapshot["windows"] = []
-        if defect == "nan": snapshot["windows"][0]["remaining"] = float("nan")
+        if defect == "expired":
+            snapshot["observed_at"] = 800
+        if defect == "reset":
+            snapshot["windows"][0]["resets_at"] = 999
+        if defect == "future":
+            snapshot["observed_at"] = 1001
+        if defect == "error":
+            snapshot["error"] = "quota_unavailable"
+        if defect == "boolean":
+            snapshot["windows"][0]["remaining"] = True
+        if defect == "source":
+            snapshot["source"] = "local-estimate"
+        if defect == "empty":
+            snapshot["windows"] = []
+        if defect == "nan":
+            snapshot["windows"][0]["remaining"] = float("nan")
         if defect != "missing":
             db.execute("INSERT INTO quotas VALUES('a','gemini',?)", ("{broken" if defect == "broken" else json.dumps(snapshot),))
         # 禁用账号的满额快照不能把实际账号池涂成绿色。

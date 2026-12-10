@@ -106,6 +106,7 @@ staging/stage.sh promote     # 门禁通过才覆盖生产并零停机重启
   `test_cpa_live_recovery.py`、`test_official.py`、`test_recovery_interval_config.py`（第四批：只读恢复观测、额度准入及运行态参数）；
   `test_staging_promote.py`、`test_staging_cleanup.py`（第五批：批准降级、证据缺失/过期拒绝、失败自动回滚与隔离实例有界清理，使用临时目录与假服务，绝不触碰生产）；
   `test_release_disabled_controls.py`、`test_cpa_verify.py`、`test_cpa_release.py`（第六批：生产启停状态的消费、停用排除与重新启用后的证据失效）。
+  工具回归批次另含 `test_sub_permissions.py`、`test_codec_tool_search.py` 和 `test_staging_tool_regressions.py`，确保按次授权与工具搜索转换不会只在开发时手跑而被正式 accept 漏掉。
   每批独立进程（≤3 个文件/批，避免一台机器上并行会话被内存拖死）。任何一批非零即 FAIL。
 - `verify`：对候选里的每个 Plan 别名发一次真实 `/v1/messages`
   （`max_tokens=256`，要求 HTTP 200 且响应含**可见 text** —— 只有 thinking 不算）。

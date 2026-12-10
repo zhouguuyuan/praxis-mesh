@@ -1,9 +1,9 @@
-"""只提出模型能力需求；Provider、账号、重试与真实执行由既有网关／Runtime 所有。"""
+"""提出模型能力需求并向既有 Platform 一次派工；Provider、账号和重试仍归网关／Runtime。"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Literal, Mapping, Protocol, Sequence
+from typing import Callable, Literal, Mapping, Protocol, Sequence
 
 Tier = Literal["deterministic", "sub", "super"]
 Availability = Literal["available", "unavailable", "busy", "unknown"]
@@ -351,3 +351,123 @@ def profiles_from_gateway_targets(targets: Sequence[Mapping], *, tiers: Mapping[
     if len({profile.id for profile in profiles}) != len(profiles):
         raise ValueError("公开目标 id 重复")
     return tuple(profiles)
+
+
+@dataclass(frozen=True)
+class RuntimeBinding:
+    """可信宿主的显式执行目标，不是平台新建的模型池或 provider 选择器。"""
+    runtime: str
+    model: str | None = None
+    profile_id: str | None = None
+    options: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self):
+        object.__setattr__(self, "runtime", _text(self.runtime, "runtime"))
+        if self.model is not None:
+            object.__setattr__(self, "model", _text(self.model, "model"))
+        if self.profile_id is not None:
+            object.__setattr__(self, "profile_id", _text(self.profile_id, "profile_id"))
+        if not isinstance(self.options, Mapping) or any(not isinstance(key, str) for key in self.options):
+            raise ValueError("options 必须是可信宿主的 Runtime 参数映射")
+        if set(self.options) & {"task_id", "runtime", "model", "session_id"}:
+            raise ValueError("options 不能覆盖 Task/runtime/model 或隐式恢复会话；恢复使用原生明确入口")
+        object.__setattr__(self, "options", dict(self.options))
+
+
+@dataclass(frozen=True)
+class ProgramBinding:
+    """确定性工作使用现有 Platform.program；不从配置或模型输出导入 callable。"""
+    operation: str
+    callback: Callable[[], dict]
+
+    def __post_init__(self):
+        object.__setattr__(self, "operation", _text(self.operation, "operation"))
+        if not callable(self.callback):
+            raise ValueError("确定性操作需要可信宿主的 callable")
+
+
+def execute_proposal(platform, task_id: str, features: TaskFeatures, *,
+                     bindings: Mapping[Tier, RuntimeBinding | ProgramBinding],
+                     profiles: Sequence[ModelProfile] = (), discovery: GatewayDiscovery | None = None,
+                     transport="native", allow_upgrade=False):
+    """一次明确获授权的派工；能力推断与账号选择之间不加入重试循环。
+
+    allow_upgrade 仅承接宿主已有的升级批准，不授予新费用、权限或生产操作权。
+    budget 检查的是明确价格与 token 的估算，不是供应商账单硬上限。
+    """
+    import uuid
+
+    if not isinstance(features, TaskFeatures):
+        raise ValueError("features 必须是 TaskFeatures")
+    if type(allow_upgrade) is not bool:
+        raise ValueError("allow_upgrade 必须是明确 bool，不能从角色或字符串推断授权")
+    if not isinstance(bindings, Mapping) or set(bindings) - {"deterministic", "sub", "super"}:
+        raise ValueError("bindings 仅接受 deterministic/sub/super 的显式绑定")
+    task = platform.tasks.get(task_id)
+    route_id = uuid.uuid4().hex
+    dispatched = False
+
+    def emit(kind, payload, run_id=None):
+        with platform.store.transaction() as db:
+            platform.store.emit(db, kind, workspace_id=task.workspace_id, task_id=task_id,
+                                run_id=run_id, payload={"route_id": route_id, **payload})
+
+    try:
+        if profiles and discovery is not None:
+            raise ValueError("profiles 与 discovery 只能选择一个目录来源")
+        # 与 propose 一样，普通程序和 native 路径不触发网关目录探测。
+        catalog = () if features.deterministic else tuple(profiles)
+        if not features.deterministic and discovery is not None and transport == "gateway":
+            catalog = tuple(discovery.model_profiles())
+        proposal = propose(features, profiles=catalog, transport=transport)
+        tier = proposal.requirement.tier
+        emit("route.proposed", {"proposal": proposal.to_dict()})
+        if any(item.kind == "permission" for item in features.history):
+            raise PermissionError("存在原生权限拒绝，不能通过选路换模型、账号或通道重放")
+        if any(item.native_started is not False or item.partial_work for item in features.history):
+            raise ValueError("历史执行已启动、启动未知或有局部成果；先核实原运行，不自动重放")
+        capacity_upgrade = tier == "super" and any(
+            item.kind == "capacity" and item.native_started is False and not item.partial_work
+            and item.evidence is not None for item in features.history[-1:]
+        )
+        if capacity_upgrade and not allow_upgrade:
+            raise PermissionError("已建议模型能力升级；需宿主已有真实批准，不自动增加费用")
+        binding = bindings.get(tier)
+        if tier == "deterministic":
+            if not isinstance(binding, ProgramBinding):
+                raise NotImplementedError("确定性需求缺少 ProgramBinding；不会改用模型执行")
+            dispatched = True
+            run = platform.program(task_id, binding.operation, binding.callback)
+        else:
+            if not isinstance(binding, RuntimeBinding):
+                raise NotImplementedError(f"{tier} 需求没有显式 RuntimeBinding；不静默降级或换池")
+            match = None
+            if binding.profile_id is not None:
+                match = next((item for item in proposal.matches if item.profile_id == binding.profile_id), None)
+                if match is None:
+                    raise ValueError("绑定的 profile_id 没有对应公开目录元数据，不能从模型名称补造")
+                if match.status in {"incompatible", "unavailable"}:
+                    raise ValueError("绑定的模型不满足能力/窗口/预算约束或明确不可用：" + ",".join(match.reasons))
+            if features.budget_usd is not None:
+                if match is None or match.estimated_cost_usd is None:
+                    raise ValueError("预算估算未知；需要明确 profile、单价和输入/输出 token，不把未知当免费")
+                if match.estimated_cost_usd > features.budget_usd:
+                    raise ValueError("所需能力估算超预算，不静默降级或执行")
+            # options 可能包含私有连接信息，不能广播到事件。
+            emit("route.selected", {"tier": tier, "runtime": binding.runtime,
+                                    "requested_model": binding.model, "profile_id": binding.profile_id,
+                                    "fit_status": match.status if match else "unknown",
+                                    "estimated_cost_usd": match.estimated_cost_usd if match else None})
+            dispatched = True
+            run = platform.run(task_id, binding.runtime, model=binding.model, **binding.options)
+        persisted = platform.tasks.get_run(run.id)
+        if persisted.task_id != task_id:
+            raise ValueError("执行入口没有返回选定 Task 的真实 Run，不视为派工成功")
+        emit("route.dispatched", {"tier": tier, "run_status": persisted.status,
+                                  "automatic_replay": False}, run_id=persisted.id)
+        return persisted
+    except BaseException as exc:
+        emit("route.failed" if dispatched else "route.rejected", {
+            "error_type": type(exc).__name__, "automatic_replay": False,
+        })
+        raise

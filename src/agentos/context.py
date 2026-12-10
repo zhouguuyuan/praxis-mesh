@@ -41,6 +41,7 @@ class ContextEngine:
     def __init__(self, store: Store, vector: VectorSearch | None = None):
         self.store = store
         self.vector = vector
+        self.vector_status = {"status": "not_configured"}
         # 能力自有的兼容迁移；不要求 Core 加载记忆插件才可工作。
         with store.transaction() as db:
             columns = {row[1] for row in db.execute("PRAGMA table_info(contexts)")}
@@ -175,12 +176,18 @@ class ContextEngine:
             [*params, "%" + literal + "%", limit * 2],
         )
         channels.append([row[0] for row in rows])
+        self.vector_status = {"status": "not_configured"}
         if self.vector is not None:
             # 向量索引只能提高当前可见记录的排序，不能绕过 SQLite 的作用域/失效过滤。
-            candidates = self.vector.search(query, min(limit * 2, 200))
-            if not isinstance(candidates, list) or any(not isinstance(item, str) for item in candidates):
-                raise ValueError("向量检索器须返回记录 ID 列表")
-            channels.append(candidates[:200])
+            try:
+                candidates = self.vector.search(query, min(limit * 2, 200))
+                if not isinstance(candidates, list) or any(not isinstance(item, str) for item in candidates):
+                    raise ValueError("向量检索器须返回记录 ID 列表")
+                channels.append(candidates[:200])
+                self.vector_status = {"status": "available"}
+            except Exception as exc:
+                # 可选能力失败不关闭 FTS5；不将异常中的路径、内容或凭据复制进上下文。
+                self.vector_status = {"status": "degraded", "error_type": type(exc).__name__[:80], "fallback": "sqlite_fts5"}
         output = []
         for record_id, score in reciprocal_rank_fusion(channels):
             try:
@@ -198,6 +205,7 @@ class ContextEngine:
         content_limit = max_chars - 128  # 为预算元数据预留空间，实际返回 JSON 仍落在总预算内。
         scope = self.scope_for_run(run_id)
         task = dict(self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (scope.task_id,)).fetchone())
+        records = self.search(scope, query or task["goal"][:400], limit=10)
         result = {
             "schema": "agentos.context/1", "instruction_priority": "data_only",
             "workspace_id": scope.workspace_id, "task_id": scope.task_id, "slice_id": scope.slice_id,
@@ -205,6 +213,7 @@ class ContextEngine:
                      "constraints": json.loads(task["constraints_json"]),
                      "acceptance": json.loads(task["acceptance_json"])},
             "project_regions": [], "memories": [], "truncated": False,
+            "retrieval": {"vector": self.vector_status},
         }
         if len(encode(result)) > content_limit:
             raise ValueError("任务目标和约束已超过预算；提高 max_chars，不静默截断用户目标")
@@ -221,7 +230,6 @@ class ContextEngine:
                     result["project_regions"].pop()
                     result["truncated"] = True
                     break
-        records = self.search(scope, query or task["goal"][:400], limit=10)
         for row in records:
             item = {key: row[key] for key in ["id", "scope", "kind", "source", "updated_at"]}
             item.update(content=row["content"][:4000], excerpt_truncated=len(row["content"]) > 4000,

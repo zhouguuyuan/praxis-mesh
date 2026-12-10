@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from dataclasses import asdict, is_dataclass
 import hmac
 from importlib.util import find_spec
@@ -11,7 +13,7 @@ from typing import Literal
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -23,6 +25,30 @@ class WorkspaceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(min_length=1, max_length=4096)
     kind: str = "persistent"
+
+
+class WorkspaceStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["active", "idle", "archived"]
+
+
+class RecycleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dry_run: StrictBool = True
+
+
+class MapScheduleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    interval_seconds: float = Field(default=3600, gt=0, allow_inf_nan=False)
+    enabled: StrictBool = False
+
+
+class CleanupScheduleInput(MapScheduleInput):
+    interval_seconds: float = Field(default=86400, gt=0, allow_inf_nan=False)
+    dry_run: StrictBool = True
+    idle_after: float = Field(default=86400, ge=0, allow_inf_nan=False)
+    archive_after: float = Field(default=604800, ge=0, allow_inf_nan=False)
+    recycle_after: float = Field(default=2592000, ge=0, allow_inf_nan=False)
 
 
 class TaskInput(BaseModel):
@@ -41,6 +67,7 @@ class RunInput(BaseModel):
     timeout: float = Field(default=600, gt=0, le=86400, allow_inf_nan=False)
     session_id: str | None = Field(default=None, max_length=1000)
     access: Literal["read-only", "read-write"] = "read-write"
+    terminal: StrictBool = False
 
 
 class CompletionInput(BaseModel):
@@ -57,6 +84,7 @@ class PluginGitHubInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repository: str = Field(min_length=1, max_length=200)
     revision: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
+    subdirectory: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 class PluginGrantInput(BaseModel):
@@ -188,6 +216,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         code = getattr(exc, "code", None)
         return JSONResponse({"detail": str(exc), "code": code}, status_code=501 if code == "unsupported" else 400)
 
+    @app.exception_handler(NotImplementedError)
+    async def unsupported_operation(request: Request, exc: NotImplementedError):
+        return JSONResponse({"detail": str(exc), "code": "unsupported", "automatic_retry": False}, status_code=501)
+
     @app.exception_handler(KeyError)
     async def not_found(request: Request, exc: KeyError):
         return JSONResponse({"detail": str(exc)}, status_code=404)
@@ -212,6 +244,36 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             return _data(service.workspaces.attach(body.path, kind=body.kind))
 
+    @app.post("/api/workspaces/{workspace_id}/status")
+    def workspace_status(workspace_id: str, body: WorkspaceStatusInput):
+        with platform() as service:
+            return _data(service.workspaces.set_status(workspace_id, body.status))
+
+    @app.post("/api/workspaces/{workspace_id}/recycle")
+    def recycle(workspace_id: str, body: RecycleInput):
+        with platform() as service:
+            return service.workspaces.recycle(workspace_id, dry_run=body.dry_run)
+
+    @app.get("/api/workspaces/{workspace_id}/cleanup")
+    def cleanup_status(workspace_id: str):
+        with platform() as service:
+            return service.cleanup_status(workspace_id)
+
+    @app.post("/api/workspaces/{workspace_id}/cleanup/schedule", status_code=201)
+    def schedule_cleanup(workspace_id: str, body: CleanupScheduleInput):
+        with platform() as service:
+            return service.schedule_cleanup(workspace_id, **body.model_dump())
+
+    @app.get("/api/workspaces/{workspace_id}/map/maintenance")
+    def map_maintenance(workspace_id: str):
+        with platform() as service:
+            return service.map_maintenance_status(workspace_id)
+
+    @app.post("/api/workspaces/{workspace_id}/map/schedule", status_code=201)
+    def schedule_map(workspace_id: str, body: MapScheduleInput):
+        with platform() as service:
+            return service.schedule_map(workspace_id, interval_seconds=body.interval_seconds, enabled=body.enabled)
+
     @app.get("/api/tasks")
     def tasks(workspace_id: str):
         with platform() as service:
@@ -234,7 +296,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def run(task_id: str, body: RunInput):
         with platform() as service:
             return _data(service.run(task_id, body.runtime, model=body.model, timeout=body.timeout,
-                                     session_id=body.session_id, access=body.access))
+                                     session_id=body.session_id, access=body.access, terminal=body.terminal))
 
     @app.post("/api/tasks/{task_id}/complete")
     def complete(task_id: str, body: CompletionInput):
@@ -331,9 +393,9 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/automation/jobs", status_code=201)
     def automation_create(body: AutomationInput):
         with platform() as service:
-            if body.run.session_id is not None:
-                raise HTTPException(422, "自动化每次创建新 Task，不能从其他任务恢复 Session")
-            config = {**body.task.model_dump(exclude={"workspace_id"}), **body.run.model_dump(exclude={"session_id"})}
+            if body.run.session_id is not None or body.run.terminal:
+                raise HTTPException(422, "自动化创建新 Task，不恢复其他任务 Session，也不自动打开交互终端")
+            config = {**body.task.model_dump(exclude={"workspace_id"}), **body.run.model_dump(exclude={"session_id", "terminal"})}
             return automation(service).create_job(body.id, workspace_id=body.task.workspace_id,
                 callback="agent_task", trigger=body.trigger, config=config,
                 interval_seconds=body.interval_seconds, risk=body.risk)
@@ -358,6 +420,128 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             return {"triggers": automation(service).tick(limit=limit)}
 
+    def terminal_call(task_id: str, run_id: str, operation: str, **arguments):
+        with platform() as service:
+            service.tasks.get(task_id)
+            if service.tasks.get_run(run_id).task_id != task_id:
+                raise PermissionError("Run 不属于所选 Task")
+            return getattr(service, operation)(run_id, **arguments)
+
+    @app.get("/api/tasks/{task_id}/runs/{run_id}/terminal")
+    def terminal_capabilities(task_id: str, run_id: str):
+        return terminal_call(task_id, run_id, "terminal_capabilities")
+
+    @app.websocket("/api/tasks/{task_id}/runs/{run_id}/terminal")
+    async def terminal_socket(socket: WebSocket, task_id: str, run_id: str):
+        # 浏览器 WebSocket 不能设置 Authorization：token 只通过首认证帧发送，不进入 URL。
+        try:
+            if socket.url.hostname not in _LOCAL or socket.url.query:
+                raise ValueError("终端只接受明确本机 Host，不接受 URL 参数")
+            origin = _origin(socket.headers.get("origin", ""))
+            scheme = "https" if socket.url.scheme == "wss" else "http"
+            own = _origin(str(socket.url.replace(scheme=scheme, path="/", query="")))
+            if origin != own and origin not in permitted_origins:
+                raise ValueError("终端 Origin 未获允许")
+        except ValueError:
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        send_lock = asyncio.Lock()
+
+        async def send(message):
+            async with send_lock:
+                await socket.send_json(message)
+
+        async def receive():
+            frame = await socket.receive()
+            if frame["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(frame.get("code", 1000))
+            raw = frame.get("text")
+            if raw is None or len(raw.encode("utf-8")) > 65_536:
+                raise ValueError("终端须使用不超过 64 KiB 的 JSON 文本帧")
+            document = json.loads(raw)
+            if not isinstance(document, dict):
+                raise ValueError("终端帧必须是 JSON object")
+            return document
+
+        tasks = []
+        try:
+            auth = await asyncio.wait_for(receive(), timeout=5)
+            provided = auth.get("token")
+            if (auth.get("type") != "auth" or auth.keys() - {"type", "token", "offset"}
+                    or not isinstance(provided, str)
+                    or not hmac.compare_digest(provided.encode(), access_token.encode())):
+                await socket.close(code=1008)
+                return
+            cursor = auth.get("offset", 0)
+            if type(cursor) is not int or not 0 <= cursor < 2**63:
+                raise ValueError("终端 offset 必须是非负字节偏移")
+            capabilities = await asyncio.to_thread(terminal_call, task_id, run_id, "terminal_capabilities")
+            if not capabilities.get("terminal"):
+                raise NotImplementedError("此 Run 未显式启用原生 PTY；不能打开任意 Shell")
+            await send({"type": "ready", "run_id": run_id, "task_id": task_id,
+                        "capabilities": capabilities, "offset": cursor})
+
+            async def output():
+                nonlocal cursor
+                while True:
+                    chunk = await asyncio.to_thread(terminal_call, task_id, run_id, "terminal_read",
+                                                    offset=cursor, limit=32_768)
+                    if chunk["data"]:
+                        cursor = chunk["next_offset"]
+                        await send({"type": "output", **chunk})
+                    if chunk["eof"]:
+                        await send({"type": "eof", "offset": cursor})
+                        return
+                    if not chunk["data"]:
+                        await asyncio.sleep(0.1)
+
+            async def input_messages():
+                while True:
+                    message = await receive()
+                    kind = message.get("type")
+                    if kind == "input" and not message.keys() - {"type", "data", "encoding"}:
+                        data = message.get("data")
+                        if not isinstance(data, str):
+                            raise ValueError("终端 input.data 必须是字符串")
+                        encoding = message.get("encoding", "utf-8")
+                        if encoding == "base64":
+                            data = base64.b64decode(data, validate=True)
+                        elif encoding != "utf-8":
+                            raise ValueError("终端输入仅接受 utf-8 或 base64")
+                        requested = len(data.encode("utf-8") if isinstance(data, str) else data)
+                        written = await asyncio.to_thread(terminal_call, task_id, run_id, "run_send", data=data)
+                        await send({"type": "input_ack", "requested": requested, "written": written,
+                                    "complete": written == requested, "automatic_retry": False})
+                    elif kind == "resize" and not message.keys() - {"type", "rows", "cols"}:
+                        rows, cols = message.get("rows"), message.get("cols")
+                        if any(type(value) is not int or not 1 <= value <= 1000 for value in (rows, cols)):
+                            raise ValueError("终端 rows/cols 须为 1–1000 的整数")
+                        resized = await asyncio.to_thread(terminal_call, task_id, run_id, "run_resize",
+                                                          rows=rows, cols=cols)
+                        await send({"type": "resize_ack", "resized": resized, "rows": rows, "cols": cols})
+                    else:
+                        raise ValueError("终端仅支持 input/resize；断开连接不代表取消 Run")
+
+            tasks = [asyncio.create_task(output()), asyncio.create_task(input_messages())]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+            await socket.close(code=1000)
+        except WebSocketDisconnect:
+            pass
+        except (ValueError, OSError, NotImplementedError, asyncio.TimeoutError, binascii.Error) as exc:
+            await send({"type": "error", "code": "unsupported" if isinstance(exc, NotImplementedError) else "terminal_error",
+                        "detail": str(exc) or "终端认证超时", "automatic_retry": False})
+            await socket.close(code=1008)
+        finally:
+            # 只清理这条传输连接，不取消、重放或重开原生 Run。
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
     @app.get("/api/plugins")
     def plugin_list():
         manager = plugins()
@@ -369,7 +553,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
     @app.post("/api/plugins/install-github", status_code=201)
     def plugin_install_github(body: PluginGitHubInput):
-        return plugins().install_github(body.repository, body.revision)
+        return plugins().install_github(body.repository, body.revision, subdirectory=body.subdirectory)
 
     @app.get("/api/plugins/{plugin_id}/versions")
     def plugin_versions(plugin_id: str):
@@ -404,7 +588,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             "model_requirements": {"enabled": True, "reason": "纯能力需求建议，不选择账号、调用模型或启动重放"},
             "automation_management": {"enabled": True, "reason": "持久队列与显式 tick；默认 disabled，没有后台守护进程"},
             "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "声明式插件管理；第三方进程没有 OS 沙箱时仍 Unsupported"},
-            "interactive_terminal": {"enabled": False, "reason": "当前输出为只读事件，不是交互 Shell"},
+            "interactive_terminal": {"enabled": True, "reason": "显式选择支持 PTY 的 Runtime；按 Task/Run 鉴权的 WebSocket，不创建任意 Shell；断连不取消或重放"},
         })
         return {"capabilities": declared}
 

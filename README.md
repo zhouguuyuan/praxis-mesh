@@ -2,7 +2,7 @@
 
 本地优先、插件化、与模型无关的 Agent 工作平台。一次安装连接多个项目，源码留在原处；平台状态集中存储，默认不上传项目、会话或记忆。
 
-**当前是开发版，不是完整 P0–P7 验收或生产迁移完成证明。** 已实现可运行的全局 Workspace、SQLite Task/Run/Events、CLI/SDK、项目地图、作用域记忆、原生 Runtime、声明式插件与本地 Web API。真实模型表现、跨 Provider 成本收益、生产兼容和未实现扩展仍需单独验证。
+**当前是开发版，不是完整 P0–P7 验收或生产迁移完成证明。** 已实现全局 Workspace、统一 Task/Run/Events、公开 Runtime 注册、自适应显式派工、周期地图／安全回收、可选 JS/TS AST 与本地向量检索、受限插件进程及双向终端工作台。真实模型／Embedding 表现、跨 Provider 成本收益、生产兼容和公开发布仍须分别验收。
 
 ## 快速开始
 
@@ -92,7 +92,7 @@ npm --prefix apps/web ci
 AGENTOS_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --host 127.0.0.1
 ```
 
-工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。xterm 当前用于输出查看，不冒充原生 Runtime 尚未提供的交互式 Shell。
+工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
 
 ## 安全回收
 
@@ -101,7 +101,10 @@ agentos workspace state wsp_ID idle
 agentos workspace recycle wsp_ID             # dry-run
 agentos workspace recycle wsp_ID --apply     # 只清可重建地图
 agentos workspace promote wsp_ID             # 转为持久工作空间
+agentos workspace maintain --dry-run         # 生命周期维护预览
 agentos workspace maintain                   # 显式执行生命周期维护
+agentos workspace cleanup-schedule wsp_ID     # 默认禁用、仅预览的周期维护计划
+agentos workspace cleanup-status wsp_ID
 ```
 
 回收**不删除源文件、Git 修改、Run 日志、Task 记录、记忆或成果**，不会清理用户目录。存在未交付任务时拒绝回收。持久或外部工作空间不自动回收。地图缺失或过时不阻塞正常任务。
@@ -122,7 +125,7 @@ agentos plugin profile Minimal            # 停用非核心插件，Core 仍可�
 
 自动化默认 disabled；去重、dispatching、dispatch 与用户 Task 终态分开，不重放崩溃中副作用未知的执行。配置仅引用可信已注册能力，高风险任务必须保留真实领域授权；内置普通 `agent_task` 不授予实盘许可。
 
-插件安装默认 disabled，启用需要显式权限，版本不自动覆盖。声明式扩展可以执行，第三方可执行进程在没有经过验证的 OS sandbox 时保持 Unsupported。完整 Manifest、示例真实路径和启用步骤以 [Plugin SDK](docs/PLUGINS.md) 为准。
+插件安装默认 disabled，启用需要显式权限，版本不自动覆盖。`plugin registry --index index.json` 只读索引，`plugin install-index ID --index index.json` 安装固定版本；`plugin invoke ID EXTENSION --arguments args.json` 调用已启用扩展。可执行插件需可信宿主显式注入 Linux Bubblewrap/seccomp 沙箱：CLI 使用 `plugin --process-sandbox …`，API 默认不执行第三方进程。已支持单进程 JSON 协议、只读快照与显式 Workspace 授权；网络、线程及多进程保持 Unsupported。完整 Manifest、示例与限制以 [Plugin SDK](docs/PLUGINS.md) 为准。
 
 ## Runtime 与能力边界
 
@@ -130,7 +133,7 @@ agentos plugin profile Minimal            # 停用非核心插件，Core 仍可�
 - ACP：可选 `.[acp]`，复用官方 SDK；Agent 需显式提供。权限请求保持拒绝，能力未提供时返回 Unsupported。
 - 支持本机及按需 Worktree、SSH、Container；只有实际完成测试的范围才能视为可用，远端进程清理不能从本机 SSH 退出推断。
 - 已识别 Claude/SeatMux 收据与普通未知结果分开；未识别协议保留 Unknown。
-- `send`、WebSocket 双向终端、完整第三方插件 OS sandbox 不是当前已交付能力。
+- `agentos run TASK_ID --runtime codex --terminal` 提供显式 POSIX PTY；需要真实 TTY，`Ctrl-]` 取消。SDK 支持同服务活跃 Run 的 send/resize 与偏移日志回放；batch/ACP 不支持终端 send，PTY 退出 0 仍可能是 Unknown。
 - Workspace 访问策略、任务片过滤及插件声明**不是 OS 级沙箱或不同 Unix 用户间权限边界**。同一账号能读取数据目录的进程被视为可信宿主。
 - 不修改生产模型池、不擅自启用付费回退。原生权限、服务商条款及真实资金／上线授权继续生效。
 
@@ -160,7 +163,7 @@ python3 -m pytest tests/test_intelligence.py tests/test_intelligence_models.py t
 - [Aider Repo Map](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py)：参考符号、依赖与预算策略，不搬入整套 Agent。
 - [Repomix](https://github.com/yamadashy/repomix)：参考压缩投影与忽略边界，不把全部项目打包进长期记忆。
 - [Serena](https://github.com/oraios/serena)：应用为 GPL-3.0-or-later，SolidLSP 为 MIT；仅作设计参考，不复制应用代码。
-- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter)：后续可选多语言解析器；当前 Python AST 提取可离线运行。
+- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter)：`.[intelligence]` 可选 JS/TS AST，精确固定已测试版本；Python AST 默认离线可用。细节见 [项目认知](docs/PROJECT_INTELLIGENCE.md)。
 - [ACP Python SDK](https://github.com/agentclientprotocol/python-sdk)：复用公开协议实现，避免自写 JSON-RPC 传输。
 
-项目名称冲突、公开许可、第三方源码清理、插件索引仓库与自动发布均须按公开发布流程完成；本开发版不等于已通过这些检查。
+自有源码采用 [MIT License](LICENSE)，第三方依赖与参考边界见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。[名称评估](docs/NAMING.md) 已确认多个 AgentOS 同名上游，不能宣称名称唯一或包名已预留；商标清权、完整依赖许可与隐私审查、官方索引和正式发布仍须分别验收。GitHub 公开创建曾返回服务端错误，不能把本地构建当作公开成功。

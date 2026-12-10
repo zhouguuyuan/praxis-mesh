@@ -39,7 +39,10 @@ class TaskManager:
     def list(self, workspace_id: str) -> list[Task]:
         return [self.get(row[0]) for row in self.store.connection.execute("SELECT id FROM tasks WHERE workspace_id=? ORDER BY created_at,id", (workspace_id,))]
 
-    def create(self, workspace_id: str, goal: str, context: str = "", constraints=(), acceptance=(), slice_id: str | None = None) -> Task:
+    def create(self, workspace_id: str, goal: str, context: str = "", constraints=(), acceptance=(), slice_id: str | None = None,
+               *, touch_workspace: bool = True) -> Task:
+        if type(touch_workspace) is not bool:
+            raise ValueError("touch_workspace 必须是明确 bool，仅表示本次操作是否属于项目使用")
         goal = text(goal, "goal")
         if not isinstance(context, str):
             raise ValueError("context 必须是文本")
@@ -52,8 +55,10 @@ class TaskManager:
             if workspace is None or workspace["status"] == "recycled":
                 raise ValueError("工作空间不存在或已回收，请先重新接入")
             db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)", (task_id, workspace_id, slice_id, goal, context, encode(constraints), encode(acceptance), "pending", now, now))
-            db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, workspace_id))
-            Store.emit(db, "task.created", workspace_id=workspace_id, task_id=task_id, payload={"goal": goal, "slice_id": slice_id})
+            if touch_workspace:
+                db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, workspace_id))
+            Store.emit(db, "task.created", workspace_id=workspace_id, task_id=task_id,
+                       payload={"goal": goal, "slice_id": slice_id, "touch_workspace": touch_workspace})
         return self.get(task_id)
 
     def get_run(self, run_id: str) -> Run:
@@ -68,7 +73,9 @@ class TaskManager:
         self.get(task_id)
         return [self.get_run(row[0]) for row in self.store.connection.execute("SELECT id FROM runs WHERE task_id=? ORDER BY created_at,id", (task_id,))]
 
-    def create_run(self, task_id: str, runtime: str, *, resume: bool = False) -> Run:
+    def create_run(self, task_id: str, runtime: str, *, resume: bool = False, touch_workspace: bool = True) -> Run:
+        if type(touch_workspace) is not bool:
+            raise ValueError("touch_workspace 必须是明确 bool，仅表示本次操作是否属于项目使用")
         runtime, now = text(runtime, "runtime"), time.time()
         run_id = new_id("run")
         with self.store.transaction() as db:
@@ -82,8 +89,10 @@ class TaskManager:
                 raise ValueError("显式任务依赖尚未交付：" + ", ".join(row[0] for row in unmet))
             db.execute("INSERT INTO runs(id,task_id,runtime,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)", (run_id, task_id, runtime, now, now))
             db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=?", (now, task_id))
-            db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, task.workspace_id))
-            Store.emit(db, "run.created", workspace_id=task.workspace_id, task_id=task_id, run_id=run_id, payload={"runtime": runtime})
+            if touch_workspace:
+                db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, task.workspace_id))
+            Store.emit(db, "run.created", workspace_id=task.workspace_id, task_id=task_id, run_id=run_id,
+                       payload={"runtime": runtime, "touch_workspace": touch_workspace})
         return self.get_run(run_id)
 
     def start_run(self, run_id: str) -> Run:

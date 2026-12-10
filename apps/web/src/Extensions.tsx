@@ -15,13 +15,14 @@ export function Extensions() {
   const [path,setPath]=useState('');
   const [repository,setRepository]=useState('');
   const [revision,setRevision]=useState('');
+  const [subdirectory,setSubdirectory]=useState('');
   const [profile,setProfile]=useState('minimal');
   const [selected,setSelected]=useState<Plugin>();
   const [grants,setGrants]=useState<string[]>([]);
   const list=useQuery({queryKey:['plugins'],queryFn:()=>request<{plugins:Plugin[];profile:string}>('/plugins')});
   const changed=()=>{void cache.invalidateQueries({queryKey:['plugins']});void cache.invalidateQueries({queryKey:['capabilities']});};
   const install=useMutation({mutationFn:()=>request(source==='directory'?'/plugins/install-directory':'/plugins/install-github',
-    {method:'POST',body:JSON.stringify(source==='directory'?{path}:{repository,revision})}),onSuccess:changed});
+    {method:'POST',body:JSON.stringify(source==='directory'?{path}:{repository,revision,...(subdirectory?{subdirectory}:{})})}),onSuccess:changed});
   const toggle=useMutation({mutationFn:(plugin:Plugin)=>request(`/plugins/${encodeURIComponent(plugin.id)}/${plugin.enabled?'disable':'enable'}`,
     {method:'POST',...(plugin.enabled?{}:{body:JSON.stringify({granted_permissions:grants})})}),onSuccess:()=>{setSelected(undefined);changed();}});
   const apply=useMutation({mutationFn:()=>request<{blocked:Array<{id:string;message:string}>}>('/profile',{method:'POST',body:JSON.stringify({name:profile})}),onSuccess:changed});
@@ -32,7 +33,7 @@ export function Extensions() {
     <form onSubmit={event=>{event.preventDefault();install.mutate();}}>
       <label>安装来源<select value={source} onChange={event=>setSource(event.target.value)}><option value="directory">本机插件目录</option><option value="github">GitHub 固定提交</option></select></label>
       {source==='directory'?<label>插件源目录<input required value={path} onChange={event=>setPath(event.target.value)} placeholder="/path/to/plugin"/></label>
-      :<><label>GitHub owner/repo<input required value={repository} onChange={event=>setRepository(event.target.value)} placeholder="owner/repository"/></label><label>完整提交 ID<input required pattern="[0-9a-fA-F]{40}" value={revision} onChange={event=>setRevision(event.target.value)}/></label><p className="hint">此操作会显式联网下载所选提交，不运行安装脚本、不自动启用。</p></>}
+      :<><label>GitHub owner/repo<input required value={repository} onChange={event=>setRepository(event.target.value)} placeholder="owner/repository"/></label><label>完整提交 ID<input required pattern="[0-9a-fA-F]{40}" value={revision} onChange={event=>setRevision(event.target.value)}/></label><label>仓库内插件子目录（可选）<input value={subdirectory} onChange={event=>setSubdirectory(event.target.value)} placeholder="examples/plugin；留空使用仓库根"/></label><p className="hint">此操作会显式联网下载所选提交，不运行安装脚本、不自动启用。子目录只能为安全相对路径，不能包含 .. 或符号链接。</p></>}
       <button className="primary-button" disabled={install.isPending}>安装并保持禁用</button>
     </form>
     <form className="search-form" onSubmit={event=>{event.preventDefault();apply.mutate();}}>

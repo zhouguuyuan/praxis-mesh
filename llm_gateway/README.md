@@ -285,6 +285,8 @@ Sub 只有一个按顺序排列的统一任务池 `model_pools.agentos-subordina
 
 **原生入口**：正常使用 Agent / Workflow，模型绑定仍为完整 `agentos-subordinate`，无需 Super 先遇到 409 再改走 Bash。原生桥接由网关持有，SeatMux `model-session` NDJSON 子进程持有账号租约和官方 ACP 会话；MCP 工具请求返回给客户端执行，`tool_result` 回送同一会话。桥接只挂载私有临时目录，不挂载用户项目、不自动批准业务工具。工具轮之间固定目标，正常结束、取消、空闲超时及关闭网关都会清理本次进程/租约。
 
+客户端 custom `ToolSearch`、工具定义中的 `defer_loading` 和结果中的 `tool_reference` 在原生入口原样交给 SeatMux；引用只可展开启动时已声明的工具。工具轮之间仅改变 `cache_control`、`defer_loading` 或工具列表顺序，不会更换会话或工具身份；工具名称、schema、类型、集合和 `tool_choice` 的实际变化仍拒绝。服务端 BM25/regex ToolSearch 尚未实现，会在启动任何任务前返回 `400 unsupported_server_tool`，不静默回退。活动会话收到非法或不匹配的 `tool_use_id` 时返回 `400 invalid_tool_result`，不发送工具结果；使用原 `tool_use.id` 修正结果后，可继续同一会话而不重放任务。定向回归：`.venv/bin/python -m pytest -o addopts='' -q tests/test_native_messages.py`。
+
 原生验收（父模型为本地 mock，子 Agent 经真实 SeatMux 使用现有 Plan）：
 
 ```bash
@@ -307,6 +309,8 @@ TASK
 
 ./gw.sh sub --status   # 只读配置与既有历史，不提交任务
 ```
+
+直接 CLI 开发 Sub 默认不批准 agy 原生工具。若用户已明确授权**本次新任务**所需的工具，可追加可重复的 `--allow-tool NAME`，例如 `./gw.sh sub --model hydrogen4 --cwd "$PWD" --allow-tool run_command`（任务正文仍从 stdin 输入；本机 agy 实测命令工具名为 `run_command`，不会把其他 CLI 的 `run_shell_command` 自动映射成授权）。仅按精确名称透传给本次 SeatMux/agy 的 `run`，不支持通配符、不修改配置或后续任务默认权限，也不向其他运行时授予权限。需要的工具名应以实际 `error.tool` 为准，不从命令标题猜测；已开始任务的 `permission_required` 仍保留错误，不能自动补授权后重放。未配置 SeatMux、非法名称、与 `--status` 同用或显式固定非 SeatMux/agy 目标时，在启动前明确报错。复用 SeatMux 既有 `--allow-tool` 与官方 [ACP 单次权限协议](https://agentclientprotocol.com/protocol/tool-calls)，不另建权限引擎；回归：`tests/test_sub_permissions.py`、`tests/test_external_sub.py`。
 
 未传 `--model` 时，`gw.sh sub` 在启动前按 `hydrogen4 → cpa-luna` 顺序评估完整池，可跳过**明确未启动任务且不可用**的目标：SeatMux 原子选号返回 `no_eligible_account`，或入口未配置/无法启动时，继续尝试 `cpa-luna`，不要求所有账号都是新鲜零余额，也不因首项失败就让主会话接管。额度未知、过期或忙碌不等于耗尽，`selection.skipped` 保留实际错误而不是伪报额度耗尽；单独的只读快照也不能作为跳过依据。命中 `hydrogen4` 时由 SeatMux 现有 `run auto` 自行刷新过期官方配额并原子选号，不另新增选号器。显式 `--model <target-id>` 则直接固定该单目标。选定后按目标的 `agent`/`gateway` 进入对应完整执行器（CPA 的 HTTP 目标或 Hydrogen 的 SeatMux → `agy`）；**任务一旦开始执行，发生执行后失败、权限拒绝或超时都不跨目标重放**，也不自动付费 fallback。目标配置仍经既有候选发布流程晋升。结果 JSON 保留 `account/model/account_ref/native_exit_code/usage/error/duration_seconds` 以及 `requested_model/served_model/selected_account/seatmux_exit_code/channel/native_cli`；`served_model` 或 `selected_account` 缺失或为 `null` 时必须保持未知，不能从 `requested_model` 或配置的 `account.ref` 推断实际模型或实际账号。HTTP 原始 CLI 不提供 served/实际账号时保持 `null`。成功还须外层命令退出 0、`status=success` 和有效响应/产物。SeatMux ACP 另须 `seatmux_exit_code=0`、`protocol=acp`、`auth_method=oauth-personal`、`stop_reason=end_turn`、无 error/权限拒绝，且 `process_cleanup=exited` 配 `native_exit_code=0`，或 `process_cleanup=terminated` 配真实 `native_exit_code=-15`（受控 SIGTERM）；不能把任意负退出当成功或伪造成 0。legacy 单次 CLI 与 Claude Code 仍须原生退出 0；命令失败保留诊断。
 

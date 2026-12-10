@@ -63,6 +63,57 @@ def create(service, workspace_id, job_id="job", **options):
     return service.create_job(job_id, workspace_id=workspace_id, callback="platform-task", **options)
 
 
+def test_disable_workspace_jobs_without_schema_is_noop_in_callers_transaction(tmp_path):
+    store = Store(tmp_path / "state")
+    try:
+        before = store.connection.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall()
+        with store.transaction() as db:
+            assert AutomationService.disable_workspace_jobs(db, "not-initialized", now=123) == []
+            assert db.in_transaction
+        after = store.connection.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall()
+        assert [tuple(row) for row in before] == [tuple(row) for row in after]
+    finally:
+        store.close()
+
+
+def test_disable_workspace_jobs_is_scoped_atomic_and_retains_queued_work(fixture):
+    store, service, api, _, workspace, project = fixture
+    other = new_id("workspace")
+    with store.transaction() as db:
+        db.execute("INSERT INTO workspaces(id,root,kind,status,created_at,touched_at) VALUES(?,?,?,?,?,?)",
+                   (other, str(project / "other"), "ephemeral", "active", 100, 100))
+    create(service, workspace, "enabled")
+    create(service, workspace, "already-disabled")
+    create(service, other, "other-workspace")
+    service.set_enabled("enabled", True)
+    service.set_enabled("other-workspace", True)
+    trigger_id = service.manual("enabled", request_id="queued-before-recycle")["id"]
+    baseline = len(store.events(workspace, limit=1000))
+    with pytest.raises(RuntimeError, match="rollback"):
+        with store.transaction() as db:
+            assert AutomationService.disable_workspace_jobs(db, workspace, now=123) == ["enabled"]
+            raise RuntimeError("rollback")
+    assert service.job("enabled")["enabled"] is True
+    assert len(store.events(workspace, limit=1000)) == baseline
+    with store.transaction() as db:
+        assert AutomationService.disable_workspace_jobs(db, workspace, now=123) == ["enabled"]
+        assert db.in_transaction
+    assert service.job("enabled")["enabled"] is False
+    assert service.job("enabled")["updated_at"] == 123
+    assert service.job("other-workspace")["enabled"] is True
+    assert service.trigger(trigger_id)["state"] == "queued"
+    assert service.run_pending() == [] and not api.calls
+    assert {job["id"] for job in service.jobs(workspace)} == {"enabled", "already-disabled"}
+    events = store.events(workspace, limit=1000)
+    disabled = [event for event in events if event["kind"] == "automation.job_disabled"]
+    assert len(disabled) == 1 and disabled[0]["payload"]["job_id"] == "enabled"
+    with store.transaction() as db:
+        assert AutomationService.disable_workspace_jobs(db, workspace, now=124) == []
+    assert len(store.events(workspace, limit=1000)) == len(events)
+    with pytest.raises(ValueError, match="现有事务"):
+        AutomationService.disable_workspace_jobs(store.connection, workspace, now=125)
+
+
 def test_default_disabled_and_no_shell_evaluation(fixture):
     store, service, api, _, workspace, project = fixture
     job = create(service, workspace, config={"shell":"touch MUST_NOT_EXIST"})

@@ -16,8 +16,9 @@ from .server_search import SearchError, relay_tool, search_web, validate_search
 
 
 def _catalog(tools):
-    # cache_control 是传输注解，其余字段（包括 server tool 约束）属于工具身份。
-    return {tool["name"]: {k: v for k, v in tool.items() if k != "cache_control"} for tool in tools}
+    # 缓存、延迟加载和目录顺序不改变工具身份；实际定义（包括 server tool 约束）保持不变。
+    return {tool["name"]: {k: v for k, v in tool.items() if k not in {"cache_control", "defer_loading"}}
+            for tool in sorted(tools, key=lambda item: item["name"])}
 
 
 class NativeResponseStream:
@@ -355,8 +356,9 @@ class NativeMessages:
             if not results:
                 raise GatewayError(400, "tool_result_required", "会话正在等待工具结果；不接受新的重复任务")
             ids = [result.get("tool_use_id") for result in results]
-            if len(set(ids)) != len(ids) or set(ids) != session.pending:
-                raise GatewayError(400, "invalid_tool_result", "工具ID或结果集合与活动会话不匹配")
+            if (any(not isinstance(call_id, str) or not call_id for call_id in ids)
+                    or len(set(ids)) != len(ids) or set(ids) != session.pending):
+                raise GatewayError(400, "invalid_tool_result", "工具ID须为非空字符串，且结果集合须与活动会话匹配")
             # cache_control等传输注解会随客户端缓存策略变化，不是工具身份变化。
             if _catalog(tools) != _catalog(session.tools):
                 raise GatewayError(400, "tool_catalog_changed", "活动ACP会话的工具定义已变化；未重放任务")

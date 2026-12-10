@@ -8,6 +8,7 @@ class CodexRuntime(ProcessRuntime):
     name = "codex"
     executable = "codex"
     supports_resume = True
+    supports_terminal = True
     supports_read_only = True
 
     def command(self, request: RuntimeRequest) -> list[str]:

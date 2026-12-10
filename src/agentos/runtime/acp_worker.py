@@ -19,6 +19,33 @@ def serialize(value):
     return value
 
 
+async def select_model(connection, session_id, session, requested_model):
+    """只消费 Agent 原生公开的模型选项；不把 model alias 当作已执行模型。"""
+    candidates = [option for option in (session.config_options or [])
+                  if option.type == "select" and option.category == "model"]
+    if len(candidates) != 1:
+        raise ValueError("ACP 模型选择需要一个明确的 category=model 配置选项；不猜测 mode 或权限选项")
+    option = candidates[0]
+    values = []
+    for item in option.options:
+        if hasattr(item, "options"):
+            values.extend(value.value for value in item.options)
+        else:
+            values.append(item.value)
+    if requested_model not in values:
+        raise ValueError("请求的模型不在 Agent 原生公布的可选值中，不回退到其他模型")
+    response = await connection.set_config_option(
+        config_id=option.id, session_id=session_id, value=requested_model,
+    )
+    acknowledged = [updated for updated in response.config_options
+                    if updated.id == option.id and updated.type == "select"
+                    and updated.category == "model" and updated.current_value == requested_model]
+    if len(acknowledged) != 1:
+        raise ValueError("Agent 未确认请求的模型配置，不继续 prompt 或重试")
+    emit("acp.model_selected", session_id=session_id, config_id=option.id,
+         requested_model=requested_model, response=serialize(response))
+
+
 async def drive(args, prompt):
     # 在导入可选依赖之前安装取消信号处理器，避免启用额外工具权限。
     cancelled = asyncio.Event()
@@ -60,12 +87,18 @@ async def drive(args, prompt):
                 if not initialized.agent_capabilities.load_session:
                     emit("acp.error", code="unsupported_resume", message="Agent 未声明 session/load")
                     return 2
-                await connection.load_session(cwd=args.cwd, session_id=args.session, mcp_servers=[])
+                session = await connection.load_session(cwd=args.cwd, session_id=args.session, mcp_servers=[])
                 session_id = args.session
             else:
                 session = await connection.new_session(cwd=args.cwd, mcp_servers=[])
                 session_id = session.session_id
             emit("acp.session_started", session_id=session_id, resumed=bool(args.session))
+            if cancelled.is_set():
+                emit("acp.cancel_requested", session_id=session_id)
+                await connection.cancel(session_id=session_id)
+                return 0
+            if args.model is not None:
+                await select_model(connection, session_id, session, args.model)
             if cancelled.is_set():
                 emit("acp.cancel_requested", session_id=session_id)
                 await connection.cancel(session_id=session_id)
@@ -100,8 +133,9 @@ async def drive(args, prompt):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent-json", required=True)
-    parser.add_argument("--cwd", required=True)
+    parser.add_argument("--cwd", default=os.getcwd())
     parser.add_argument("--session")
+    parser.add_argument("--model")
     args = parser.parse_args()
     prompt = sys.stdin.read()
     return asyncio.run(drive(args, prompt))

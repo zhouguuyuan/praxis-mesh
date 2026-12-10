@@ -12,7 +12,9 @@ Core 仅包含纯数据对象和 SQLite。Workspace、Task、Run、Agent、Conte
 - Run 日志留平台数据目录，单 Run 私有目录和日志分别以 0700/0600 创建。原生结果原样保存；未知 usage、served model、费用不填零或猜测。
 - 原生成功只推进 Task 到 `awaiting_acceptance`，调用方逐条件提交真实证据后记录 `caller_attestation`。不设固定审查角色，不把原生成功等同领域验收。
 - 已终结 Run 不覆写。未知或阻塞任务可显式开启新 Run；失败或取消任务仅通过明确的原生 Session 显式恢复，普通重试建立新 Task。已验收成功的 Task 不复活。
-- 本进程 Runtime 注册表仅用于取消自己实际启动的进程。跨进程重启后保留运行事实，但不能凭旧 PID 杀进程、假称已经取消或自动重放。`recover RUN_ID --owner-stopped` 仅在调用方确认原宿主已停止后把孤儿运行标为 Unknown 并释放任务占用，明确原生进程清理和副作用仍未知。
+- 活动 Run handle 注册表仅用于控制本服务实际启动的进程，跨 Platform 请求按同一数据目录共享。它不同于公开 `RuntimeRegistry`：后者注册可信宿主提供的第三方实现，协商能力，不从项目配置导入代码。
+- 跨服务进程重启后保留运行事实，但不能凭旧 PID 杀进程、假称已经取消或自动重放。`recover RUN_ID --owner-stopped` 仅在调用方确认原宿主已停止后把孤儿运行标为 Unknown 并释放任务占用，明确原生进程清理和副作用仍未知。
+- 显式 PTY 支持活跃 Run 的 send/resize 与安全偏移日志回放，不创建任意 Shell。原始字节不解析成成功收据，退出 0 仍可能是 Unknown。可信宿主的 `Platform.program()` 同样进入 Task/Run/Events，但没有进程就保留退出码 None；成功也不自动等于 Task 验收。
 
 ## Workspace
 
@@ -33,13 +35,13 @@ Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护
 | 阶段 | 可运行交付 | 未验收或尚未实现 |
 |---|---|---|
 | P0 | 旧源码独立保留、生产实例不变、关键链路与终态缺陷定位 | 三工程逐文件全面审查未完成；未删除旧生产治理 |
-| P1 | SQLite 六抽象、Workspace、Task/Run/Events、CLI/SDK/API | 跨进程运行重连与孤儿认领尚未实现 |
-| P2 | 有界确定性地图、增量、AST、模型语义结构化契约 | 非 Python AST、多周期维护及真实 Sub/Super 成本收益待验收 |
-| P3 | 原生 Runtime、可选环境、模型能力建议端口 | 真实各 Provider 连接、成本对照、SSH/容器实机未验收 |
-| P4 | 片内消息边界、四级 Context、SQLite FTS5、RRF 端口 | Qdrant/BGE-M3 实连接、全部旧共享池迁移未完成 |
-| P5 | React 工作台、本地同源 API/SSE、真实状态读取 | 双向 WebSocket 终端、所有管理操作与生产浏览器验收未完成 |
-| P6 | Manifest/SDK、固定版本安装、启停、Profile、声明式能力 | 第三方可执行插件 OS sandbox、官方索引仓库未完成 |
-| P7 | 安装元数据、开发文档、可复现测试与评测工具 | 正式许可/公开发布、名称冲突、隐私与许可证完整审查、真实收益评测未完成 |
+| P1 | 六抽象契约、SQLite Workspace/Task/Run/Context/Events、CLI/SDK/API、公开 RuntimeRegistry、显式孤儿状态认领 | 跨服务进程的原生交互重连未实现 |
+| P2 | 有界地图、增量、Python AST、可选 JS/TS Tree-sitter、周期维护、模型语义契约 | 其他语言 AST、真实 Sub/Super 理解与成本收益待验收 |
+| P3 | 原生 Runtime、ACP 模型协商及 Worktree、PTY、自适应显式绑定到真实 Run/program | 真实各 Provider 连接、成本对照、SSH/容器实机未验收 |
+| P4 | 片内消息、四级 Context、FTS5/RRF、本地 Qdrant 实连接及 Run 消费、BGE 离线加载契约 | 真实 BGE-M3 权重／质量／资源实测、全部旧共享池迁移未完成 |
+| P5 | React 工作台、API/SSE、认证双向 WS 终端，真实网络浏览器合成 PTY／回放／手机布局联调 | 真实原生模型 TUI、生产浏览器验收未完成 |
+| P6 | Manifest/SDK、固定版本安装、启停/Profile、声明式能力、显式 Linux 单进程 sandbox | 官方索引仓库、网络／多进程插件尚未实现 |
+| P7 | MIT 许可、安装元数据、文档／评测工具、[有界命名评估](NAMING.md) 与分发范围隐私检查 | GitHub 公开创建服务端错误阻塞；正式商标／完整依赖许可审查、真实收益评测未完成 |
 
 这里记录运行边界，不是验收账本。单个组件通过测试不代表平台全部功能或原生产迁移成功。
 

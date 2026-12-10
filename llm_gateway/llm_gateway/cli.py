@@ -21,6 +21,8 @@ import httpx
 
 from .accounts_md import DEFAULT_ACCOUNTS, DEFAULT_MD, AccountsMdError, import_accounts
 from .config import ConfigError, GatewayConfig
+from .control import order_states
+from .core.protocols import codec_for
 from .cpa_accounts import (
     CpaAccountsError,
     derive_codex_prefix,
@@ -31,9 +33,7 @@ from .cpa_accounts import (
     resolve_accounts,
     save_manual,
 )
-from .control import order_states
-from .core.protocols import codec_for
-from .events import Event, EventBus, WARNING, build_notifiers, notifier_report
+from .events import WARNING, Event, EventBus, build_notifiers, notifier_report
 from .lifecycle import Lifecycle
 from .pool import PoolError
 from .providers import build as build_adapter
@@ -860,10 +860,25 @@ def cmd_cpa_accounts(args) -> int:
 
 
 def cmd_sub(args) -> int:
-    from .external_sub import external_status, run_external_sub
+    from dataclasses import replace
+
+    from .external_sub import external_status, run_external_sub, validate_allowed_tools
     from .sub_executor import run_target
 
     cfg = _load(args)
+    try:
+        allowed_tools = validate_allowed_tools(getattr(args, "allow_tool", []))
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if allowed_tools:
+        if args.status:
+            print("--allow-tool 不能与 --status 一起使用", file=sys.stderr)
+            return 2
+        if cfg.external_sub is None:
+            print("--allow-tool 需要已配置的 SeatMux；不会忽略授权参数或修改其他运行时权限", file=sys.stderr)
+            return 2
+        cfg = replace(cfg, external_sub=replace(cfg.external_sub, allowed_tools=allowed_tools))
     pool = cfg.model_pools.get("agentos-subordinate")
     if not pool:
         pool = next(iter(cfg.model_pools.values()), ())
@@ -899,6 +914,9 @@ def cmd_sub(args) -> int:
                 file=sys.stderr,
             )
             return 2
+        if allowed_tools and (target.agent != "agy" or target.gateway != "seatmux"):
+            print("--allow-tool 仅适用于 SeatMux/agy 目标；不会忽略授权参数启动其他运行时", file=sys.stderr)
+            return 2
         result, code, diagnostic = run_target(
             target, cfg.external_sub, sys.stdin.read(), args.cwd, args.timeout, args.gateway_url,
         )
@@ -931,6 +949,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gateway-url", default="http://127.0.0.1:8000",
                    help="本机 HTTP 网关地址；隔离候选验证时指定独立端口")
     p.add_argument("--status", action="store_true", help="只读入口状态，不提交任务")
+    p.add_argument("--allow-tool", action="append", default=[], metavar="NAME",
+                   help="仅本次 SeatMux/agy 任务显式授权的精确工具名，可重复；不接受通配符，不修改默认权限")
     p.set_defaults(func=cmd_sub)
 
     p = sub.add_parser("check", help="校验配置（不需要 key）")

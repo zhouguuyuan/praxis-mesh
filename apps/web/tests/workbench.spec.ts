@@ -20,6 +20,8 @@ async function fixture(page:Page, map:unknown=projectMap) {
     else if(url.pathname==='/api/tasks')body={tasks:[]};
     else if(url.pathname==='/api/runtimes')body={runtimes:[{id:'fixture-cli',available:false,reason:'测试夹具，不执行模型'}]};
     else if(url.pathname.endsWith('/map'))body=map;
+    else if(url.pathname.endsWith('/map/maintenance'))body={map_present:true,generated_at:1,freshness:'unknown',execution_gate:false,jobs:[]};
+    else if(url.pathname.endsWith('/cleanup'))body={jobs:[],source_deletion_supported:false,artifact_deletion_supported:false};
     else if(url.pathname==='/api/events')body={events:[]};
     else if(url.pathname.endsWith('/stream'))return route.fulfill({status:200,contentType:'text/event-stream',body:': fixture\n\n'});
     else body={capabilities:{}};

@@ -26,6 +26,7 @@ class PackageLimits:
     max_download_bytes: int = 8 * 1024 * 1024
     max_tar_bytes: int = 20 * 1024 * 1024
     max_depth: int = 24
+    max_archive_entries: int = 4096
 
     def __post_init__(self):
         if any(type(value) is not int or value <= 0 for value in asdict(self).values()):
@@ -40,6 +41,41 @@ def github_source(repository: str, revision: str) -> str:
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
         raise PluginError("unpinned_source", "GitHub 安装必须指定完整 40 位 commit；分支和可移动 tag 不足以固定版本")
     return f"https://codeload.github.com/{repository}/tar.gz/{revision.lower()}"
+
+
+def package_subdirectory(value: str | None) -> str | None:
+    """来源内的可选包路径；不是 URL 片段，不解码或规范化模糊输入。"""
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not value or len(value) > 512
+            or any(char in value for char in "\\:%?#")
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+        raise PluginError("invalid_subdirectory", "subdirectory 必须是规范的非空相对 POSIX 目录")
+    parts = value.split("/")
+    if (len(parts) > 24 or any(part in {"", ".", ".."} or len(part) > 255 for part in parts)
+            or PurePosixPath(value).is_absolute()):
+        raise PluginError("invalid_subdirectory", "subdirectory 不能绝对寻址、包含空分量或 .／..")
+    return value
+
+
+def select_package(root: Path, subdirectory: str | None) -> Path:
+    """仅在本次私有安全解包根内选择包，逐级拒绝符号链接。"""
+    relative = package_subdirectory(subdirectory)
+    if relative is None:
+        return root
+    descriptor = None
+    try:
+        descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for part in relative.split("/"):
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+    except OSError as exc:
+        raise PluginError("subdirectory_missing_or_unsafe", "所选插件子目录不存在、不是目录或包含链接") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    return root.joinpath(*relative.split("/"))
 
 
 class _PinnedRedirect(urllib.request.HTTPRedirectHandler):
@@ -79,8 +115,10 @@ def _member_path(value: str) -> PurePosixPath:
     return path
 
 
-def extract_github(data: bytes, destination: Path, limits: PackageLimits) -> Path:
-    """destination 必须是本次下载独享的新空目录；gzip展开也受独立总预算约束。"""
+def extract_github(data: bytes, destination: Path, limits: PackageLimits, *, subdirectory=None) -> Path:
+    """全量校验归档，仅落盘显式目标；根安装保留原预算语义。"""
+    selected = package_subdirectory(subdirectory)
+    selected_parts = tuple(selected.split("/")) if selected is not None else None
     if not isinstance(data, bytes) or len(data) > limits.max_download_bytes:
         raise PluginError("download_limit", "归档不是有界 bytes")
     if not destination.is_dir() or destination.is_symlink() or any(destination.iterdir()):
@@ -90,12 +128,14 @@ def extract_github(data: bytes, destination: Path, limits: PackageLimits) -> Pat
             tar_data = stream.read(limits.max_tar_bytes + 1)
         if len(tar_data) > limits.max_tar_bytes:
             raise PluginError("archive_limit", "gzip 展开超过归档预算")
-        roots, seen, total, count = set(), set(), 0, 0
+        roots, seen, total, count, selected_count = set(), set(), 0, 0, 0
+        file_paths, directory_paths = set(), set()
         with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:") as archive:
             for member in archive:
                 count += 1
-                if count > limits.max_files:
-                    raise PluginError("archive_limit", "归档成员超过预算")
+                header_limit = limits.max_files if selected_parts is None else limits.max_archive_entries
+                if count > header_limit:
+                    raise PluginError("archive_limit", "归档成员头超过预算")
                 path = _member_path(member.name)
                 if len(path.parts) > limits.max_depth:
                     raise PluginError("archive_limit", "归档目录深度超过预算")
@@ -105,7 +145,25 @@ def extract_github(data: bytes, destination: Path, limits: PackageLimits) -> Pat
                 seen.add(path.as_posix())
                 if (not member.isdir() and not member.isfile()) or member.issparse():
                     raise PluginError("unsafe_archive", "归档只接受普通目录/文件；拒绝链接、设备、FIFO和稀疏成员")
-                if member.size < 0 or member.size > limits.max_file_bytes:
+                if member.size < 0 or member.offset_data + member.size > len(tar_data):
+                    raise PluginError("unsafe_archive", "归档声明的数据长度越界")
+                parents = {parent.as_posix() for parent in path.parents if parent.as_posix() != "."}
+                if parents & file_paths or member.isfile() and path.as_posix() in directory_paths:
+                    raise PluginError("unsafe_archive", "归档文件与目录拓扑冲突")
+                directory_paths.update(parents)
+                if member.isdir():
+                    directory_paths.add(path.as_posix())
+                else:
+                    if len(path.parts) == 1:
+                        raise PluginError("unsafe_archive", "GitHub 归档根必须是目录")
+                    file_paths.add(path.as_posix())
+                relative_parts = path.parts[1:]
+                if selected_parts is not None and relative_parts[:len(selected_parts)] != selected_parts:
+                    continue
+                selected_count += 1
+                if selected_count > limits.max_files:
+                    raise PluginError("archive_limit", "所选插件包成员超过预算")
+                if member.size > limits.max_file_bytes:
                     raise PluginError("archive_limit", "归档单文件超过预算")
                 total += member.size
                 if total > limits.max_total_bytes:
@@ -135,8 +193,11 @@ def extract_github(data: bytes, destination: Path, limits: PackageLimits) -> Pat
         raise PluginError("unsafe_archive", f"归档格式无效（{type(exc).__name__}）") from exc
 
 
-def copy_package(source: Path, destination: Path, limits: PackageLimits) -> None:
-    """对本地或解包后的源码做快照；fd锚定，不跟随目录/文件链接，不执行任何代码。"""
+def copy_package(source: Path, destination: Path, limits: PackageLimits, *, skip_owner_marker=False) -> None:
+    """fd锚定复制，不执行代码；执行快照可跳过根目录的宿主安装标记。
+
+    安装调用保持默认拒绝所有权文件；该开关不解析或信任标记内容。
+    """
     source = source.expanduser().resolve(strict=True)
     if not source.is_dir() or destination.exists() or destination.is_symlink():
         raise PluginError("unsafe_source", "源须为目录，快照目标必须尚不存在")
@@ -158,6 +219,8 @@ def copy_package(source: Path, destination: Path, limits: PackageLimits) -> None
             if name.startswith(".") or name in {"__pycache__", "node_modules", "venv"}:
                 continue
             if name == OWNER_MARKER:
+                if skip_owner_marker and depth == 0:
+                    continue
                 raise PluginError("unsafe_source", "包包含宿主保留的安装所有权文件")
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if stat.S_ISLNK(info.st_mode):

@@ -15,12 +15,35 @@ _ACTIVE: dict[tuple[str, str], object] = {}
 _ACTIVE_LOCK = threading.Lock()
 
 
+def _cleanup_config(config):
+    import math
+    defaults = {"dry_run": True, "idle_after": 86400, "archive_after": 604800, "recycle_after": 2592000}
+    if not isinstance(config, dict) or set(config) - set(defaults):
+        raise ValueError("清理配置仅接受 dry_run 与生命周期阈值，不执行命令或删除用户目录")
+    options = defaults | config
+    thresholds = [options[key] for key in ("idle_after", "archive_after", "recycle_after")]
+    if (type(options["dry_run"]) is not bool
+            or any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in thresholds)
+            or not 0 <= thresholds[0] <= thresholds[1] <= thresholds[2]):
+        raise ValueError("dry_run 须为 bool，清理阈值须有限、单调递增且非负")
+    return options
+
+
 class Platform:
-    def __init__(self, home: str | Path | None = None, *, runtime_factory=None):
+    def __init__(self, home: str | Path | None = None, *, runtime_factory=None, runtime_registry=None, context_index=None):
+        if runtime_factory is not None and runtime_registry is not None:
+            raise ValueError("runtime_factory 与 runtime_registry 只选一个执行来源")
         self.store = Store(home)
-        self.workspaces = WorkspaceManager(self.store)
+        self.workspaces = WorkspaceManager(self.store, on_recycled=self._workspace_recycled)
         self.tasks = TaskManager(self.store)
-        self._runtime_factory = runtime_factory
+        self._runtime_registry = runtime_registry
+        self._runtime_factory = runtime_registry.create if runtime_registry is not None else runtime_factory
+        self._context_index = context_index
+
+    @staticmethod
+    def _workspace_recycled(db, workspace_id):
+        from .automation import AutomationService
+        return AutomationService.disable_workspace_jobs(db, workspace_id, now=time.time())
 
     def close(self):
         self.store.close()
@@ -58,30 +81,58 @@ class Platform:
                        payload={"status": document.get("status"), "incremental": document.get("incremental"), "runtime_verified": False})
         return document
 
+    def context(self, *, workspace_id=None, run_id=None):
+        from .context import ContextEngine
+        if (workspace_id is None) == (run_id is None):
+            raise ValueError("上下文须明确且仅指定 Workspace 或 Run")
+        engine = ContextEngine(self.store)
+        scope = engine.scope_for_run(run_id) if run_id is not None else engine.workspace_scope(workspace_id)
+        if self._context_index is not None:
+            engine.vector = self._context_index.for_scope(self.store, scope)
+        return engine
+
     def runtime_capabilities(self):
         from .runtime import discover_runtimes
+        if self._runtime_registry is not None:
+            return self._runtime_registry.discover(self.store.home)
         return discover_runtimes(self.store.home)
 
     def run(self, task_id, runtime=None, *, model=None, timeout=None, session_id=None,
-            access="read-write", **runtime_options):
+            access="read-write", terminal=False, on_started=None, **runtime_options):
         """显式执行一次；不重试、不跨模型重放、不自动宣告 Task 完成。"""
-        from .context import ContextEngine
         from .runtime import RuntimeRequest, runtime_for
         from .runtime.receipts import classify_receipt
 
         task = self.tasks.get(task_id)
         workspace = self.workspaces.get(task.workspace_id)
         from .config import resolve
-        settings = resolve(self.store.home, workspace.root, runtime=runtime, model=model, timeout=timeout)
+        settings = resolve(self.store.home, workspace.root, runtime=runtime, model=model, timeout=timeout,
+                           available_runtimes=self._runtime_registry.names() if self._runtime_registry is not None else None)
         runtime, model, timeout = settings["runtime"], settings["model"], settings["timeout"]
         if runtime is None:
             raise ValueError("请显式选择 Runtime，或在用户/项目 config.toml 中配置 runtime")
         if session_id is not None:
             if not any(row.session_id == session_id for row in self.tasks.runs(task.id)):
                 raise PermissionError("恢复会话必须来自当前任务已登记的 Run，不读取其他任务 Session")
+        if on_started is not None and not callable(on_started):
+            raise ValueError("on_started 必须是可信宿主 callable")
+        if type(terminal) is not bool:
+            raise ValueError("terminal 必须是显式 bool")
+        if terminal:
+            runtime_options["terminal"] = True
         factory = self._runtime_factory or runtime_for
         adapter = factory(runtime, self.store.home, **runtime_options)
-        run = self.tasks.create_run(task_id, runtime, resume=session_id is not None)
+        if terminal and adapter.capabilities().get("terminal") is not True:
+            adapter.close()
+            raise NotImplementedError("选定 Runtime 不支持真实 PTY；不能降级成 Shell 或批处理")
+        try:
+            run = self.tasks.create_run(task_id, runtime, resume=session_id is not None)
+        except BaseException:
+            adapter.close()
+            raise
+        if terminal:
+            with self.store.transaction() as db:
+                db.execute("UPDATE runs SET result_json=? WHERE id=?", (encode({"terminal": True}), run.id))
         key = (str(self.store.home), run.id)
         started = False
         receipt = {}
@@ -89,7 +140,7 @@ class Platform:
         observed_failure = False
         incomplete_events = False
         try:
-            context = ContextEngine(self.store).build(run.id)
+            context = self.context(run_id=run.id).build(run.id)
             context["dependencies"] = self.tasks.dependencies(task.id)
             if len(encode(context)) > 16_000:
                 raise ValueError("依赖摘要加入后超出上下文字符预算；请缩短显式转交的摘要，不静默截断目标")
@@ -106,6 +157,8 @@ class Platform:
                 adapter.start(request)
             started = True
             self.tasks.start_run(run.id)
+            if on_started is not None:
+                on_started(run.id)
             for event in adapter.events(run.id):
                 with self.store.transaction() as db:
                     Store.emit(db, event.kind, workspace_id=workspace.id, task_id=task_id, run_id=run.id,
@@ -135,7 +188,7 @@ class Platform:
                 decision = {"status": "failed", "reason": process.error or ("原生明确失败事件不能被后续成功覆盖" if observed_failure else "运行超过时限")}
             elif incomplete_events:
                 decision = {"status": "unknown", "reason": "原生事件存在解析缺口；不能排除丢失的失败或权限拒绝"}
-            result.update(classification=decision, receipt=receipt, native_started=True)
+            result.update(classification=decision, receipt=receipt, native_started=True, terminal=terminal)
             return self.tasks.finish_run(run.id, decision["status"], result,
                                          process.process_exit_code, process.session_id)
         except (Exception, KeyboardInterrupt) as exc:
@@ -143,12 +196,18 @@ class Platform:
             adapter.close()
             if self.tasks.get_run(run.id).status in ("pending", "running"):
                 status = "unknown" if started else "blocked"
-                self.tasks.finish_run(run.id, status, {"error": {"type": type(exc).__name__, "message": str(exc)}, "native_started": True if started else None})
+                self.tasks.finish_run(run.id, status, {"error": {"type": type(exc).__name__, "message": str(exc)}, "native_started": True if started else None, "terminal": terminal})
             raise
         finally:
             with _ACTIVE_LOCK:
                 _ACTIVE.pop(key, None)
             adapter.close()
+
+    def run_adaptive(self, task_id, features, *, bindings, profiles=(), discovery=None,
+                     transport="native", allow_upgrade=False):
+        from .orchestration import execute_proposal
+        return execute_proposal(self, task_id, features, bindings=bindings, profiles=profiles,
+                                discovery=discovery, transport=transport, allow_upgrade=allow_upgrade)
 
     def cancel(self, run_id):
         run = self.tasks.get_run(run_id)
@@ -157,6 +216,70 @@ class Platform:
         with _ACTIVE_LOCK:
             adapter = _ACTIVE.get((str(self.store.home), run_id))
         return bool(adapter and adapter.cancel(run_id))
+
+    def terminal_capabilities(self, run_id):
+        run = self.tasks.get_run(run_id)
+        with _ACTIVE_LOCK:
+            adapter = _ACTIVE.get((str(self.store.home), run_id))
+        capabilities = adapter.capabilities() if adapter is not None else {}
+        terminal = capabilities.get("terminal") is True or run.result.get("terminal") is True
+        return {"run_id": run_id, "terminal": terminal, "active": adapter is not None,
+                "send": terminal and adapter is not None and capabilities.get("send") is True,
+                "resize": terminal and adapter is not None and capabilities.get("resize") is True,
+                "read": terminal, "structured_receipts": False if terminal else None}
+
+    def _terminal_adapter(self, run_id, capability):
+        self.tasks.get_run(run_id)
+        with _ACTIVE_LOCK:
+            adapter = _ACTIVE.get((str(self.store.home), run_id))
+        if adapter is None:
+            raise ValueError("本服务未持有该活跃终端；不能根据历史 PID 或 Session 隐式重开")
+        capabilities = adapter.capabilities()
+        if capabilities.get("terminal") is not True or capabilities.get(capability) is not True:
+            raise NotImplementedError("选定 Runtime 未提供该终端能力")
+        return adapter
+
+    def run_send(self, run_id, data):
+        return self._terminal_adapter(run_id, "send").send(run_id, data)
+
+    def run_resize(self, run_id, rows, cols):
+        return self._terminal_adapter(run_id, "resize").resize(run_id, rows=rows, cols=cols)
+
+    def terminal_read(self, run_id, *, offset=0, limit=65536):
+        import base64
+        import os
+        import stat
+
+        if type(offset) is not int or not 0 <= offset < 2**63:
+            raise ValueError("offset 必须是非负文件偏移")
+        if type(limit) is not int or not 1 <= limit <= 65536:
+            raise ValueError("limit 必须为 1 到 65536 字节")
+        run = self.tasks.get_run(run_id)
+        capabilities = self.terminal_capabilities(run_id)
+        if not capabilities["terminal"]:
+            raise ValueError("该 Run 不是已登记的终端运行，不能读取任意日志路径")
+        # 日志位置只由本平台 Run 身份推导；不信任结果中的 stdout_path，不跟随 symlink。
+        descriptors = []
+        try:
+            parent = os.open(self.store.home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            descriptors.append(parent)
+            for name in ("runs", run.id):
+                parent = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                descriptors.append(parent)
+            fd = os.open("stdout.terminal", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            descriptors.append(fd)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise PermissionError("终端日志须为独立普通文件")
+            data = os.pread(fd, limit, offset)
+            end = os.fstat(fd).st_size
+        finally:
+            for fd in reversed(descriptors):
+                os.close(fd)
+        next_offset = offset + len(data)
+        return {"data": base64.b64encode(data).decode("ascii"), "encoding": "base64",
+                "offset": offset, "next_offset": next_offset,
+                "eof": run.status not in {"pending", "running"} and next_offset >= end}
 
     def recover(self, run_id, *, owner_stopped=False):
         """宿主崩溃后的显式认领；不假装清理过原生进程，也不自动重放。"""
@@ -169,9 +292,34 @@ class Platform:
             "authority": "caller_attestation", "native_cleanup": "unknown", "automatic_replay": False,
         })
 
-    def automation(self):
+    def program(self, task_id, operation, callback, *, touch_workspace=True):
+        """可信宿主的确定性操作，复用同一 Task/Run/Events；没有子进程就不伪造退出码。"""
+        if not isinstance(operation, str) or not operation.strip() or not callable(callback):
+            raise ValueError("确定性操作须有明确名称与可信宿主 callable，不从项目配置导入代码")
+        run = self.tasks.create_run(task_id, "deterministic:" + operation, touch_workspace=touch_workspace)
+        task = self.tasks.get(task_id)
+        self.tasks.start_run(run.id)
+        started_at = time.monotonic()
+        try:
+            value = callback()
+            if not isinstance(value, dict):
+                raise ValueError("确定性操作须返回结构化事实，而非任务验收声明")
+            result = {"operation": operation, "output": value, "execution_kind": "in_process",
+                      "process_exit_code": None, "duration_seconds": time.monotonic() - started_at}
+            with self.store.transaction() as db:
+                Store.emit(db, "program.completed", workspace_id=task.workspace_id, task_id=task_id,
+                           run_id=run.id, payload={"operation": operation})
+            return self.tasks.finish_run(run.id, "succeeded", result)
+        except BaseException as exc:
+            self.tasks.finish_run(run.id, "failed", {
+                "operation": operation, "execution_kind": "in_process", "process_exit_code": None,
+                "error": {"type": type(exc).__name__, "message": str(exc)}, "partial_effects": "unknown",
+            })
+            raise
+
+    def automation(self, *, clock=time.time):
         from .automation import AutomationService, DispatchResult
-        service = AutomationService(self.store, self)
+        service = AutomationService(self.store, self, clock=clock)
 
         def agent_task(api, event):
             config = event.config
@@ -194,12 +342,95 @@ class Platform:
                           access=config.get("access", "read-write"), **options)
             return DispatchResult(task.id, run.id)
 
+        def project_scan(api, event):
+            if set(event.config) - {"full"} or type(event.config.get("full", False)) is not bool:
+                raise ValueError("project_scan 仅接受 full 布尔配置，不调用模型或导入代码")
+            criterion = "地图已持久化且扫描完整或部分状态真实可读"
+            task = api.tasks.create(event.workspace_id, "按有界预算增量维护项目地图，明确未观测范围", acceptance=[criterion], touch_workspace=False)
+
+            def scan_operation():
+                document = api.scan(event.workspace_id, full=event.config.get("full", False))
+                if document.get("schema") != "agentos.project-map/1" or document.get("status") not in {"complete", "partial"}:
+                    raise ValueError("扫描没有返回已声明地图契约")
+                return {"workspace_id": event.workspace_id, "schema": document["schema"],
+                        "scan_status": document["status"], "generated_at": document.get("generated_at"),
+                        "files_observed": len(document.get("physical", {}).get("files", [])),
+                        "model_calls": 0, "runtime_verified": False}
+
+            run = api.program(task.id, "project_scan", scan_operation, touch_workspace=False)
+            api.tasks.complete(task.id, {criterion: encode(run.result["output"])})
+            return DispatchResult(task.id, run.id)
+
+        def workspace_maintenance(api, event):
+            options = _cleanup_config(event.config)
+            criterion = "维护结果已记录，仅操作派生地图，源文件、未交付任务与成果保留"
+            task = api.tasks.create(event.workspace_id, "按显式生命周期阈值安全维护工作空间", acceptance=[criterion], touch_workspace=False)
+
+            def maintain_operation():
+                own_run = next(run for run in api.tasks.runs(task.id) if run.status == "running")
+                actions = api.workspaces.maintain(workspace_id=event.workspace_id, now=clock(),
+                                                  maintenance_run_id=own_run.id, **options)
+                disabled_jobs = [job_id for action in actions for job_id in action.get("disabled_jobs", [])]
+                return {"workspace_id": event.workspace_id, "actions": actions, "disabled_jobs": disabled_jobs,
+                        "dry_run": options["dry_run"], "source_deleted": False,
+                        "artifacts_deleted": False, "model_calls": 0}
+
+            run = api.program(task.id, "workspace_maintenance", maintain_operation, touch_workspace=False)
+            api.tasks.complete(task.id, {criterion: encode(run.result["output"])})
+            return DispatchResult(task.id, run.id)
+
         service.register("agent_task", agent_task)
+        service.register("project_scan", project_scan)
+        service.register("workspace_maintenance", workspace_maintenance)
         return service
+
+    def schedule_map(self, workspace_id, *, interval_seconds=3600, enabled=False):
+        if type(enabled) is not bool:
+            raise ValueError("enabled 必须是显式 bool")
+        if self.workspaces.get(workspace_id).status == "recycled":
+            raise ValueError("工作空间已回收；先重新 attach 项目，再明确恢复维护计划")
+        scheduler = self.automation()
+        job_id = "project-map-" + workspace_id
+        scheduler.create_job(job_id, workspace_id=workspace_id, callback="project_scan", trigger="interval",
+                             interval_seconds=interval_seconds, config={"full": False})
+        if enabled:
+            scheduler.set_enabled(job_id, True)
+        return scheduler.job(job_id)
+
+    def schedule_cleanup(self, workspace_id, *, interval_seconds=86400, enabled=False,
+                         dry_run=True, idle_after=86400, archive_after=604800, recycle_after=2592000):
+        if type(enabled) is not bool:
+            raise ValueError("enabled 必须是显式 bool")
+        if self.workspaces.get(workspace_id).status == "recycled":
+            raise ValueError("工作空间已回收；先重新 attach 项目，再明确恢复维护计划")
+        options = _cleanup_config({"dry_run": dry_run, "idle_after": idle_after,
+                                   "archive_after": archive_after, "recycle_after": recycle_after})
+        scheduler = self.automation()
+        job_id = "workspace-cleanup-" + workspace_id
+        scheduler.create_job(job_id, workspace_id=workspace_id, callback="workspace_maintenance",
+                             trigger="interval", interval_seconds=interval_seconds, config=options)
+        if enabled:
+            scheduler.set_enabled(job_id, True)
+        return scheduler.job(job_id)
+
+    def cleanup_status(self, workspace_id):
+        workspace = self.workspaces.get(workspace_id)
+        jobs = [job for job in self.automation().jobs(workspace_id) if job["callback"] == "workspace_maintenance"]
+        return {"workspace_id": workspace_id, "kind": workspace.kind, "status": workspace.status,
+                "jobs": jobs, "source_deletion_supported": False, "artifact_deletion_supported": False}
+
+    def map_maintenance_status(self, workspace_id):
+        document = self.project_map(workspace_id)
+        scheduler = self.automation()
+        jobs = [job for job in scheduler.jobs(workspace_id) if job["callback"] == "project_scan"]
+        return {"workspace_id": workspace_id, "map_present": document is not None,
+                "generated_at": document.get("generated_at") if document else None,
+                "freshness": "unknown", "execution_gate": False, "jobs": jobs,
+                "detail": "定时扫描不等于实时文件监视；地图缺失或过时不阻塞普通任务"}
 
     def capabilities(self):
         return {"workspace": {"enabled": True}, "tasks": {"enabled": True},
                 "project_intelligence": {"enabled": True, "reason": "确定性提取；模型分析需显式回调"},
                 "runtime": {"enabled": True, "reason": "真实模型和外部环境需要各自授权与验收"},
                 "context": {"enabled": True},
-                "terminal_send": {"enabled": False, "reason": "原生适配器尚不支持运行中 send"}}
+                "terminal_send": {"enabled": True, "reason": "显式 POSIX PTY 的活跃本地 Run；batch/ACP 不支持终端输入"}}

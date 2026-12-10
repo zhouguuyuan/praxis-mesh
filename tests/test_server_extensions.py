@@ -43,6 +43,18 @@ def test_plugin_github_requires_immutable_revision_before_network(client):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("subdirectory", ["../escape", "/absolute", "a//b", "a/./b"])
+def test_github_subdirectory_rejected_before_network(client, monkeypatch, subdirectory):
+    pytest.importorskip("packaging")
+    def forbidden(*args, **kwargs):
+        raise AssertionError("不安全子目录不能发起下载")
+    monkeypatch.setattr("agentos.plugins.manager.fetch_github", forbidden)
+    response = client.post("/api/plugins/install-github", json={"repository": "example/example", "revision": "a" * 40,
+                                                               "subdirectory": subdirectory})
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_subdirectory"
+
+
 def test_automation_defaults_disabled_and_explicit_tick_preserves_authorization(client, tmp_path):
     root = tmp_path / "project"
     root.mkdir()

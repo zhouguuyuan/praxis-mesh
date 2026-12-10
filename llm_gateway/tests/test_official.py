@@ -458,7 +458,7 @@ def test_stale_official_reading_still_counts_and_is_marked():
 
 # --------------------------------------------------------------------------- Antigravity
 
-# 2026-10-28 本机实测原样抄录（`GET http://127.0.0.1:8080/account-limits?password=…`）。
+# 2026-10-28 本机实测的脱敏回归样本：邮箱为保留测试域名，保留断言所需结构和数值。
 # 关键事实：`limits["gemini-3.8-flash-tiered"].remaining == "100%"`、remainingFraction 1，
 # 而**同一时刻**同一模型的推理返回 429 "You have exhausted your capacity … reset after
 # 2h0m0s"。两份读数互相打架，本模块存在的理由就是把「有额度」这件事证明出来。
@@ -468,7 +468,7 @@ MEASURED_ANTIGRAVITY = {
     "models": ["gemini-2.5-flash", "gemini-3.8-flash-tiered"],
     "globalQuotaThreshold": 0,
     "accounts": [{
-        "email": "andy.zhouguyuan@gmail.com",
+        "email": "fixture-account@example.invalid",
         "status": "ok",
         "isInvalid": False,
         "modelRateLimits": {"gemini-3.8-flash-tiered": {"isRateLimited": False, "resetTime": None}},
@@ -526,12 +526,12 @@ def test_antigravity_limits_skip_invalid_accounts_and_missing_models():
     assert exc.value.kind == "shape"
 
 
-# 2026-10-28 19:19 本机实测原样抄录 —— **同一份响应里两个字段互相打架**：
+# 2026-10-28 19:19 本机实测的脱敏回归样本 —— **同一份响应里两个字段互相打架**：
 # `modelRateLimits[...].isRateLimited = true`（2 小时后恢复），而
 # `limits[...].remainingFraction = 0.9998646`（看着还剩 99.99%）。
 MEASURED_ANTIGRAVITY_RATE_LIMITED = {
     "accounts": [{
-        "email": "andy.zhouguyuan@gmail.com",
+        "email": "fixture-account@example.invalid",
         "status": "ok",
         "isInvalid": False,
         "subscription": {"tier": "pro"},

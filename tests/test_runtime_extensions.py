@@ -294,10 +294,11 @@ def test_acp_negotiated_unsupported_resume(tmp_path, sdk_python, acp_agent, run_
     assert not any(event.kind == "agent.message" for event in events)
 
 
-def test_acp_model_selection_not_silently_ignored(tmp_path, run_request):
-    runtime = ACPRuntime(tmp_path)
-    with pytest.raises(NotImplementedError, match="模型"):
-        runtime.command(replace(run_request, model="some-model"))
+def test_acp_model_selection_is_negotiated_without_permission_changes(tmp_path, sdk_python, acp_agent, run_request):
+    runtime = make_acp(tmp_path, sdk_python, acp_agent)
+    command = runtime.command(replace(run_request, model="some-model"))
+    assert "--model=some-model" in command
+    assert runtime.capabilities()["model_selection"] == "negotiated"
     assert runtime.capabilities()["permission_requests"] == "deny-only"
     assert not runtime.capabilities()["send"]
     with pytest.raises(NotImplementedError, match="仅支持 Local"):

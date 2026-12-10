@@ -1,6 +1,8 @@
 """全局工作空间登记；回收只作用于平台派生状态，不删除项目或成果。"""
 from __future__ import annotations
 
+from dataclasses import replace
+import math
 from pathlib import Path
 import time
 
@@ -31,8 +33,11 @@ def discover_root(path: str | Path) -> Path:
 
 
 class WorkspaceManager:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, *, on_recycled=None):
+        if on_recycled is not None and not callable(on_recycled):
+            raise ValueError("on_recycled 必须是可信宿主 callable")
         self.store = store
+        self._on_recycled = on_recycled
 
     def get(self, workspace_id: str) -> Workspace:
         row = self.store.connection.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
@@ -95,8 +100,17 @@ class WorkspaceManager:
                 raise PermissionError("工作空间外访问被当前策略拒绝")
         return path
 
-    def _busy(self, db, workspace_id):
-        return db.execute("SELECT 1 FROM tasks WHERE workspace_id=? AND status NOT IN ('succeeded','failed','cancelled') LIMIT 1", (workspace_id,)).fetchone() is not None
+    def _busy(self, db, workspace_id, maintenance_run_id=None):
+        exempt = ""
+        if maintenance_run_id is not None:
+            row = db.execute("SELECT r.task_id FROM runs r JOIN tasks t ON t.id=r.task_id WHERE r.id=? "
+                             "AND t.workspace_id=? AND r.runtime='deterministic:workspace_maintenance' "
+                             "AND r.status='running' AND t.status='running'", (maintenance_run_id, workspace_id)).fetchone()
+            if row is None:
+                raise ValueError("仅允许当前空间正在执行的确定性维护 Run 避免自我阻塞，不豁免其他任务")
+            exempt = row[0]
+        return db.execute("SELECT 1 FROM tasks WHERE workspace_id=? AND id!=? "
+                          "AND status NOT IN ('succeeded','failed','cancelled') LIMIT 1", (workspace_id, exempt)).fetchone() is not None
 
     def set_status(self, workspace_id: str, status: str) -> Workspace:
         if status not in ("active", "idle", "archived"):
@@ -109,41 +123,56 @@ class WorkspaceManager:
             Store.emit(db, "workspace." + status, workspace_id=workspace_id)
         return self.get(workspace_id)
 
-    def recycle(self, workspace_id: str, *, dry_run: bool = True) -> dict:
-        with self.store.transaction() as db:
-            workspace = self.get(workspace_id)
-            if workspace.kind != "temporary" or workspace.status not in ("idle", "archived", "recycled"):
-                raise ValueError("只回收闲置或归档的临时工作空间；持久或外部工作空间须显式转为 temporary")
-            if self._busy(db, workspace_id):
-                raise ValueError("存在未交付任务，拒绝回收")
-            result = {"workspace_id": workspace_id, "dry_run": dry_run, "source_deleted": False,
-                      "artifacts_deleted": False, "action": "清除可重建项目地图，保留源文件、任务、日志、记忆与成果"}
-            if not dry_run:
-                db.execute("DELETE FROM project_maps WHERE workspace_id=?", (workspace_id,))
-                db.execute("DELETE FROM map_baselines WHERE workspace_id=?", (workspace_id,))
-                db.execute("UPDATE workspaces SET status='recycled' WHERE id=?", (workspace_id,))
-                Store.emit(db, "workspace.recycled", workspace_id=workspace_id, payload=result)
+    def _recycle(self, db, workspace, *, dry_run, maintenance_run_id=None):
+        if workspace.kind != "temporary" or workspace.status not in ("idle", "archived", "recycled"):
+            raise ValueError("只回收闲置或归档的临时工作空间；持久或外部工作空间须显式转为 temporary")
+        if self._busy(db, workspace.id, maintenance_run_id):
+            raise ValueError("存在未交付任务，拒绝回收")
+        result = {"workspace_id": workspace.id, "dry_run": dry_run, "source_deleted": False,
+                  "artifacts_deleted": False, "action": "清除可重建项目地图，保留源文件、任务、日志、记忆与成果"}
+        if not dry_run:
+            db.execute("DELETE FROM project_maps WHERE workspace_id=?", (workspace.id,))
+            db.execute("DELETE FROM map_baselines WHERE workspace_id=?", (workspace.id,))
+            db.execute("UPDATE workspaces SET status='recycled' WHERE id=?", (workspace.id,))
+            if self._on_recycled is not None:
+                result["disabled_jobs"] = self._on_recycled(db, workspace.id)
+            Store.emit(db, "workspace.recycled", workspace_id=workspace.id, payload=result)
         return result
 
+    def recycle(self, workspace_id: str, *, dry_run: bool = True) -> dict:
+        if type(dry_run) is not bool:
+            raise ValueError("dry_run 必须是明确 bool")
+        with self.store.transaction() as db:
+            return self._recycle(db, self.get(workspace_id), dry_run=dry_run)
+
     def maintain(self, *, now: float | None = None, idle_after: float = 86400,
-                 archive_after: float = 604800, recycle_after: float = 2592000) -> list[dict]:
-        if not 0 <= idle_after <= archive_after <= recycle_after:
-            raise ValueError("维护阈值必须单调递增且非负")
+                 archive_after: float = 604800, recycle_after: float = 2592000,
+                 workspace_id: str | None = None, dry_run: bool = False,
+                 maintenance_run_id: str | None = None) -> list[dict]:
         now = time.time() if now is None else now
+        if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                for value in (now, idle_after, archive_after, recycle_after))
+                or not 0 <= idle_after <= archive_after <= recycle_after or type(dry_run) is not bool):
+            raise ValueError("维护时间须有限，阈值单调递增且非负，dry_run 须为 bool")
+        if maintenance_run_id is not None and workspace_id is None:
+            raise ValueError("维护 Run 只能维护其明确工作空间，不跨空间豁免")
+        candidates = [self.get(workspace_id)] if workspace_id is not None else self.list()
         actions = []
-        for workspace in self.list():
-            age = now - workspace.touched_at
-            if self._busy(self.store.connection, workspace.id) or workspace.status == "recycled":
-                continue
-            target = "archived" if age >= archive_after else "idle" if age >= idle_after else None
-            if target and workspace.status != target:
-                with self.store.transaction() as db:
-                    if self._busy(db, workspace.id):
-                        continue
-                    # 维护不刷新最近使用时间，否则永远达不到回收阈值。
-                    db.execute("UPDATE workspaces SET status=? WHERE id=?", (target, workspace.id))
-                    Store.emit(db, "workspace." + target, workspace_id=workspace.id)
-                actions.append({"workspace_id": workspace.id, "status": target})
-            if workspace.kind == "temporary" and age >= recycle_after:
-                actions.append(self.recycle(workspace.id, dry_run=False))
+        for candidate in candidates:
+            with self.store.transaction() as db:
+                # 与 busy 检查、状态变更及缓存回收同事务；不使用事务外过时的年龄。
+                workspace = self.get(candidate.id)
+                age = now - workspace.touched_at
+                if self._busy(db, workspace.id, maintenance_run_id) or workspace.status == "recycled":
+                    continue
+                target = "archived" if age >= archive_after else "idle" if age >= idle_after else None
+                if target and workspace.status != target:
+                    if not dry_run:
+                        # 维护不刷新最近使用时间，否则永远达不到回收阈值。
+                        db.execute("UPDATE workspaces SET status=? WHERE id=?", (target, workspace.id))
+                        Store.emit(db, "workspace." + target, workspace_id=workspace.id)
+                    actions.append({"workspace_id": workspace.id, "status": target, "dry_run": dry_run})
+                    workspace = replace(workspace, status=target)
+                if workspace.kind == "temporary" and age >= recycle_after:
+                    actions.append(self._recycle(db, workspace, dry_run=dry_run, maintenance_run_id=maintenance_run_id))
         return actions

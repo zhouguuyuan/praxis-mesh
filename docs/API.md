@@ -17,7 +17,7 @@ uvicorn.run(app, host="127.0.0.1", port=8765)
 
 默认状态位置遵循 `AGENTOS_DATA_HOME`，不读取旧部署实例的数据库。调用 `create_app(home=...)` 可选择独立数据目录。请使用单个服务进程：运行取消只定位同进程真正启动并持有的 Runtime，不根据数据库里的历史 PID 杀进程。
 
-所有 `/api/` 请求都需要 `Authorization: Bearer <token>`。Token 不放进 URL，不通过 API 返回，不写入浏览器持久存储；工作台的“设置”页只在当前页面内存保存它。重启后随机 Token 会更换，除非启动方明确提供自己的值。不要把 Token 提交到源码或发送到外部服务。
+所有 `/api/` HTTP 请求都需要 `Authorization: Bearer <token>`；浏览器 WebSocket 使用下述首帧认证。Token 不放进 URL，不通过 API 返回，不写入浏览器持久存储；工作台的“设置”页只在当前页面内存保存它。重启后随机 Token 会更换，除非启动方明确提供自己的值。不要把 Token 提交到源码或发送到外部服务。
 
 服务拒绝非本机 Host、跨站 Origin 和超出 256 KiB 的请求体。默认不开放 CORS。Vite 代理会保留浏览器 Origin，开发时需明确配置，例如：
 
@@ -36,7 +36,7 @@ app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 | GET `/api/tasks?workspace_id=...` | `{tasks: [...]}` |
 | POST `/api/tasks` | `{workspace_id, goal, acceptance, context?, constraints?}`；验收条件不得为空 |
 | GET `/api/tasks/{id}/runs` | `{runs: [...]}` |
-| POST `/api/tasks/{id}/runs` | `{runtime, model?, timeout?, session_id?, access?}`；显式执行一次，不重试、不接受任意 shell／可执行路径参数 |
+| POST `/api/tasks/{id}/runs` | `{runtime, model?, timeout?, session_id?, access?, terminal?: false}`；显式执行一次，不重试、不接受任意 shell／可执行路径参数 |
 | POST `/api/runs/{id}/cancel` | 仅取消本进程真实持有的活跃 Runtime；无 handle 返回失败，不假装已取消 |
 | POST `/api/tasks/{id}/complete` | `{evidence: {验收条件: 证据说明}}`；必须恰好覆盖全部条件且 Task 已等待验收 |
 | GET `/api/runtimes` | 真实 Runtime 发现与能力；文件存在不证明已认证或模型可用 |
@@ -57,14 +57,35 @@ Task 完成接口记录的是显式 `caller_attestation`，不是服务端独立
 
 这是本机用户的管理 API，Bearer 持有者能显式选择任务；它不是多租户身份系统，也不能把同一管理 Token 下发给不可信任务片后声称已实现强隔离。执行者上下文由实际 Run 派生，不接受客户端自报 slice 权限。第三方进程的操作系统隔离与远程业务授权仍是独立边界。
 
-当前 xterm 输出为只读事件流，不是交互 Shell。生产模型配置与公开模型目录尚未接入管理界面；模型需求建议不等于已选择服务或已获得执行权限。
+底部活动输出保持只读，`terminal.output` 按 base64 原始字节显示。任务页可在 Runtime 声明 `terminal_opt_in` 时明确勾选 PTY，再按具体 Run 打开原生交互终端；未启用的批处理 Run 不能转换成 Shell。生产模型配置与公开模型目录尚未接入管理界面；模型需求建议不等于已选择服务或已获得执行权限。
+
+## 原生终端传输
+
+GET `/api/tasks/{task_id}/runs/{run_id}/terminal` 返回 `terminal/active/read/send/resize` 实际能力。相同路径的 WebSocket 只连接已登记且属于该 Task 的 PTY，不隐式创建进程。Host 与 Origin 均校验，所有 URL query 拒绝；连接后 5 秒内必须发送 `{"type":"auth","token":"<当前本机令牌>","offset":0}`，offset 为非负字节偏移。
+
+- `ready` 返回当前 Run 的能力；结束后的日志只读，不能发送输入或 resize。
+- `output` 帧含 base64 `data`、`offset/next_offset/eof`，交给 xterm 的字节接口，保留分片 UTF-8 与非 UTF-8 输出，不猜测思考或成功收据。
+- 输入帧为 `{"type":"input","data":"...","encoding":"utf-8"}`，也支持 base64。`input_ack` 返回 requested/written/complete，部分写入不自动补发；网页停止输入并明确提示。
+- 尺寸帧为 `{"type":"resize","rows":24,"cols":80}`；尺寸限定 1–1000，每个 JSON 文本帧至多 64 KiB。CLI 的 Uvicorn 启动也设置 `ws_max_size=65536`，独立 ASGI 宿主必须保留同等传输层限制。
+- 网页每次输入至多 16 KiB，等待明确 ACK 后才发送下一份新输入，待发队列至多 64 KiB。超额输入整体拒绝并提示，不静默截断。
+- 断开网页只清理传输，不取消、恢复或重放原生 Run；重新打开是同 Run 的只读日志回放加当前活跃输入能力，不重新执行目标。`eof`、退出 0 与终端关闭都不是 Task 验收。
+
+`apps/web/tests/terminal.spec.ts` 已通过真实浏览器→Vite WS 代理→Uvicorn→SDK→临时 PTY 回显程序，验证 UTF-8 双向输入、断开后同进程回放、手机布局与结束不自动成功；这不是 Claude/Codex/OpenCode 实机 TUI 或模型服务验收。
+
+## 工作空间与地图维护
+
+- POST `/api/workspaces/{id}/status` 接受 `{status: "active"|"idle"|"archived"}`。未交付 Task 阻止闲置或归档，不改变源码。
+- POST `/api/workspaces/{id}/recycle` 接受 `{dry_run?: true}`，默认只预览；仅已闲置／归档的 temporary 空间允许显式 apply。只移除派生地图和基线，保留源文件、Git 修改、任务、日志、记忆和成果。
+- GET `/api/workspaces/{id}/cleanup` 查询 Smart Cleanup 的同一持久计划；POST `/api/workspaces/{id}/cleanup/schedule` 默认 `enabled=false,dry_run=true`，每天检查，1 天闲置／7 天归档／30 天回收临时派生地图；可显式传入正间隔及单调非负阈值。不接受内部维护 Run 身份，不允许网页豁免任意未交付 Task。
+- GET `/api/workspaces/{id}/map/maintenance` 返回真实最近生成时间与持久计划，freshness 仍可为 unknown，execution_gate 始终 false。
+- POST `/api/workspaces/{id}/map/schedule` 接受 `{interval_seconds?: 3600, enabled?: false}`，复用 `project_scan` callback 与已有队列，默认禁用；重复创建明确失败，不悄悄覆盖计划。通过既有自动化 state 接口启停，用显式 tick 或 CLI worker 消费。周期扫描不调用模型，没有独立后台扫描器或实时监视。
 
 ## 已连接的可选管理能力
 
 插件管理复用 `PluginManager`，不直接读取注册表：
 
 - GET `/api/plugins` 返回安装记录与当前 Profile。
-- POST `/api/plugins/install-directory` 接受 `{path}`；POST `/api/plugins/install-github` 接受 `{repository, revision}`，revision 必须是完整 40 位提交 ID。安装保持 disabled，不运行安装脚本。后者是显式网络操作，本轮没有真实下载验收。
+- POST `/api/plugins/install-directory` 接受 `{path}`；POST `/api/plugins/install-github` 接受 `{repository, revision, subdirectory?}`，revision 必须是完整 40 位提交 ID；subdirectory 是可选安全相对目录，不接受父目录或链接。安装保持 disabled，不运行安装脚本。后者是显式网络操作，本轮没有真实下载验收。
 - POST `/api/plugins/{id}/enable` 必须显式传入 `{granted_permissions: [...]}`；`/disable` 不需要请求体。UI 逐项勾选，不从 Manifest 自动授予权限。
 - GET `/api/plugins/{id}/versions`、POST `/api/plugins/{id}/version` 的 `{version}` 支持明确切换；DELETE `/api/plugins/{id}` 只委托插件自己的卸载边界。
 - POST `/api/profile` 接受 `{name, custom?}`。Minimal 关闭非核心插件；阻止的启用要求原样返回，不伪造成功。

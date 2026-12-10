@@ -42,7 +42,7 @@ LEDGER = """# GitHub / OpenCode 账号材料
 
 | # | GitHub | OpenCode | 邮箱 | 用户名 | 密码 | OpenCode API key |
 |---|---|---|---|---|---|---|
-| 1 | ✅ 已注册 | ✅ 已注册 | `kowak52429@hudzer.com` | `studio-harbor3129` | `sKn?@#4mH!yyGe6fFMSa` | `oc_sk_111111111111_aaaaaaaaaaaaaaaaaaaaaaaa` |
+| 1 | ✅ 已注册 | ✅ 已注册 | `fixture-account@example.invalid` | `fixture-user` | `fixture-password-not-a-real-secret` | `oc_sk_111111111111_aaaaaaaaaaaaaaaaaaaaaaaa` |
 | 2 | ⬜ 待注册 | — | | | | |
 | 3 | ⬜ 待注册 | — | | | | |
 
@@ -50,7 +50,7 @@ LEDGER = """# GitHub / OpenCode 账号材料
 
 | 邮箱 | 用户名 | 来源 |
 |---|---|---|
-| `cejola6681@cwsgear.com` | `studio-harbor3129` | 流程 `ccb59646` → cancelled |
+| `cancelled-account@example.invalid` | `fixture-user` | 流程 `fixture-cancelled` → cancelled |
 
 ## 附：为什么自动化那条路跑不通
 
@@ -92,8 +92,8 @@ def test_reads_rows_with_key_and_counts_the_rest():
     assert len(r.rows) == 1, "只有第 1 行有 key"
     row = r.rows[0]
     assert row.api_key == KEY_A
-    assert row.email == "kowak52429@hudzer.com"
-    assert row.username == "studio-harbor3129", "反引号要剥掉，⛔ 不能带进池文件"
+    assert row.email == "fixture-account@example.invalid"
+    assert row.username == "fixture-user", "反引号要剥掉，⛔ 不能带进池文件"
     assert r.keyless == 2, "「待注册」的行要留痕，⛔ 不静默丢"
 
 
@@ -110,13 +110,13 @@ def test_key_column_position_does_not_matter():
     text = (
         "| OpenCode API key | 密码 | 用户名 |\n"
         "|---|---|---|\n"
-        f"| `{KEY_A}` | `sKn?@#4mH!yyGe6fFMSa` | `studio-harbor3129` |\n"
+        f"| `{KEY_A}` | `fixture-password-not-a-real-secret` | `fixture-user` |\n"
     )
 
     r = parse_accounts_md(text)
 
     assert [x.api_key for x in r.rows] == [KEY_A]
-    assert r.rows[0].username == "studio-harbor3129"
+    assert r.rows[0].username == "fixture-user"
 
 
 def test_a_password_is_never_mistaken_for_a_key():
@@ -124,7 +124,7 @@ def test_a_password_is_never_mistaken_for_a_key():
     text = (
         "| 用户名 | 密码 | OpenCode API key |\n"
         "|---|---|---|\n"
-        "| `studio-harbor3129` | `NoSuchKeyAtAll123` | ⬜ 还没取 |\n"
+        "| `fixture-user` | `NoSuchKeyAtAll123` | ⬜ 还没取 |\n"
     )
 
     r = parse_accounts_md(text)
@@ -156,7 +156,7 @@ def test_new_account_lands_after_the_main_one():
     assert [a["slug"] for a in accounts] == ["opencode-go", "opencode-go2"]
     assert added[0]["api_key"] == KEY_A
     assert added[0]["status"] == "active"
-    assert added[0]["label"] == "studio-harbor3129 / kowak52429@hudzer.com"
+    assert added[0]["label"] == "fixture-user / fixture-account@example.invalid"
     assert already == []
     # 主账号逐字不动：这是人工建的那一份额度，导入不该碰它。
     assert accounts[0] == MAIN
@@ -318,7 +318,7 @@ def test_cli_prints_slugs_and_identities_but_never_the_key(tmp_path, capsys):
 
     out = capsys.readouterr().out
     assert rc == 0
-    assert "opencode-go2" in out and "studio-harbor3129" in out
+    assert "opencode-go2" in out and "fixture-user" in out
     assert KEY_A not in out, "⛔ key 一旦进了转录就等于泄漏"
     assert KEY_MAIN not in out
     assert "原有 1 条" in out

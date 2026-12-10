@@ -18,7 +18,7 @@ export function Activity({events, connected, error}: {
     let created: Terminal | undefined;
     void Promise.all([import('@xterm/xterm'),import('@xterm/addon-fit')]).then(([core,addons])=>{
       if (disposed || !container.current) return;
-      const term = new core.Terminal({disableStdin: true, scrollback: 1000, convertEol: true,
+      const term = new core.Terminal({disableStdin: true, scrollback: 1000, convertEol: false,
         fontSize: 12, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         theme: {background: '#141820', foreground: '#d8deeb', cursor: '#9887ef'}});
       const fit = new addons.FitAddon();
@@ -32,7 +32,12 @@ export function Activity({events, connected, error}: {
   useEffect(() => {
     if (!output || !terminal.current) return;
     terminal.current.reset();
-    terminal.current.write(events.map(event => `[${formatTime(event.created_at)}] ${event.kind}\r\n${eventText(event)}\r\n`).join(''));
+    for (const event of events) {
+      if(event.kind==='terminal.output'&&event.payload?.encoding==='base64'&&typeof event.payload.data==='string'){
+        try {terminal.current.write(Uint8Array.from(atob(event.payload.data),character=>character.charCodeAt(0)));}
+        catch {setTerminalError('终端原始字节无法解码；没有用替代文本伪造输出');}
+      } else terminal.current.write(`[${formatTime(event.created_at)}] ${event.kind}\r\n${eventText(event)}\r\n`);
+    }
   }, [events, output, ready]);
   return <section className="activity" aria-label="真实运行活动">
     <div className="section-toolbar"><div className="tabs">

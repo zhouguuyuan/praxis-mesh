@@ -70,10 +70,35 @@ def test_request_body_limit_applies_before_domain_execution(client):
     assert "256 KiB" in response.text
 
 
+def test_unsupported_pty_returns_actionable_501_without_starting_process(client, tmp_path):
+    import sys
+    from agentos.runtime import ProcessRuntime, register_runtime, unregister_runtime
+
+    def factory(home, **options):
+        adapter = ProcessRuntime(home, executable=sys.executable)
+        adapter.name = "fixture-no-pty"
+        return adapter
+
+    root = tmp_path / "non-pty-project"
+    root.mkdir()
+    workspace = client.post("/api/workspaces", json={"path": str(root)}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "明确不支持的终端", "acceptance": ["不创建进程"]}).json()
+    register_runtime("fixture-no-pty", factory)
+    try:
+        response = client.post(f"/api/tasks/{task['id']}/runs", json={"runtime": "fixture-no-pty", "terminal": True})
+        assert response.status_code == 501
+        assert response.json()["code"] == "unsupported" and response.json()["automatic_retry"] is False
+        assert "PTY" in response.json()["detail"]
+        assert client.get(f"/api/tasks/{task['id']}/runs").json()["runs"] == []
+    finally:
+        unregister_runtime("fixture-no-pty")
+
+
 def test_capabilities_do_not_claim_unconnected_features(client):
     capabilities = client.get("/api/capabilities").json()["capabilities"]
     assert capabilities["context"]["enabled"] is True
-    assert capabilities["interactive_terminal"]["enabled"] is False
+    assert capabilities["interactive_terminal"]["enabled"] is True
+    assert "Task/Run" in capabilities["interactive_terminal"]["reason"]
     assert "plugin_management" in capabilities
     assert capabilities["automation_management"]["enabled"] is True
     runtimes = client.get("/api/runtimes").json()["runtimes"]

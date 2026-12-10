@@ -71,7 +71,39 @@ callback 签名为 `(platform_api, AutomationEvent) -> DispatchResult(task_id, r
 - 确认原 owner 已停止后，可以 `mark_interrupted(trigger_id, reason=...)` 标成 `unknown`；它不重放，不删除已经产生的 Task、Run 或成果。
 - 如果中断发生在平台创建任务之后、触发确认之前，可能已有工作但确认未知。应检查 Core 事实后由真实执行入口决定续接；不能通过新 ID 静默重做同一副作用。
 
-`tick(limit=...)` 限制每次处理数量，范围 1–100；callback 同步执行，不创建另一个 worker pool。常驻周期唤醒、任务之间的并发／依赖和已有 Agent 的生命周期由宿主平台所有，目前没有后台常驻实机验收。
+`tick(limit=...)` 限制每次处理数量，范围 1–100；callback 同步执行，不创建另一个 worker pool。`agentos automation worker --poll-interval 5` 在前台持续调用同一 `tick()`，可用 `--max-ticks 1` 有限执行；Ctrl-C 停止，不安装系统服务。它只消费已启用 job，可能调用该 job 已配置的模型服务。生产常驻运行仍未验收。
+
+## 周期项目地图维护
+
+```bash
+agentos map schedule wsp_ID --interval 3600      # 默认禁用；重复登记拒绝覆盖
+agentos automation enable project-map-wsp_ID
+agentos automation worker --poll-interval 5     # 前台保持到期消费
+agentos map maintenance-status wsp_ID
+agentos automation disable project-map-wsp_ID
+```
+
+也可首次登记时明确 `--enable`。内置 `project_scan` callback 只接受 `full` 布尔值，通过 `Platform.program()` 进入相同 Task/Run/Events，再调用 `Platform.scan()`。没有子进程就保留 `process_exit_code=None`，不调用模型。维护目标是有界扫描并明确 complete/partial，不将 partial 假称为全量；完成该确定性目标的证据写入 Task，真实模型分析仍需单独显式执行。
+
+周期任务、到期时间和去重记录持久化；重启后运行同一 worker，不重复创建 schedule。这里只是定时增量扫描，不冒称实时文件 watcher；freshness 仍为 Unknown，地图缺失或过时不阻塞普通任务。源码不写入、不回收，partial 不替换完整基线。验证见 `tests/test_map_maintenance.py`。
+
+## 安全生命周期维护
+
+```bash
+agentos workspace cleanup-schedule wsp_ID                   # 默认禁用、dry_run=true
+agentos automation enable workspace-cleanup-wsp_ID
+agentos automation worker --poll-interval 5
+agentos workspace cleanup-status wsp_ID
+# 首次登记时明确 --apply 才会实际清理派生地图；--enable 可同时启用：
+# agentos workspace cleanup-schedule wsp_ID --apply --enable
+agentos workspace maintain --workspace-id wsp_ID --dry-run  # 无需周期计划的一次预览
+```
+
+SDK 为 `Platform.schedule_cleanup()`；周期 callback `workspace_maintenance` 复用 `WorkspaceManager.maintain/recycle`，没有第二套 GC 状态或 Shell 删除器。默认阈值为 1 天闲置、7 天归档、30 天回收；参数须有限、非负且单调递增。自动操作仅作用于 job 的明确 Workspace；持久和外部 Workspace 不自动回收。
+
+维护本身也使用 Task/Run。为避免这个确定性维护 Task 反过来阻塞自己，底层只接受同空间、当前 running、runtime 精确为 `deterministic:workspace_maintenance` 的 Run 作为自我排除身份；不能传任意 Task 排除列表，也不能使用历史已结束 Run。此内部参数不是权限批准，不通过 HTTP 或项目配置暴露。所有其他未交付任务仍阻止闲置／归档／回收；源文件、修改后的源码、草稿成果、记忆、Task 和 Run 日志从不删除。
+
+年龄复核、保护检查、状态变更与地图／完整基线清理同事务执行。周期扫描和生命周期维护不是用户使用：它们创建的 Task／确定性 Run 显式不更新 `touched_at`，也不把 idle／archived 状态改成 active；正常用户 Task、原生执行与普通程序仍会更新。这里不通过事后恢复旧时间实现，因此不会覆盖维护期间新到来的真实使用。dry-run 不改变生命周期状态或地图。所有经 `Platform.workspaces` 的实际回收入口（SDK、手动 CLI/API 和周期维护）都在同一事务停用该空间的已启用自动化 job，保留计划和触发历史；dry-run 不停用。Core Manager 只接收可信宿主生命周期回调，不直接依赖自动化表。重新 `workspace attach` 后须由宿主明确恢复，不自动重放。行为验证见 `tests/test_cleanup_automation.py`。
 
 ## Webhook 验证
 

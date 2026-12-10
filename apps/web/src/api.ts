@@ -3,6 +3,14 @@ import type { ActivityEvent } from './data';
 let token = '';
 export function setAccessToken(value: string) { token = value.trim(); }
 
+export function openTerminal(taskId:string, runId:string, offset=0):WebSocket {
+  const url=new URL(`/api/tasks/${encodeURIComponent(taskId)}/runs/${encodeURIComponent(runId)}/terminal`,window.location.href);
+  url.protocol=url.protocol==='https:'?'wss:':'ws:';
+  const socket=new WebSocket(url);
+  socket.addEventListener('open',()=>socket.send(JSON.stringify({type:'auth',token,offset})),{once:true});
+  return socket;
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body) headers.set('Content-Type', 'application/json');
