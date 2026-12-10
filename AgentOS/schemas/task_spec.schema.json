@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agentos/task_spec/1",
+  "title": "AgentOS Task Specification Contract",
+  "type": "object",
+  "required": [
+    "task_id",
+    "mission_id",
+    "title",
+    "description",
+    "requirements",
+    "acceptance_criteria",
+    "target_model_tier",
+    "fencing_token"
+  ],
+  "properties": {
+    "task_id": {"type": "string"},
+    "mission_id": {"type": "string"},
+    "title": {"type": "string"},
+    "description": {"type": "string"},
+    "context_summary": {"type": "string"},
+    "requirements": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "acceptance_criteria": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["ref", "scope", "intent"],
+        "properties": {
+          "ref": {"type": "string", "pattern": "\\S"},
+          "scope": {"type": "string", "pattern": "\\S"},
+          "intent": {"type": "string", "enum": ["READ", "EXPERIMENT", "MODIFY", "ADOPT"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "owned_files": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "allowed_tools": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "forbidden_actions": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "target_model_tier": {
+      "type": "string",
+      "enum": ["subordinate", "superior"]
+    },
+    "timeout_seconds": {"type": "number"},
+    "fencing_token": {"type": "string"},
+    "resource_request": {
+      "type": "object",
+      "required": ["cpu", "memory_mb"],
+      "properties": {
+        "cpu": {"type": "integer"},
+        "memory_mb": {"type": "integer"},
+        "wait_seconds": {"type": "number"},
+        "kind": {"type": "string", "enum": ["cpu", "memory", "io", "gpu"]}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
