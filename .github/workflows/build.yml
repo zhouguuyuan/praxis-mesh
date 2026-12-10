@@ -1,0 +1,37 @@
+name: Build distributions
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: free -h && uptime && df -h .
+      - run: python -m pip install build
+      - run: python -m build
+      - name: Install wheel outside checkout
+        run: |
+          python -m venv /tmp/agentos-wheel-check
+          /tmp/agentos-wheel-check/bin/python -m pip install dist/*.whl
+          cd /tmp
+          /tmp/agentos-wheel-check/bin/agentos --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-distributions
+          path: dist/*
+      - if: always()
+        run: free -h && uptime
+
+# 此工作流只构建可下载产物，不发布 PyPI，也不自动切换任何生产实例。
+# 正式 release、包名与开源许可证需在维护者明确决定后发布。

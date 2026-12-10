@@ -29,6 +29,7 @@ venv/
 node_modules/
 coverage/
 playwright-report/
+test-results/
 llm_gateway/config/providers.live.yaml
 llm_gateway/config/*.bak*
 llm_gateway/staging/providers.*.yaml

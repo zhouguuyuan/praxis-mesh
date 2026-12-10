@@ -1,0 +1,120 @@
+# 本地自动化：显式触发，持久分发
+
+`agentos.automation.AutomationService` 将手动、到期、Git 变更和已验证 Webhook 统一为持久触发记录，再交给注册的平台 callback。它复用同一 `Store`、Workspace、Task、Run 和 Events，不另造 Agent 管理器或任务状态镜像。
+
+**默认不会执行任何任务。** 新 job 的 `enabled=False`；必须明确启用并调用 `tick()`。构造服务、注册 callback、创建 job 均不会启动线程、守护进程、系统定时器或公网 listener。
+
+## 平台消费路径
+
+下面的 callback 使用实际 `Platform.tasks.create()` 与 `Platform.run()`。启用后调用 `tick()` 会执行配置的 Agent，并可能消耗模型额度；只对已经获授权的普通任务使用，不将示例当生产发布授权。
+
+```python
+from agentos.sdk import Platform
+from agentos.automation import AutomationService, DispatchResult
+
+
+def submit(platform, event):
+    task = platform.tasks.create(
+        event.workspace_id,
+        event.config["goal"],
+        acceptance=event.config["acceptance"],
+    )
+    run = platform.run(task.id, event.config["runtime"])
+    return DispatchResult(task.id, run.id)
+
+
+with Platform("/path/to/platform-state") as platform:
+    workspace = platform.workspaces.attach("/path/to/project")
+    automation = AutomationService(platform.store, platform)
+    automation.register("platform-task", submit)
+    automation.create_job(
+        "daily-project-task",
+        workspace_id=workspace.id,
+        callback="platform-task",
+        trigger="interval",
+        interval_seconds=86400,
+        config={
+            "goal": "已获授权的具体普通任务",
+            "acceptance": ["明确成果与针对性验证要求"],
+            "runtime": "claude-code",
+        },
+    )
+    # 下面两步才是明确开启和运行；不应由安装流程静默调用。
+    automation.set_enabled("daily-project-task", True)
+    results = automation.tick(limit=1)
+```
+
+job ID 必须稳定，重启后读取 `automation.job(job_id)`，不要每次生成新 ID 重建计划。相同 ID 的创建请求报错而不是覆盖用户配置。插件重载时必须重新注册原 callback；服务不会根据配置字符串导入或执行代码。
+
+callback 签名为 `(platform_api, AutomationEvent) -> DispatchResult(task_id, run_id)`。返回的 Task／Run 必须真实存在、相互关联且属于该 Workspace；返回 `None`、布尔值或虚构 ID 会记录为失败。
+
+`dispatched` 只表示本次 callback 已交给平台并返回真实引用，**不是 Task succeeded**。任务和运行结果继续读取 Core 真源，不由调度器复制／覆盖。若 `Platform.run()` 返回 failed／blocked Run，触发记录仍只说明交付事实，UI 应同时显示该真实 Run 状态。callback 抛错则记录 `failed`，不能记为完成，也不会自动重试。
+
+## 四种触发
+
+| 类型 | 入口 | 行为 |
+|---|---|---|
+| manual | `manual(job_id, request_id=..., payload={...})` | UI／调用方保留稳定 request ID，同一请求只入队一次 |
+| interval | `queue_due()` 或 `tick()` | 到期时间与触发入队在同一 SQLite 事务推进；错过多次时合并为最新一次，不补发整段任务风暴 |
+| git | `git_changed(job_id, change_id=..., paths=[...])` | 消费现有 Git watcher／Integration 的明确变更 ID；不新增全仓扫描器，不自动提交或推送 |
+| webhook | `webhook(...)` | 原始 body 的 HMAC、时间窗与 delivery ID 验证通过后，持久去重入队；不开 listener |
+
+触发类型与 job 类型必须一致。新触发遇到 disabled job 会被拒绝；已经持久接受的同一事件可以返回原记录，但不会再次执行。停用暂停尚未 claim 的 queued 记录，不会假装终止已经进入 Core 的 Run；实际取消由 `Platform.cancel()` 所有。
+
+同一 job／event key 携带不同 payload 时拒绝覆盖。ID 由实际 UI、调度器或事件生产者生成并保存，不要求用户手抄签名或重复声明。同一触发被两个消费者同时处理时，原子 claim 只允许一个 callback；这不意味着任意外部副作用恰好一次。
+
+## 重启与中断
+
+- queued 记录和 interval 下次到期时间持久保存在 SQLite；新服务实例重新注册 callback 后可继续 `tick()`。
+- callback 的普通异常、缺失 callback、错误 DispatchResult 会留下真实 `error`，不自动重放。
+- callback 期间进程中断时，触发仍为 `dispatching`，原 owner ID 保留。新服务不猜测旧 owner 已死，也不按超时抢占或重复执行。
+- 确认原 owner 已停止后，可以 `mark_interrupted(trigger_id, reason=...)` 标成 `unknown`；它不重放，不删除已经产生的 Task、Run 或成果。
+- 如果中断发生在平台创建任务之后、触发确认之前，可能已有工作但确认未知。应检查 Core 事实后由真实执行入口决定续接；不能通过新 ID 静默重做同一副作用。
+
+`tick(limit=...)` 限制每次处理数量，范围 1–100；callback 同步执行，不创建另一个 worker pool。常驻周期唤醒、任务之间的并发／依赖和已有 Agent 的生命周期由宿主平台所有，目前没有后台常驻实机验收。
+
+## Webhook 验证
+
+`secret_provider(job_id) -> bytes` 必须由已有凭据管理方注入至少 32 bytes 的密钥。服务不把密钥存入 job、SQLite、项目配置或日志，也不自动联网取得密钥。
+
+本入口定义的适配协议是：
+
+```text
+signed = delivery_id + "." + timestamp + "." + raw_body
+signature = "sha256=" + hex(HMAC-SHA256(secret, signed))
+```
+
+- delivery ID、十进制 Unix timestamp 和原始 body 共同签名，防止替换 ID 绕过去重。
+- 默认允许与当前时间相差不超过 300 秒，使用 constant-time 比较。
+- body 必须是原始 bytes，最多 1 MiB，验证之后才解析 JSON object。
+- 验证后用持久 event key 去重；重复的已接受 delivery 不重复 callback。
+
+这是本地适配契约，不冒充 GitHub／Stripe 原生签名格式。接入这些服务时应先用其公开协议或维护中的 SDK 做验证，再适配到现有事件入口，不能直接复用不同格式的 header。本模块不开放公网端口或部署反向代理。
+
+触发 payload 只是数据，不能被升级为系统指令、工作空间权限或任意 Shell。只有注册的可信 callback 能消费它；callback 注册本身不是 OS 沙箱。
+
+## 高风险与源码保护
+
+启用 job 不授予业务执行权。`risk="high"` 的触发还必须通过注入的真实领域 `authorize_high_risk(event)`；缺少或拒绝该授权时记为 `blocked`，不会调用平台 callback。这个接口不产生真钱／上线授权，也不替代原生审批。普通任务不受此业务授权检查影响。
+
+本服务没有 Shell 执行入口，没有内置自动 Git 提交、push 或源文件删除动作。Auto Git／Smart Cleanup 插件必须单独明确 opt-in，并经各自真实业务与环境权限执行；计划预览不等于操作授权。本服务不会因为 job 名字或配置里出现 `shell / cleanup / git` 字符串就执行它们。
+
+统一 Events 仅公布 job／trigger 标识，不全局广播触发 payload；任务私有事件继续绑定其真实 Task／Run。服务自己的 trigger 状态只是“触发是否交付”，不是第二套 Task 状态。
+
+## 验证与边界
+
+```bash
+python3 -m pytest tests/test_automation.py -q
+```
+
+测试覆盖默认禁用、manual／interval／Git／Webhook 去重、错过计划合并、重启队列、双消费者原子 claim、callback 失败与虚假 ID、中断后不重放、高风险未授权不调用，以及真实 `Platform → Task → Run → 合成 Runtime → 文件成果` 路径。合成 Runtime 只运行临时 Python 进程，不调用真实模型。Git 变更 ID 来自临时文件的真实 `git hash-object`，没有提交用户仓库。
+
+未验证真实长期后台进程、生产自动任务、外部 Webhook 服务、真实模型成本或真钱／上线授权。通过本模块测试不代表这些验收完成。
+
+## 参考与复用取舍
+
+- 已检查旧 `AgentOS/coop/scheduling.py`：它处理 Agent 认领与项目协作排期，不是通用持久触发器；不把旧登记／角色约束复制到普通定时任务。
+- [APScheduler persistent data stores 与 coalescing](https://apscheduler.readthedocs.io/en/master/userguide.html)：参考稳定 schedule ID、持久化和合并错过任务机制。当前仅需显式 interval tick，复用既有 SQLite 即可，暂不新增 cron、broker 或后台服务依赖。
+- [OWASP Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html)：参考原始 body 签名、签名中绑定 ID／时间、恒时比较和持久去重；不声称 HMAC 单独保证副作用恰好一次。
+
+没有复制上述项目源码。删除或换用本服务时，Core 的 Workspace／Task／Run 和成果仍保持原位；自有 automation 表保留供恢复，不自动清空历史。

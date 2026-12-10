@@ -1,0 +1,48 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Terminal } from '@xterm/xterm';
+import type { ActivityEvent } from './data';
+import { eventText, formatTime } from './data';
+
+export function Activity({events, connected, error}: {
+  events: ActivityEvent[]; connected: boolean; error?: string;
+}) {
+  const [output, setOutput] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const terminal = useRef<Terminal | null>(null);
+  const [ready,setReady] = useState(0);
+  const [terminalError,setTerminalError] = useState('');
+  useEffect(() => {
+    if (!output || !container.current) return;
+    let disposed = false;
+    let resize: ResizeObserver | undefined;
+    let created: Terminal | undefined;
+    void Promise.all([import('@xterm/xterm'),import('@xterm/addon-fit')]).then(([core,addons])=>{
+      if (disposed || !container.current) return;
+      const term = new core.Terminal({disableStdin: true, scrollback: 1000, convertEol: true,
+        fontSize: 12, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+        theme: {background: '#141820', foreground: '#d8deeb', cursor: '#9887ef'}});
+      const fit = new addons.FitAddon();
+      term.loadAddon(fit);term.open(container.current);
+      terminal.current=term;created=term;
+      resize=new ResizeObserver(()=>fit.fit());resize.observe(container.current);fit.fit();
+      setReady(value=>value+1);setTerminalError('');
+    }).catch(error=>{if(!disposed)setTerminalError(String(error));});
+    return ()=>{disposed=true;resize?.disconnect();created?.dispose();terminal.current=null;};
+  }, [output]);
+  useEffect(() => {
+    if (!output || !terminal.current) return;
+    terminal.current.reset();
+    terminal.current.write(events.map(event => `[${formatTime(event.created_at)}] ${event.kind}\r\n${eventText(event)}\r\n`).join(''));
+  }, [events, output, ready]);
+  return <section className="activity" aria-label="真实运行活动">
+    <div className="section-toolbar"><div className="tabs">
+      <button className={!output ? 'selected' : ''} onClick={() => setOutput(false)}>实时活动</button>
+      <button className={output ? 'selected' : ''} onClick={() => setOutput(true)}>运行输出</button>
+    </div><span className="stream-state"><i className={connected ? 'indicator good' : 'indicator'}/>{connected ? '事件流已连接' : '事件流未连接'}</span></div>
+    {(error || terminalError) && <p className="inline-error">{error || terminalError}</p>}
+    {output ? <div className="terminal" ref={container} aria-label="只读运行输出；不是交互式Shell"/>
+      : <div className="event-list">{events.length ? [...events].reverse().map(event => <div className="event-row" key={event.seq}>
+        <time>{formatTime(event.created_at)}</time><span className="event-kind">{event.kind}</span><span>{eventText(event)}</span>
+      </div>) : <p className="empty-inline">还没有此工作空间的公共活动。选择任务可查看该任务的私有运行事件。</p>}</div>}
+  </section>;
+}

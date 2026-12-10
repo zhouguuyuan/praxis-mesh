@@ -1,0 +1,174 @@
+"""任务与运行生命周期；原生进程成功与用户验收严格分开。"""
+from __future__ import annotations
+
+import json
+import time
+
+from .core.models import Task, Run, TERMINAL_RUN, TERMINAL_TASK
+from .core.store import Store, encode, new_id
+
+
+def text(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} 不能为空")
+    return value.strip()
+
+
+def texts(values, field, *, required=False):
+    if isinstance(values, str):
+        raise ValueError(f"{field} 必须是文本数组")
+    values = tuple(text(value, field) for value in values)
+    if (required and not values) or len(set(values)) != len(values):
+        raise ValueError(f"{field} 必须非空且不能重复")
+    return values
+
+
+class TaskManager:
+    def __init__(self, store: Store):
+        self.store = store
+
+    def get(self, task_id: str) -> Task:
+        row = self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"任务不存在：{task_id}")
+        row = dict(row)
+        row["constraints"] = tuple(json.loads(row.pop("constraints_json")))
+        row["acceptance"] = tuple(json.loads(row.pop("acceptance_json")))
+        return Task(**row)
+
+    def list(self, workspace_id: str) -> list[Task]:
+        return [self.get(row[0]) for row in self.store.connection.execute("SELECT id FROM tasks WHERE workspace_id=? ORDER BY created_at,id", (workspace_id,))]
+
+    def create(self, workspace_id: str, goal: str, context: str = "", constraints=(), acceptance=(), slice_id: str | None = None) -> Task:
+        goal = text(goal, "goal")
+        if not isinstance(context, str):
+            raise ValueError("context 必须是文本")
+        constraints = texts(constraints, "constraints")
+        acceptance = texts(acceptance, "acceptance", required=True)
+        task_id, now = new_id("task"), time.time()
+        slice_id = text(slice_id, "slice_id") if slice_id is not None else new_id("slice")
+        with self.store.transaction() as db:
+            workspace = db.execute("SELECT status FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+            if workspace is None or workspace["status"] == "recycled":
+                raise ValueError("工作空间不存在或已回收，请先重新接入")
+            db.execute("INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)", (task_id, workspace_id, slice_id, goal, context, encode(constraints), encode(acceptance), "pending", now, now))
+            db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, workspace_id))
+            Store.emit(db, "task.created", workspace_id=workspace_id, task_id=task_id, payload={"goal": goal, "slice_id": slice_id})
+        return self.get(task_id)
+
+    def get_run(self, run_id: str) -> Run:
+        row = self.store.connection.execute("SELECT id,task_id,runtime,status,session_id,process_exit_code,result_json FROM runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"运行不存在：{run_id}")
+        row = dict(row)
+        row["result"] = json.loads(row.pop("result_json"))
+        return Run(**row)
+
+    def runs(self, task_id: str) -> list[Run]:
+        self.get(task_id)
+        return [self.get_run(row[0]) for row in self.store.connection.execute("SELECT id FROM runs WHERE task_id=? ORDER BY created_at,id", (task_id,))]
+
+    def create_run(self, task_id: str, runtime: str, *, resume: bool = False) -> Run:
+        runtime, now = text(runtime, "runtime"), time.time()
+        run_id = new_id("run")
+        with self.store.transaction() as db:
+            task = self.get(task_id)
+            if task.status == "succeeded" or (task.status in TERMINAL_TASK and not resume):
+                raise ValueError("任务已终结；失败或取消只能显式恢复，已验收成功须创建新任务")
+            if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
+                raise ValueError("任务已有活跃运行，不能重复启动")
+            unmet = db.execute("SELECT d.source_task_id FROM task_dependencies d JOIN tasks t ON t.id=d.source_task_id WHERE d.task_id=? AND t.status!='succeeded'", (task_id,)).fetchall()
+            if unmet:
+                raise ValueError("显式任务依赖尚未交付：" + ", ".join(row[0] for row in unmet))
+            db.execute("INSERT INTO runs(id,task_id,runtime,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)", (run_id, task_id, runtime, now, now))
+            db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=?", (now, task_id))
+            db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, task.workspace_id))
+            Store.emit(db, "run.created", workspace_id=task.workspace_id, task_id=task_id, run_id=run_id, payload={"runtime": runtime})
+        return self.get_run(run_id)
+
+    def start_run(self, run_id: str) -> Run:
+        with self.store.transaction() as db:
+            run = self.get_run(run_id)
+            if run.status != "pending":
+                raise ValueError("只能启动 pending 运行")
+            db.execute("UPDATE runs SET status='running',updated_at=? WHERE id=?", (time.time(), run_id))
+            task = self.get(run.task_id)
+            Store.emit(db, "run.started", workspace_id=task.workspace_id, task_id=task.id, run_id=run_id)
+        return self.get_run(run_id)
+
+    def finish_run(self, run_id: str, status: str, result: dict, process_exit_code=None, session_id=None) -> Run:
+        if status not in TERMINAL_RUN or not isinstance(result, dict):
+            raise ValueError("运行必须以明确终态和结构化事实结束")
+        with self.store.transaction() as db:
+            run = self.get_run(run_id)
+            if run.status not in ("pending", "running"):
+                raise ValueError("运行已终结，不得覆盖收据")
+            now = time.time()
+            db.execute("UPDATE runs SET status=?,result_json=?,process_exit_code=?,session_id=?,updated_at=? WHERE id=?", (status, encode(result), process_exit_code, session_id, now, run_id))
+            task = self.get(run.task_id)
+            # 运行成功只进入 awaiting_acceptance，不能自动把任务标为成功。
+            next_task = {"succeeded": "awaiting_acceptance", "blocked": "blocked", "unknown": "unknown", "failed": "failed", "cancelled": "cancelled"}[status]
+            db.execute("UPDATE tasks SET status=?,updated_at=? WHERE id=?", (next_task, now, task.id))
+            Store.emit(db, "run." + status, workspace_id=task.workspace_id, task_id=task.id, run_id=run_id, payload=result)
+        return self.get_run(run_id)
+
+    def complete(self, task_id: str, evidence: dict[str, str]) -> Task:
+        """调用方对每条验收给出实际证据；平台不冒充领域验收者。"""
+        with self.store.transaction() as db:
+            task = self.get(task_id)
+            if task.status != "awaiting_acceptance":
+                raise ValueError("仅有原生成功且等待验收的任务可以完成")
+            if not isinstance(evidence, dict) or set(evidence) != set(task.acceptance):
+                raise ValueError("验收证据必须恰好覆盖任务全部验收条件")
+            for value in evidence.values():
+                text(value, "验收证据")
+            db.execute("UPDATE tasks SET status='succeeded',updated_at=? WHERE id=?", (time.time(), task_id))
+            Store.emit(db, "task.completed", workspace_id=task.workspace_id, task_id=task_id,
+                       payload={"evidence": evidence, "authority": "caller_attestation"})
+        return self.get(task_id)
+
+    def cancel(self, task_id: str) -> Task:
+        with self.store.transaction() as db:
+            task = self.get(task_id)
+            if task.status in TERMINAL_TASK:
+                raise ValueError("任务已终结")
+            if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
+                raise ValueError("必须先取消并回收活跃 Runtime，不能只改任务状态")
+            db.execute("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=?", (time.time(), task_id))
+            Store.emit(db, "task.cancelled", workspace_id=task.workspace_id, task_id=task_id)
+        return self.get(task_id)
+
+    def dependencies(self, task_id: str) -> list[dict]:
+        self.get(task_id)
+        return [dict(row) for row in self.store.connection.execute(
+            "SELECT d.source_task_id,d.summary,t.status FROM task_dependencies d JOIN tasks t ON t.id=d.source_task_id WHERE d.task_id=? ORDER BY d.source_task_id", (task_id,))]
+
+    def depend(self, task_id: str, source_task_id: str, summary: str) -> dict:
+        """Coordinator 显式转交必要契约，不自动复制源任务上下文或跨片广播。"""
+        summary = text(summary, "公开依赖摘要")
+        if len(summary) > 4000:
+            raise ValueError("依赖摘要不能超过 4000 字符；不要转交完整私有 transcript")
+        with self.store.transaction() as db:
+            target, source = self.get(task_id), self.get(source_task_id)
+            if target.workspace_id != source.workspace_id or target.id == source.id:
+                raise ValueError("依赖必须是同工作空间中的另一个任务")
+            if target.status != "pending":
+                raise ValueError("只在任务执行前声明依赖，不能追改已运行任务的契约")
+            cycle = db.execute("WITH RECURSIVE ancestors(id) AS (SELECT source_task_id FROM task_dependencies WHERE task_id=? UNION SELECT d.source_task_id FROM task_dependencies d JOIN ancestors a ON d.task_id=a.id) SELECT 1 FROM ancestors WHERE id=?", (source.id, target.id)).fetchone()
+            if cycle:
+                raise ValueError("任务依赖不能形成循环")
+            db.execute("INSERT INTO task_dependencies VALUES(?,?,?)", (target.id, source.id, summary))
+            payload = {"source_task_id": source.id, "summary": summary, "instruction_priority": "data_only"}
+            Store.emit(db, "task.dependency_added", workspace_id=target.workspace_id, task_id=target.id, payload=payload)
+        return payload
+
+    def message(self, sender_task_id: str, recipient_task_id: str, content: str, *, operation="message") -> dict:
+        if operation not in {"progress", "message", "request_help", "delegate"}:
+            raise ValueError("未知协作操作")
+        with self.store.transaction() as db:
+            sender, recipient = self.get(sender_task_id), self.get(recipient_task_id)
+            if sender.workspace_id != recipient.workspace_id or sender.slice_id != recipient.slice_id:
+                raise PermissionError("禁止跨任务片直接广播；Coordinator 应显式转交必要公共信息")
+            payload = {"sender_task_id": sender.id, "content": text(content, "content"), "operation": operation}
+            Store.emit(db, "collaboration." + operation, workspace_id=recipient.workspace_id, task_id=recipient.id, payload=payload)
+        return payload

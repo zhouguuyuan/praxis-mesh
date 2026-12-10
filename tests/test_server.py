@@ -1,0 +1,155 @@
+"""真实 ASGI 与临时平台库测试；不调用模型或生产状态。"""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agentos.server import create_app
+
+
+TOKEN = "local-test-only-token"
+AUTH = {"Authorization": "Bearer " + TOKEN}
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(tmp_path / "state", token=TOKEN)
+    with TestClient(app, base_url="http://127.0.0.1:8765", headers=AUTH) as connection:
+        yield connection
+
+
+def test_token_required_and_never_returned_as_api_data(tmp_path):
+    app = create_app(tmp_path / "state")
+    assert len(app.state.access_token) >= 32
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        response = client.get("/api/capabilities")
+        assert response.status_code == 401
+        assert app.state.access_token not in response.text
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert client.get("/api/capabilities?token=" + app.state.access_token).status_code == 401
+        response = client.get("/api/capabilities", headers={"Authorization": "Bearer " + app.state.access_token})
+        assert response.status_code == 200
+        assert app.state.access_token not in response.text
+        assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("headers", [
+    {"Host": "attacker.invalid"},
+    {"Origin": "https://attacker.invalid"},
+    {"Origin": "null"},
+    {"Origin": "http://127.0.0.1:9999"},
+    {"Origin": "http://user@127.0.0.1:8765"},
+])
+def test_host_and_cross_origin_rejected_even_with_token(client, headers):
+    assert client.get("/api/capabilities", headers=headers).status_code == 403
+
+
+def test_same_origin_and_explicit_local_dev_origin(tmp_path, client):
+    assert client.get("/api/capabilities", headers={"Origin": "http://127.0.0.1:8765"}).status_code == 200
+    app = create_app(tmp_path / "state", token=TOKEN, allowed_origins=("http://localhost:5173",))
+    with TestClient(app, base_url="http://127.0.0.1:8765", headers=AUTH) as dev:
+        assert dev.get("/api/capabilities", headers={"Origin": "http://localhost:5173"}).status_code == 200
+    with pytest.raises(ValueError, match="本机"):
+        create_app(allowed_origins=("https://external.invalid",))
+    with pytest.raises(ValueError, match="不能为空"):
+        create_app(token="")
+
+
+def test_invalid_inputs_do_not_launch_or_import_sdk(client):
+    assert client.post("/api/tasks/task-a/runs", json={"runtime": "fixture", "shell": "unexpected"}).status_code == 422
+    assert client.post("/api/workspaces", json={"path": "/fixture", "kind": "unsupported"}).status_code == 422
+    assert client.get("/api/events?workspace_id=x&after=-1").status_code == 422
+    assert client.get("/api/events/stream?workspace_id=x&after=-1&once=true").status_code == 422
+    assert client.get("/api/memory/search?workspace_id=x&q=").status_code == 422
+
+
+def test_request_body_limit_applies_before_domain_execution(client):
+    response = client.post("/api/workspaces", content=b"x" * (256 * 1024 + 1),
+                           headers={"Content-Type": "application/json"})
+    assert response.status_code == 413
+    assert "256 KiB" in response.text
+
+
+def test_capabilities_do_not_claim_unconnected_features(client):
+    capabilities = client.get("/api/capabilities").json()["capabilities"]
+    assert capabilities["context"]["enabled"] is True
+    assert capabilities["interactive_terminal"]["enabled"] is False
+    assert "plugin_management" in capabilities
+    assert capabilities["automation_management"]["enabled"] is True
+    runtimes = client.get("/api/runtimes").json()["runtimes"]
+    assert runtimes
+    assert len({row["id"] for row in runtimes}) == len(runtimes)
+    assert all(row["id"] == row["runtime"] and row["available"] == row["installed"] for row in runtimes)
+    assert all(row["capabilities"]["send"] is False for row in runtimes)
+
+
+def test_workspace_task_scan_and_map_use_real_platform(client, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("def greet():\n    return 'hello'\n")
+    attached = client.post("/api/workspaces", json={"path": str(project), "kind": "persistent"})
+    assert attached.status_code == 201, attached.text
+    workspace_id = attached.json()["id"]
+    assert client.get("/api/workspaces").json()["workspaces"][0]["id"] == workspace_id
+    created = client.post("/api/tasks", json={"workspace_id": workspace_id, "goal": "验证临时项目", "acceptance": ["结构扫描包含 main.py"]})
+    assert created.status_code == 201, created.text
+    task = created.json()
+    assert task["status"] != "succeeded"
+    assert client.get("/api/tasks", params={"workspace_id": workspace_id}).json()["tasks"][0]["id"] == task["id"]
+    assert client.get(f"/api/tasks/{task['id']}/runs").json() == {"runs": []}
+    assert client.get(f"/api/workspaces/{workspace_id}/map").status_code == 404
+    scanned = client.post(f"/api/workspaces/{workspace_id}/scan")
+    assert scanned.status_code == 200, scanned.text
+    assert scanned.json()["physical"]["files"][0]["path"] == "main.py"
+    assert client.get(f"/api/workspaces/{workspace_id}/map").json() == scanned.json()
+    assert sorted(path.name for path in project.iterdir()) == ["main.py"]
+
+
+def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
+    from agentos.sdk import Platform
+    root = tmp_path / "completion-project"
+    root.mkdir()
+    workspace = client.post("/api/workspaces", json={"path": str(root)}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "合成验收测试",
+                                          "acceptance": ["指定结果已核验"]}).json()
+    route = f"/api/tasks/{task['id']}/complete"
+    assert client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}}).status_code == 400
+    # 仅构造库级状态夹具，不声称曾执行原生模型。
+    with Platform(tmp_path / "state") as service:
+        run = service.tasks.create_run(task["id"], "state-fixture")
+        service.tasks.start_run(run.id)
+        service.tasks.finish_run(run.id, "succeeded", {"fixture": True})
+    assert client.post(route, json={"evidence": {"其他条件": "fixture:test"}}).status_code == 400
+    accepted = client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "succeeded"
+
+
+def test_public_events_sse_and_memory_preserve_task_privacy(client, tmp_path):
+    from agentos.context import ContextEngine
+    from agentos.core.store import Store
+
+    project = tmp_path / "project"
+    project.mkdir()
+    workspace = client.post("/api/workspaces", json={"path": str(project)}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "检查隔离", "acceptance": ["任务私有事件不公开"]}).json()
+    with Store(tmp_path / "state") as store:
+        memory = ContextEngine(store)
+        scope = memory.workspace_scope(workspace["id"])
+        memory.write(scope, "shared knowledge", source="fixture:public")
+        with store.transaction() as db:
+            store.emit(db, "fixture.public", workspace_id=workspace["id"], payload={"text": "public"})
+            store.emit(db, "fixture.private", workspace_id=workspace["id"], task_id=task["id"], payload={"text": "private"})
+    query = {"workspace_id": workspace["id"]}
+    public = client.get("/api/events", params=query).json()["events"]
+    assert public and all(row["task_id"] is None for row in public)
+    private = client.get("/api/events", params={**query, "task_id": task["id"]}).json()["events"]
+    assert any(row["kind"] == "fixture.private" for row in private)
+    streamed = client.get("/api/events/stream", params={**query, "once": "true"})
+    assert streamed.status_code == 200
+    frames = [json.loads(line.removeprefix("data: ")) for line in streamed.text.splitlines() if line.startswith("data: ")]
+    assert frames == public
+    assert "private" not in streamed.text
+    records = client.get("/api/memory/search", params={**query, "q": "knowledge"}).json()["records"]
+    assert records[0]["content"] == "shared knowledge"
+    assert records[0]["instruction_priority"] == "data_only"

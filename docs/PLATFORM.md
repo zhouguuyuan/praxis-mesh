@@ -1,0 +1,48 @@
+# 平台核心与实施边界
+
+## 单一运行链路
+
+`CLI / SDK / API / MCP → Platform → WorkspaceManager / TaskManager / ContextEngine / Analyzer → Runtime Adapter → 原生 Agent`
+
+Core 仅包含纯数据对象和 SQLite。Workspace、Task、Run、Agent、Context、Capability 分别表达项目身份、用户目标、一次执行、逻辑执行者、作用域资料及可协商能力。Coordinator/Worker 是逻辑分工，不是自动授权。API 与 MCP 是薄适配，不维护任务镜像。
+
+## 唯一状态与事务
+
+- `platform.sqlite3` 保存工作空间、任务、运行、事件、显式记忆和项目地图。领域写入与事件同事务提交。
+- Run 日志留平台数据目录，单 Run 私有目录和日志分别以 0700/0600 创建。原生结果原样保存；未知 usage、served model、费用不填零或猜测。
+- 原生成功只推进 Task 到 `awaiting_acceptance`，调用方逐条件提交真实证据后记录 `caller_attestation`。不设固定审查角色，不把原生成功等同领域验收。
+- 已终结 Run 不覆写。未知或阻塞任务可显式开启新 Run；失败或取消任务仅通过明确的原生 Session 显式恢复，普通重试建立新 Task。已验收成功的 Task 不复活。
+- 本进程 Runtime 注册表仅用于取消自己实际启动的进程。跨进程重启后保留运行事实，但不能凭旧 PID 杀进程、假称已经取消或自动重放。`recover RUN_ID --owner-stopped` 仅在调用方确认原宿主已停止后把孤儿运行标为 Unknown 并释放任务占用，明确原生进程清理和副作用仍未知。
+
+## Workspace
+
+自动识别最近独立 Git 根，兼容 `.git` 文件形式的 Worktree；非 Git 项目取最近已知项目标记，否则采用明确传入目录。规范路径唯一登记，嵌套独立 Git 项目不冒用父身份。未部署 AgentOS 的项目无需写入任何配置。
+
+临时、持久、外部类型互相独立；访问策略可配置为 deny/read-only/allow。`access` 解析真实路径，防止符号链接逃逸平台读取策略。此服务策略不约束同 Unix 用户直接运行的 Shell，真正文件执行边界仍由原生 Runtime 沙箱或显式环境负责。
+
+回收仅清最新地图与完整扫描基线；源文件、未提交修改、Run 日志、记忆和成果一律保留。活跃或未交付任务阻止回收，持久和外部项目不自动回收。生命周期维护是显式 `workspace maintain`，当前不安装后台守护进程。
+
+## 项目认知与 Context
+
+Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护，模型局部和全局理解由显式回调与 Runtime 服务执行。稳定 ID 不依赖扫描时间，缓存按 Workspace 分区。最新 partial 地图用于展示，last complete 另存基线，未观测不等同删除。
+
+上下文来自 Global、Workspace、Task、Session；Task 片内共享，片间临时信息隔离。Session 作用域从真实 Run 推导，不接受调用方仅凭自报 slice 就获得其他片记忆。检索保留来源、范围、失效状态和 `data_only` 标签；资料不能覆盖目标或权限。项目级显式知识可共享，不导入全量历史 transcript。
+
+## 分阶段状态
+
+| 阶段 | 可运行交付 | 未验收或尚未实现 |
+|---|---|---|
+| P0 | 旧源码独立保留、生产实例不变、关键链路与终态缺陷定位 | 三工程逐文件全面审查未完成；未删除旧生产治理 |
+| P1 | SQLite 六抽象、Workspace、Task/Run/Events、CLI/SDK/API | 跨进程运行重连与孤儿认领尚未实现 |
+| P2 | 有界确定性地图、增量、AST、模型语义结构化契约 | 非 Python AST、多周期维护及真实 Sub/Super 成本收益待验收 |
+| P3 | 原生 Runtime、可选环境、模型能力建议端口 | 真实各 Provider 连接、成本对照、SSH/容器实机未验收 |
+| P4 | 片内消息边界、四级 Context、SQLite FTS5、RRF 端口 | Qdrant/BGE-M3 实连接、全部旧共享池迁移未完成 |
+| P5 | React 工作台、本地同源 API/SSE、真实状态读取 | 双向 WebSocket 终端、所有管理操作与生产浏览器验收未完成 |
+| P6 | Manifest/SDK、固定版本安装、启停、Profile、声明式能力 | 第三方可执行插件 OS sandbox、官方索引仓库未完成 |
+| P7 | 安装元数据、开发文档、可复现测试与评测工具 | 正式许可/公开发布、名称冲突、隐私与许可证完整审查、真实收益评测未完成 |
+
+这里记录运行边界，不是验收账本。单个组件通过测试不代表平台全部功能或原生产迁移成功。
+
+## 迁移与回退
+
+新开发目录与旧部署实例分离，不自动修改用户全局 settings、Hook、Provider 配置、运行服务或资金授权。开发版新状态使用 `AGENTOS_DATA_HOME`，不用旧 `AGENTOS_HOME`。卸下开发版入口或停止新服务即可回到旧系统；旧实例数据无需回滚。旧框架部署仍由原部署生产者负责，参见 MIGRATION 文档。

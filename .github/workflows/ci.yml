@@ -1,0 +1,131 @@
+name: Targeted checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install-and-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Measure host
+        run: |
+          lscpu
+          free -h
+          uptime
+          ps -eo pid,comm,rss --sort=-rss | python -c 'import sys; print("".join(sys.stdin.readlines()[:8]))'
+          df -h .
+      - run: python -m pip install -e '.[dev,api,plugins]'
+      - name: Check isolated deployment
+        run: python -m pytest tests/test_source_deployment.py AgentOS/tests/test_user_host_install.py -q
+      - name: Check core and actual process connection
+        run: python -m pytest tests/test_core.py tests/test_receipts.py tests/test_platform.py -q
+      - name: Check API and context
+        run: python -m pytest tests/test_server.py tests/test_server_extensions.py tests/test_context.py -q
+      - run: python -m agentos --help
+      - name: Measure final resources
+        if: always()
+        run: |
+          free -h
+          uptime
+          ps -eo pid,comm,rss --sort=-rss | python -c 'import sys; print("".join(sys.stdin.readlines()[:8]))'
+
+  runtime-and-services:
+    needs: install-and-core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: lscpu && free -h && uptime && df -h .
+      - run: python -m pip install -e '.[dev,api,plugins,acp,mcp]'
+      - name: Check bounded synthetic runtimes
+        run: python -m pytest tests/test_runtime.py tests/test_runtime_extensions.py -q
+      - name: Check optional adapters and workflows
+        run: python -m pytest tests/test_integrations.py tests/test_config.py tests/test_workflows.py -q
+      - name: Check routing, triggers and MCP
+        run: python -m pytest tests/test_orchestration.py tests/test_automation.py tests/test_mcp_server.py -q
+      - if: always()
+        run: free -h && uptime
+
+  intelligence-and-plugins:
+    needs: runtime-and-services
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: lscpu && free -h && uptime && df -h .
+      - run: python -m pip install -e '.[dev,plugins]'
+      - name: Check deterministic and semantic maps
+        run: python -m pytest tests/test_intelligence.py tests/test_intelligence_models.py tests/test_intelligence_service.py -q
+      - name: Check plugin lifecycle and metric honesty
+        run: python -m pytest tests/test_plugins.py tests/test_benchmark_metrics.py -q
+      - if: always()
+        run: free -h && uptime
+
+  web-workbench:
+    needs: intelligence-and-plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: lscpu && free -h && uptime && df -h .
+      - run: python -m pip install -e '.[api,plugins]'
+      - run: npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix apps/web test
+      - run: npm --prefix apps/web run build
+      - name: Install one browser
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+      - name: Check fixtures and actual local API connection
+        run: npm --prefix apps/web run test:browser
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure-evidence
+          path: apps/web/test-results/
+      - if: always()
+        run: free -h && uptime
+
+  gateway-portability:
+    needs: web-workbench
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: lscpu && free -h && uptime && df -h .
+      - run: python -m pip install -e './llm_gateway[dev]'
+      - name: Check isolated gateway adapters
+        working-directory: llm_gateway
+        run: python -m pytest tests/test_accounts_md.py tests/test_cpa_runtime.py tests/test_workbuddy_removal.py -q
+      - if: always()
+        run: free -h && uptime
