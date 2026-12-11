@@ -37,6 +37,7 @@ export interface ProjectMap {
   schema: string; root: string; generated_at: number; status: string;
   physical: {regions: Region[]; files: ProjectFile[]};
   semantic: {model_understanding: string; evidence: string; runtime_verified: boolean;
+    analysis?: {status:string; runtime_runs?: Array<{tier:string;task_id:string;run_id:string|null;runtime:string;status:string;output_status?:string;requested_model?:string|null;served_model?:unknown;cache_reused?:boolean}>; errors?:Array<{tier:string;status:string;error?:unknown}>};
     areas?: SemanticArea[];
     inferred_dependencies?: Array<{source_region_id: string; target_region_id: string; reason: string; source_paths: string[]}>;
   };
@@ -68,6 +69,7 @@ const labels: Record<string, string> = {
   idle: '空闲', archived: '已归档', recycled: '已回收', temporary: '临时', ephemeral: '临时', persistent: '持久',
   external: '外部', unknown: '未知', thinking: '推理中', executing: '执行中',
   monitoring: '监控中', waiting: '等待', needs_input: '需要输入', completed: '已结束',
+  complete: '完整', partial: '部分', analyzed: '已分析',
 };
 export function statusLabel(value?: string): string {
   if (!value) return '未知';

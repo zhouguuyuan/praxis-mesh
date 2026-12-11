@@ -1,6 +1,6 @@
 # 可复现对照实验
 
-提供有界执行器 `runner.py` 与已有 JSONL 汇总器 `summarize.py`。执行器默认只生成计划，不调用模型；没有真实模型 baseline／AgentOS 对照结果，不宣称成本、成功率或耗时收益。
+提供有界执行器 `runner.py`、离线基础开销工具 `core_overhead.py` 与已有 JSONL 汇总器 `summarize.py`。两个执行工具默认只生成计划，不调用模型；源码不附带私有真实模型运行收据，仓库内合成测试不能用于宣称成本、成功率或耗时收益。
 
 ## 先计划，再显式执行
 
@@ -34,7 +34,28 @@ python benchmarks/runner.py manifest.json --output /private/another-experiment -
 
 默认每例 Runtime 时限 30 秒，每次最多 5 个计划运行；可明确调整 `--timeout`（至多 600 秒）和 `--max-runs`（至多 25）。每次只接受 1–3 个样本，顺序执行，先测有界 pilot 再决定后续规模。单例最多 128 个文件、每文件 256 KiB、总量 2 MiB；禁止绝对路径、父目录逃逸、原生权限配置、环境凭据和 Git/平台状态。fixture 的依赖必须事先准备，不隐式安装或联网下载。
 
-## 五组实际消费的能力
+## 不调用模型的基础 Core 开销
+
+`core_overhead.py` 单独测量同一确定性文件任务的直接调用与完整冷 Core 生命周期：每次独立新数据库，创建 Workspace、角色 Task、Agent、任职及 Execution，再经 `program(execution_id, token)` 执行、读回真实工件、用公开 `complete_task()` 验收为 `done`。它不使用旧 TaskManager 完成入口绕过角色门禁，也不启动任何原生 Runtime、模型或网络。
+
+```bash
+# 默认仅输出计划，不创建目录或平台状态。
+python benchmarks/core_overhead.py --output /private/new-core-overhead
+# 测量前检查当前主机资源；1 批 1 对先采样，再在资源许可下扩大。
+python benchmarks/core_overhead.py --output /private/new-core-sample --batches 1 --pairs 1 --execute
+# 默认规模为 3 批、每批 3 对，共 18 次顺序试验；不并行、不自动扩大。
+python benchmarks/core_overhead.py --output /private/new-core-measurement --execute
+```
+
+输出路径必须全新，并放在已有工程根之外（如独立 `/tmp` 目录）；真实 Workspace 自动发现可能将工程内子目录归入父工程，平台数据与工程重叠时会按既有策略拒绝，不伪造 Git 标记或放宽检测。`plan.json`、每次 `result.json` 与顶层汇总均保留，工程、SQLite 和真实 `answer.txt` 留在结果目录供核验；失败时写 `failure.json`，包含已完成行、当前试验、实际错误和未启动试验数，不继续、不重放，也不伪造成功汇总。输出目录 0700、结果 JSON 0600；这些实验状态仍不应公开上传。
+
+时钟使用标准库 `perf_counter_ns()`；匹配对交替执行顺序，报告逐次值、最小/最大/中位数及配对增加耗时中位数。计时包含平台开关/迁移和完整角色生命周期，但不含 Python 启动/导入、fixture 准备，不是常驻服务的单次请求延迟。GC 保持正常行为，不改变系统配置。参考 [Python timeit 的噪声与重复测量说明](https://docs.python.org/3/library/timeit.html) 和 [perf_counter_ns](https://docs.python.org/3/library/time.html#time.perf_counter_ns)：共享主机干扰必须说明，不将中位数或最小值外推为一般性能保证。
+
+2026-12-10 的本地新安装包试测（Python 3.14.4、Ryzen 7 7435H、16 逻辑 CPU；非空闲主机；3 批 9 匹配对）中，直接处理中位数 0.156 ms，完整冷 Core 生命周期中位数 169.629 ms，配对增加耗时中位数 169.533 ms；18 个工件全部独立读回、9 个角色 Task 均为 `done`。该历史数据来自前置本地测量脚本，正式工具是其可复用化，不冒充正式工具的新一次运行；原始逐次结果留本地私有实验目录，不随源码发行。没有模型、地图、RAG、路由、Git 或多 Agent 收益测量，不能代替第14节完整对照验收。
+
+复现回归：`python -m pytest tests/test_core_overhead.py -o addopts= -q`。
+
+## 五组基础能力与显式协作变体
 
 | variant | 实际路径 | 不作的推断 |
 | --- | --- | --- |
@@ -43,12 +64,75 @@ python benchmarks/runner.py manifest.json --output /private/another-experiment -
 | map | 在该变体工作副本执行 scan，再由真实 Context Engine 注入地图 | 不冒充语义 LLM 分析或一般项目认知收益 |
 | memory | 向该变体的共享知识写入显式 seeded memories，由真实检索进入 Runtime prompt | 不把候选数量或 seeded fixture 当真实跨会话经验复用 |
 | routing | execute_proposal → 显式绑定 → 同一个 Platform.run | 不创建池、不更改 canonical 顺序、不因失败追加升级 |
+| collaboration（显式选择） | 两个同任务片 Task／两个独立 Run，委派子目标 → 宿主验收工件 → Task.complete／depend → 协调任务消费真实依赖摘要 | 不把原生 success 当交付，不强行把 Worker 绑定为 Sub，不声称并行吞吐量收益 |
+| full（显式选择） | 地图扫描＋seeded memory＋两阶段自适应路由＋上述真实协作交付 | 不声称已测所有插件、前端或真实模型的完整生产收益 |
 
 API 为 `run_benchmark(cases, output, *, runtime, ..., execute=False, verifier=None)`；`BenchmarkCase` 描述明确初始文件与知识，`verifier(case, workspace)` 是可信宿主提供的独立 callback，必须返回 `Verification(true/false/null, evidence)`。成功必须有实际目标证据；不能返回 Agent 的 `success` 或只检查退出码。callback 自行对测试／外部进程设置有界时限，不能从不可信项目或 JSON 配置导入验收代码。CLI 只支持逐字节检查显式 `expected` 文件内容，不执行任意 scorer import。
 
 routing 另需显式 `bindings`（CLI 在 manifest 中使用与 run-adaptive 相同的 RuntimeBinding JSON）和可选公开 `profiles`。初始 Runtime/model 在计划中保留；路由的模型变化是事先声明的实验处理，不从失败临时派生。绑定的时限不能超过本轮时限，也不能夹带 PTY 或不同访问权限。CLI 不导入 callable/executable，不提供升级许可开关。确定性 host callback 仅通过可信 SDK 绑定提供。
 
 每个变体具有独立的全新 workspace 和 state home，不读前一组产物或共享 AgentOS 知识。**新目录不是 OS 沙箱**：同 Unix 用户的恶意原生程序可能越界读取其他目录，若实验需要抗恶意隔离、隐藏测试保密或严格可复现系统环境，应显式使用合适 OS 沙箱，并固定原生客户端配置。当前工具不是 SWE-bench Verified 执行器，也不包含其镜像或数据。
+
+## 显式本地向量检索消融（SDK）
+
+默认 `memory/full` 仅测显式种子知识＋SQLite FTS5，不能将其成绩称为 BGE／Qdrant 实验。可信宿主可传 `context_index_factory(path)`：执行器为每个 `memory/full` 样本提供新的 `state/vector-index` 路径，先写入该样本的种子知识，再将真实记忆 ID 交给索引的 `index(store, scope, record_ids)`，随后由同一 `Platform(context_index=...)` 构建真实 Run 上下文。其他变体不构造或消费这个索引；不同样本不复用知识库。
+
+```python
+# 从源码根目录使用 SDK；可选依赖及官方本地 ONNX 文件须事先准备，见 docs/CONTEXT.md。
+from benchmarks.runner import BenchmarkCase, run_benchmark
+from agentos.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
+
+case = BenchmarkCase("region", "查询区域代码并写入 answer.txt", {"input.txt": "区域查询"},
+                     memories=("显式提供的评测知识：目标区域代码为 violet。",))
+
+def local_index(path):
+    return QdrantMemoryIndex(path, BGEM3ONNXEmbedder("/explicit/local/bge-m3-onnx", threads=2))
+
+plan = run_benchmark([case], "/private/new-vector-experiment", runtime="codex",
+                     variants=["memory"], context_index_factory=local_index)
+# 默认只计划，不调用 local_index、不加载模型、不创建目录，也不启动 Runtime。
+# 已有相应授权后，才添加 execute=True 和独立 verifier；full 仍需 bindings/handoff_verifier。
+```
+
+factory 是可信宿主代码，不可从 manifest 导入，CLI 不增加任意 callable 配置。返回对象使用现有 `QdrantMemoryIndex` 契约（`for_scope/index/close`）；构造失败由 factory 自行清理未返回的资源，成功返回后由执行器在正常、索引失败或 Runtime 失败时关闭。索引须确认全部显式 ID 已写入；索引阶段权限拒绝时停止本轮后续变体，不启动模型。不会下载权重、连接远程向量服务或读取业务知识库。
+
+`plan.memory_retrieval` 记录配置选择，`result.vector_index` 记录该变体是否请求索引及实际索引收据，**不等于查询成功或收益证明**。查询的 available/degraded 与 FTS5 回退仍由 Context Engine 在实际 Runtime prompt 的 `retrieval.vector` 中报告；索引成功但查询降级不能冒充向量检索成功。需保存、核实实际请求上下文与独立结果，再作匹配实验比较。二维确定性 Embedding／合成 Runtime 测试仅验证连通性，不测 BGE 语义质量或模型收益。旧的 FTS pilot 不因新增接口而变成向量实验。
+
+## 两阶段协作与完整组合
+
+原有五组与默认 `native/platform` 选择保持不变；新增两组必须用 `--variant collaboration` 或 `--variant full` 显式选择。每个协作变体计划 **2 次** Runtime／程序执行，不是一次：`planned_attempts` 是变体样本数，`planned_runs` 是全部阶段预算。单例全部七组需显式 `--max-runs 9`，默认五次预算不会静默扩成九次。`native_invocations` 记录已核实的实际原生启动次数；任何阶段启动未知时为 null。程序阶段仍占用一个计划运行位置，不冒充已观测的原生启动，实际费用仍须独立证据。
+
+协作 fixture 另需一个不同于总体目标的 `handoff_goal`，并提供独立工件验收：
+
+```json
+{
+  "cases": [{
+    "id": "two-stage",
+    "goal": "读取 input.txt 和已委派完成的 handoff.txt，把原文、一个空格、大写文本写入 answer.txt，不换行",
+    "handoff_goal": "仅将 input.txt 转成大写并写入 handoff.txt，不执行整体任务",
+    "files": {"input.txt": "hello"},
+    "handoff_expected": {"handoff.txt": "HELLO"},
+    "expected": {"answer.txt": "hello HELLO"},
+    "memories": ["文本转换只保留原有字符，不附解释。"]
+  }],
+  "bindings": {"sub": {"runtime": "codex", "options": {"timeout": 120}}}
+}
+```
+
+```bash
+# 默认只计划，准确报告 4 次阶段运行；没有原生调用或文件写入。
+python benchmarks/runner.py collaboration.json --output /private/new-two-stage --runtime codex \
+  --variant collaboration --variant full --max-runs 4 --timeout 120
+# 已有相应数据、额度及原生授权后，才添加 --execute。
+```
+
+SDK 增加 `BenchmarkCase(..., handoff_goal=..., handoff_features=TaskFeatures(...))`，以及 `run_benchmark(..., handoff_verifier=callback)`。`handoff_features` 省略时使用同例的 `features`，**不是**根据逻辑角色硬编码模型等级。`full` 的两个阶段分别消费各自 features 和宿主绑定；还必须提供 seeded memories。SDK 的 handoff callback 签名仍是 `(case, workspace)`，必须独立读取实际工件并返回 `Verification`；不得只读取 Native success。计划不调用 callback，执行前缺少 callback 会报错；CLI 在计划阶段就要求非空 `handoff_expected`，并采用同一逐字节验证器，不导入代码。
+
+第一阶段必须有可核实的成功 Run **且**宿主工件验证为 true，才由现有 `Task.complete` 正式完成源 Task，再通过 `Task.depend` 导出至多 4000 字符的验收摘要；第二阶段的真实 Platform 上下文消费该依赖。`delegate/progress` 使用现有同片消息事件。摘要仅为 data_only，不提高原生权限；CLI 只传已验证工件路径，不把隐藏 expected 答案注入模型。模型自行决定下一阶段或把同一目标改名重试均不属于这个入口。
+
+委派工件验证失败、未知、异常或返回类型错误时，协调阶段不启动，总目标未验收保持 null，源 Task 不会被伪造为完成。第二阶段之后仍有独立总体 verifier；协调 Run 完成只让 Task 等待验收，不自动完成总体 Task。各阶段真实 Run、收据、usage、时长、独立验收和未执行阶段保留在 `stages / handoff_verification / unrun_stages`；原生报告成本只有所有阶段都明确时才求和，实际现金费用仍为 null。
+
+此对照测量的是固定、串行两阶段交付及已实现 map/memory/routing 的组合，不是另一个 Agent 规划器、并行负载调度器或经验收益证明。它也不会重放已被拒绝的 Git Integration 任务。
 
 ## 原始结果与停止条件
 

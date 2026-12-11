@@ -224,6 +224,36 @@ def test_duplicate_slug_is_rejected(tmp_path):
         load_accounts(p)
 
 
+@pytest.mark.parametrize("second_key", ["test-key-only", " \ttest-key-only\n"])
+def test_duplicate_active_credentials_do_not_create_two_capacities(tmp_path, second_key):
+    accounts = write_accounts(
+        tmp_path / "acc.json", [acct("oc1", "test-key-only"), acct("oc2", second_key)],
+    )
+    original = accounts.read_bytes()
+    with pytest.raises(PoolError, match="重复凭据") as exc:
+        GatewayConfig.load(build(tmp_path, accounts))
+    assert "oc1" in str(exc.value) and "oc2" in str(exc.value)
+    assert "test-key-only" not in str(exc.value)
+    assert accounts.read_bytes() == original, "消费端不能静默重写账号池"
+
+
+@pytest.mark.parametrize("status", ["invalid", "exhausted"])
+@pytest.mark.parametrize("history_first", [False, True])
+def test_inactive_duplicate_credentials_preserve_history_without_extra_capacity(
+    tmp_path, status, history_first,
+):
+    entries = [acct("current", "test-key-only"), acct("history", "test-key-only", status)]
+    if history_first:
+        entries.reverse()
+    accounts = write_accounts(tmp_path / "acc.json", entries)
+    original = accounts.read_bytes()
+    cfg = GatewayConfig.load(build(tmp_path, accounts))
+    assert [item.slug for item in cfg.pool_accounts] == ["current"]
+    assert cfg.pool_skipped == 1
+    assert len(cfg.providers) == 3  # 两条协议腿共用一个账号，另加既有 backup。
+    assert accounts.read_bytes() == original
+
+
 @pytest.mark.parametrize("slug", ["中文", "has space", "-leading", "", "x" * 33])
 def test_non_ascii_or_malformed_slug_is_rejected(tmp_path, slug):
     """slug 会进 `x-gateway-provider` 响应头 —— 头只能是 latin-1。"""

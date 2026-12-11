@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from math import isfinite
 from typing import Literal
 
 Billing = Literal["plan", "payg", "free"]
@@ -33,7 +34,13 @@ def parse_moment(raw: object) -> float | None:
     if isinstance(raw, bool):
         raise ValueError("不能是布尔值")
     if isinstance(raw, (int, float)):
-        return float(raw)
+        try:
+            moment = float(raw)
+        except OverflowError as exc:
+            raise ValueError("时刻必须是有限 epoch 秒") from exc
+        if not isfinite(moment):
+            raise ValueError("时刻必须是有限 epoch 秒")
+        return moment
     text = str(raw).strip()
     if not text or text.lower() in ("none", "null"):
         return None
@@ -59,10 +66,10 @@ class WindowSpec:
     mode: WindowMode = "rolling"
 
     def __post_init__(self) -> None:
-        if self.limit <= 0:
-            raise ValueError(f"window {self.name}: limit 必须 > 0，实得 {self.limit}")
-        if self.seconds <= 0:
-            raise ValueError(f"window {self.name}: seconds 必须 > 0，实得 {self.seconds}")
+        if not isfinite(self.limit) or self.limit <= 0:
+            raise ValueError(f"window {self.name}: limit 必须是有限正数，实得 {self.limit}")
+        if not isfinite(self.seconds) or self.seconds <= 0:
+            raise ValueError(f"window {self.name}: seconds 必须是有限正数，实得 {self.seconds}")
 
 
 @dataclass(frozen=True)
@@ -129,6 +136,12 @@ class PaygLimits:
     daily_soft_limit_usd: float | None = None
     daily_hard_limit_usd: float | None = None
     mode: PaygMode = "availability_first"
+
+    def __post_init__(self) -> None:
+        for name in ("daily_soft_limit_usd", "daily_hard_limit_usd"):
+            value = getattr(self, name)
+            if value is not None and (not isfinite(value) or value < 0):
+                raise ValueError(f"payg.{name} 必须是有限非负数或 None")
 
     def blocks(self, spend_today: float) -> tuple[bool, str]:
         """硬上限是否**拒绝**放行。软上限永远不拒绝（只告警）。"""

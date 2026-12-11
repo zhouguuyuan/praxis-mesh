@@ -234,8 +234,14 @@ class Lifecycle:
     def can_continue_existing_session(
         self, spec: ProviderSpec, now: float | None = None
     ) -> tuple[bool, str]:
+        now = time.time() if now is None else now
         st = self.state(spec, now)
         if st.status in CONTINUABLE:
+            if not spec.is_plan and not spec.is_free:
+                # 续接也是一个新请求，不能凭粘滞绕过显式钱闸；不取消在途请求。
+                blocked, why = self.control.payg.blocks(self.payg_spend_today(spec, now))
+                if blocked:
+                    return False, why
             return True, "ok"
         return False, f"status={st.status}（{st.reason}）；已有会话也要搬走"
 

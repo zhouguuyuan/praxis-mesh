@@ -1,6 +1,6 @@
 // Build a separate patched proxy; the installed package is never overwritten.
 // Usage: node scripts/build_affinity_proxy.mjs INSTALLED_PACKAGE NEW_DIRECTORY
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,6 +12,15 @@ const pkg = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));
 if (pkg.name !== 'antigravity-claude-proxy' || pkg.version !== '2.9.1') throw Error('Unsupported proxy version; revalidate patch before upgrading');
 const edits = new Map();
 function patch(path, oldText, newText) {
+    // cpSync 保留链接；随后 writeFileSync 会沿副本中的链接改到原包或目录外。
+    // 在创建副本前检查文件及父目录，不通过自动解引用扩大复制范围。
+    let current = source;
+    for (const part of path.split('/')) {
+        current = join(current, part);
+        if (lstatSync(current).isSymbolicLink()) {
+            throw Error(`拒绝 symbolic link 补丁路径：${path}；请使用路径内无符号链接的稳定源码副本`);
+        }
+    }
     const text = edits.get(path) ?? readFileSync(join(source, path), 'utf8');
     const i = text.indexOf(oldText);
     if (i < 0 || text.indexOf(oldText, i + oldText.length) >= 0) throw Error(`Unexpected proxy source: ${path}`);

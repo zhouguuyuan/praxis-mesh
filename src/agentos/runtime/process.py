@@ -78,6 +78,7 @@ class ProcessRuntime:
     supports_read_only = False
     supports_terminal = False
     stdout_filename = "stdout.jsonl"
+    owner_watchdog = False
 
     def __init__(self, home: str | Path, *, executable: str | None = None, environment=None):
         self.home = Path(home).expanduser().resolve()
@@ -117,6 +118,10 @@ class ProcessRuntime:
         with tempfile.TemporaryFile() as stdin:
             stdin.write(request.prompt.encode("utf-8"))
             stdin.seek(0)
+            if self.owner_watchdog:
+                from .owner_worker import spawn_owned
+                return spawn_owned(command, cwd, stdin, directory=self.home / 'runs' / request.run_id,
+                                   run_id=request.run_id)
             return subprocess.Popen(
                 command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True,
@@ -432,6 +437,7 @@ class ProcessRuntime:
                 self._terminate_group(process)
                 self._emit(events, RuntimeEvent("runtime.process_exited", {
                     "process_exit_code": process.returncode,
+                    "exit_code_scope": "supervisor" if self.owner_watchdog else "native",
                     "cancelled": cancelled, "timed_out": timed_out, "error": error,
                 }))
         except Exception as exc:
@@ -450,8 +456,25 @@ class ProcessRuntime:
                 except Exception as exc:
                     environment = {**handle.environment_plan.metadata, "cleanup_error": str(exc)}
                     error = error or f"environment_cleanup_error: {exc}"
+            native_exit_code = process.returncode
+            if self.owner_watchdog and hasattr(process, '_agentos_owner_facts'):
+                from .owner_worker import read_owned, close_owned
+                try:
+                    ownership = read_owned(process)
+                except (OSError, ValueError) as exc:
+                    ownership = {'schema': 'agentos.owner/1', 'run_id': request.run_id, 'native_exit_code': None,
+                                 'cleanup': 'unknown', 'error': type(exc).__name__ + ': ' + str(exc)}
+                finally:
+                    close_owned(process)
+                native_exit_code = ownership.get('native_exit_code')
+                if type(native_exit_code) is not int:
+                    native_exit_code = None
+                environment = {**environment, 'owner_watchdog': ownership, 'supervisor_exit_code': process.returncode}
+                if ownership.get('cleanup') != 'confirmed':
+                    environment['cleanup_error'] = ownership.get('error') or 'owner_cleanup_unknown'
+                    error = error or str(environment['cleanup_error'])
             handle.result = ProcessResult(
-                request.run_id, process.returncode, session_id,
+                request.run_id, native_exit_code, session_id,
                 str(handle.directory / self.stdout_filename), str(handle.directory / "stderr.log"),
                 str(handle.directory / "events.jsonl"), cancelled, timed_out, error, environment,
             )

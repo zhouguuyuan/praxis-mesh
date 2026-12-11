@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any, Mapping
 
 # --------------------------------------------------------------------------- 错误分类
@@ -189,21 +190,25 @@ def parse_duration(value: str | None) -> float | None:
     if not v:
         return None
     try:
-        return float(v)
+        seconds = float(v)
     except ValueError:
         pass
+    else:
+        return seconds if isfinite(seconds) else None
     if v.endswith("Z") or "T" in v:  # ISO8601
         from datetime import datetime
 
         try:
             dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
-            return max(0.0, dt.timestamp() - __import__("time").time())
-        except ValueError:
+            seconds = dt.timestamp() - __import__("time").time()
+            return max(0.0, seconds) if isfinite(seconds) else None
+        except (ValueError, OverflowError, OSError):
             return None
     m = _DUR_RE.match(v)
     if m and any(m.groups()):
         h, mi, s = (float(g) if g else 0.0 for g in m.groups())
-        return h * 3600 + mi * 60 + s
+        seconds = h * 3600 + mi * 60 + s
+        return seconds if isfinite(seconds) else None
     return None
 
 
@@ -275,7 +280,9 @@ def parse_rate_limit_headers(headers: Mapping[str, str]) -> list[HeaderReading]:
         try:
             limit = float(fields["limit"])
             remaining = float(fields["remaining"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not isfinite(limit) or not isfinite(remaining):
             continue
         out.append(
             HeaderReading(
@@ -301,7 +308,7 @@ def header_usage(headers: Mapping[str, str]) -> dict[str, int]:
             if n in low:
                 try:
                     return int(float(low[n]))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     pass
         return None
 

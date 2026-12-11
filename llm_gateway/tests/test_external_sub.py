@@ -64,6 +64,19 @@ def test_fixed_argv_stdin_and_honest_receipt(fake):
     ]
 
 
+def test_native_reported_served_model_survives_gateway_metadata(fake):
+    spec, cwd, original = fake
+    native = {**original, "served_model": "reported-native-model"}
+    (cwd / "result.json").write_text(json.dumps(native))
+    result, code, _ = run_external_sub(spec, "只保留原生明确返回的模型证据", str(cwd))
+    assert code == 0 and result["status"] == "success"
+    assert result["requested_model"] == MODEL
+    assert result["served_model"] == native["served_model"]
+    assert result["usage"] == native["usage"]
+    assert result["account"] == native["account"]
+    assert result["native_exit_code"] == native["native_exit_code"]
+
+
 def test_explicit_tool_permissions_reach_seatmux_without_changing_default(fake):
     spec, cwd, _ = fake
     granted = replace(spec, allowed_tools=("run_shell_command", "view_file"))
@@ -167,7 +180,7 @@ def test_timeout_stops_only_owned_process_and_does_not_replay(fake, monkeypatch)
     result, code, _ = run_external_sub(spec, "任务", str(cwd))
     assert code == 124 and result["error"]["code"] == "timeout"
     assert result["seatmux_exit_code"] == -signal.SIGTERM
-    assert len(calls) == 2 and signals == [(987654, signal.SIGTERM)]
+    assert len(calls) == 2 and signals == [(987654, signal.SIGTERM), (987654, signal.SIGKILL)]
 
 
 def test_strict_config_and_loader(fake, tmp_path):

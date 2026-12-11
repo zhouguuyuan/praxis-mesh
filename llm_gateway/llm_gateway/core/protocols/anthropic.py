@@ -58,19 +58,27 @@ def _int(value: Any) -> int:
         return 0
 
 
-def _usage_from(data: dict | None, *, output: bool = True) -> Usage:
+def _usage_from(data: dict | None, *, output: bool = True) -> Usage | None:
     """Anthropic usage 字段 → IR Usage。
 
     `message_start` 只上报输入侧（output_tokens 在真实流里是占位值），
     因此用 `output=False` 把这部分清零，避免把占位值当成最终输出量。
     """
     data = data or {}
-    return Usage(
-        input=_int(data.get("input_tokens")),
-        output=_int(data.get("output_tokens")) if output else 0,
-        cache_read=_int(data.get("cache_read_input_tokens")),
-        cache_write=_int(data.get("cache_creation_input_tokens")),
-    )
+
+    def count(key: str) -> int:
+        value = data.get(key)
+        return 0 if value is None else int(value)
+
+    try:
+        return Usage(
+            input=count("input_tokens"),
+            output=count("output_tokens") if output else 0,
+            cache_read=count("cache_read_input_tokens"),
+            cache_write=count("cache_creation_input_tokens"),
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _render_usage(usage: Usage) -> dict:
@@ -459,17 +467,19 @@ class AnthropicCodec(Codec):
 
         if kind == "message_start":
             message = obj.get("message") or {}
-            return [
+            has_usage = isinstance(message.get("usage"), dict)
+            usage = _usage_from(message["usage"], output=False) if has_usage else None
+            events = [
                 Event(
                     "start",
                     id=message.get("id", ""),
                     model=message.get("model", ""),
-                    usage=(
-                        _usage_from(message["usage"], output=False)
-                        if isinstance(message.get("usage"), dict) else None
-                    ),
+                    usage=usage,
                 )
             ]
+            if has_usage and usage is None:
+                events.append(Event("usage"))
+            return events
 
         if kind == "content_block_start":
             block = obj.get("content_block") or {}

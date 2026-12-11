@@ -12,6 +12,36 @@ import subprocess
 import pytest
 
 
+def stage_code_sha(script):
+    """只执行源码中的纯指纹函数，不 source 发布入口或接触实际配置。"""
+    text = Path(script).read_text()
+    assert text.count("code_sha() {\n") == 1
+    body = text.split("code_sha() {\n", 1)[1].split("\n}\n", 1)[0]
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'REPO=$1\ncode_sha() {\n' + body + '\n}\ncode_sha',
+         "fingerprint", str(Path(script).parent.parent)],
+        env={"PATH": os.environ["PATH"], "LC_ALL": "C"},
+        capture_output=True, text=True, timeout=10, check=True,
+    )
+    digest = result.stdout.strip()
+    assert len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
+    return digest
+
+
+def refresh_code_receipts(staging):
+    # 仅夹具构造时消费当前生产者；变更后的负控不得调用此函数刷新旧证据。
+    script, results, *_ = staging
+    digest = stage_code_sha(script)
+    for kind in ("accept", "verify"):
+        for receipt in results.glob(f"{kind}-*.txt"):
+            receipt.write_text("\n".join(
+                f"code_sha256={digest}" if line.startswith("code_sha256=") else line
+                for line in receipt.read_text().splitlines()
+            ) + "\n")
+    return digest
+
+
 @pytest.fixture
 def staging(tmp_path):
     source = Path(__file__).resolve().parents[1] / "staging" / "stage.sh"
@@ -28,14 +58,6 @@ def staging(tmp_path):
     code = tmp_path / "llm_gateway" / "stub.py"
     code.parent.mkdir()
     code.write_text("# stub\n", encoding="utf-8")
-    code_line = f"{hashlib.sha256(code.read_bytes()).hexdigest()}  llm_gateway/stub.py\n"
-    code_sha = hashlib.sha256(code_line.encode()).hexdigest()
-    candidate_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
-    for kind, result in (("accept", "PASS"), ("verify", "FAIL")):
-        (results / f"{kind}-20261031-000000.txt").write_text(
-            f"candidate_sha256={candidate_sha}\ncode_sha256={code_sha}\nRESULT={result}\n",
-            encoding="utf-8",
-        )
     gw = tmp_path / "gw.sh"
     gw.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     gw.chmod(0o700)
@@ -44,6 +66,13 @@ def staging(tmp_path):
     curl = bin_dir / "curl"
     curl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     curl.chmod(0o700)
+    code_sha = stage_code_sha(script)
+    candidate_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+    for kind, result in (("accept", "PASS"), ("verify", "FAIL")):
+        (results / f"{kind}-20261031-000000.txt").write_text(
+            f"candidate_sha256={candidate_sha}\ncode_sha256={code_sha}\nRESULT={result}\n",
+            encoding="utf-8",
+        )
     return script, results, live, gw, {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
 
@@ -112,7 +141,14 @@ def test_approval_cannot_override_missing_stale_or_failed_accept(staging, defect
 
 
 def test_approved_degraded_rolls_back_when_restart_fails(staging):
-    staging[3].write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    # 首次重启失败、恢复旧配置后的第二次成功，才算完整回滚。
+    counter = staging[3].with_name("restart-count")
+    staging[3].write_text(
+        f'#!/bin/sh\nif [ ! -f {shlex.quote(str(counter))} ]; then\n'
+        f'  touch {shlex.quote(str(counter))}; exit 1\nfi\nexit 0\n',
+        encoding="utf-8",
+    )
+    refresh_code_receipts(staging)
     assert promote(staging, "--approved-degraded").returncode == 4
     assert staging[2].read_text() == "original\n"
     receipt, = staging[1].glob("promotion-*.txt")
@@ -140,6 +176,7 @@ def external_staging(staging):
     }
     candidate = script.parent / "providers.candidate.yaml"
     candidate.write_text(yaml.safe_dump(raw))
+    refresh_code_receipts(staging)
     cand_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
     code_sha = (results / "accept-20261031-000000.txt").read_text().split("code_sha256=", 1)[1].splitlines()[0]
     (results / "accept-20261031-000000.txt").write_text(
@@ -215,9 +252,141 @@ def test_external_sub_scope_cannot_bypass_checks(staging, defect):
 
 
 def test_external_sub_rolls_back_when_restart_fails(staging):
+    staging[3].write_text("#!/bin/sh\nexit 1\n")
     external_staging(staging)
     before = staging[2].read_bytes()
-    staging[3].write_text("#!/bin/sh\nexit 1\n")
     result = promote(staging, "--external-sub")
     assert result.returncode == 4, result.stdout + result.stderr
     assert staging[2].read_bytes() == before
+
+
+def copy_faults(staging, fault="none", *, restart_fails=False):
+    """只在既有临时副本里注入复制失败；服务/探活永远是本地假命令。"""
+    script, _, _, gw, env = staging
+    root = script.parent.parent
+    events = root / "operation-events"
+    env.update(COPY_FAULT=fault, OP_EVENTS=str(events),
+               RESTART_FAIL="1" if restart_fails else "0")
+    cp = root / "bin" / "cp"
+    cp.write_text('''#!/bin/sh
+src= dest=
+for arg in "$@"; do src=$dest; dest=$arg; done
+case "$dest" in
+  *.bak-*) phase=backup ;;
+  *) case "$src" in *.bak-*) phase=restore ;; *) phase=write ;; esac ;;
+esac
+printf 'copy:%s\\n' "$phase" >> "$OP_EVENTS"
+if [ "$COPY_FAULT" = "$phase" ] ||
+   { [ "$COPY_FAULT" = write_restore ] && [ "$phase" != backup ]; }; then
+  if [ "$phase" = write ]; then printf 'partial write\\n' > "$dest"; fi
+  exit 9
+fi
+exec /bin/cp "$@"
+''')
+    cp.chmod(0o700)
+    gw.write_text('''#!/bin/sh
+printf 'restart\\n' >> "$OP_EVENTS"
+exit "$RESTART_FAIL"
+''')
+    curl = root / "bin" / "curl"
+    curl.write_text('''#!/bin/sh
+printf 'health\\n' >> "$OP_EVENTS"
+exit 0
+''')
+    refresh_code_receipts(staging)
+    return events
+
+
+def invoke_stage(staging, command):
+    args = ["bash", str(staging[0]), command]
+    if command == "promote":
+        args.append("--approved-degraded")
+    return subprocess.run(args, env=staging[4], capture_output=True, text=True, timeout=15)
+
+
+@pytest.mark.parametrize("command", ["reset", "promote"])
+def test_copy_backup_failure_stops_before_overwrite_or_restart(staging, command):
+    events = copy_faults(staging, "backup")
+    candidate = staging[0].parent / "providers.candidate.yaml"
+    old = candidate.read_bytes(), staging[2].read_bytes()
+    result = invoke_stage(staging, command)
+    assert result.returncode != 0
+    assert (candidate.read_bytes(), staging[2].read_bytes()) == old
+    assert events.read_text().splitlines() == ["copy:backup"]
+    assert "备份失败" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["reset", "promote"])
+def test_partial_copy_is_restored_without_restart(staging, command):
+    events = copy_faults(staging, "write")
+    candidate = staging[0].parent / "providers.candidate.yaml"
+    old = candidate.read_bytes(), staging[2].read_bytes()
+    result = invoke_stage(staging, command)
+    assert result.returncode != 0
+    assert (candidate.read_bytes(), staging[2].read_bytes()) == old
+    assert events.read_text().splitlines() == ["copy:backup", "copy:write", "copy:restore"]
+    assert "写入失败" in result.stderr
+    if command == "promote":
+        receipt, = staging[1].glob("promotion-*.txt")
+        assert receipt.read_text().endswith("RESULT=CONFIG_RESTORED_NO_RESTART\n")
+
+
+@pytest.mark.parametrize("command", ["reset", "promote"])
+def test_partial_copy_restore_failure_is_explicit_and_never_restarts(staging, command):
+    events = copy_faults(staging, "write_restore")
+    result = invoke_stage(staging, command)
+    assert result.returncode != 0
+    target = staging[2] if command == "promote" else staging[0].parent / "providers.candidate.yaml"
+    assert target.read_text() == "partial write\n"
+    assert events.read_text().splitlines() == ["copy:backup", "copy:write", "copy:restore"]
+    assert "恢复失败" in result.stderr
+    assert "状态未知" in result.stderr
+    if command == "promote":
+        receipt, = staging[1].glob("promotion-*.txt")
+        assert receipt.read_text().endswith("RESULT=ROLLBACK_FAILED\n")
+
+
+def test_automatic_restore_copy_failure_never_restarts_unknown_config(staging):
+    events = copy_faults(staging, "restore", restart_fails=True)
+    result = invoke_stage(staging, "promote")
+    assert result.returncode != 0
+    assert staging[2].read_text() == "candidate\n"
+    assert events.read_text().splitlines() == [
+        "copy:backup", "copy:write", "restart", "copy:restore",
+    ]
+    assert "恢复失败" in result.stderr
+    receipt, = staging[1].glob("promotion-*.txt")
+    assert receipt.read_text().endswith("RESULT=ROLLBACK_FAILED\n")
+
+
+def test_automatic_restart_failure_is_not_a_completed_rollback(staging):
+    events = copy_faults(staging, restart_fails=True)
+    result = invoke_stage(staging, "promote")
+    assert result.returncode != 0
+    assert staging[2].read_text() == "original\n"
+    receipt, = staging[1].glob("promotion-*.txt")
+    assert receipt.read_text().endswith("RESULT=ROLLBACK_FAILED\n")
+    assert events.read_text().splitlines().count("restart") == 2
+    assert "health" not in events.read_text().splitlines()
+
+
+@pytest.mark.parametrize("failure", ["copy", "restart", None])
+def test_manual_rollback_requires_copy_and_restart_success(staging, failure):
+    events = copy_faults(staging, "restore" if failure == "copy" else "none",
+                         restart_fails=failure == "restart")
+    staging[2].with_name(staging[2].name + ".bak-20000101-000000").write_text("older\n")
+    result = invoke_stage(staging, "rollback")
+    calls = events.read_text().splitlines()
+    if failure == "copy":
+        assert result.returncode != 0
+        assert staging[2].read_text() == "original\n"
+        assert calls == ["copy:restore"]
+        assert "恢复失败" in result.stderr
+    elif failure == "restart":
+        assert result.returncode != 0
+        assert staging[2].read_text() == "older\n"
+        assert calls == ["copy:restore", "restart"]
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert staging[2].read_text() == "older\n"
+        assert calls == ["copy:restore", "restart", "health"]

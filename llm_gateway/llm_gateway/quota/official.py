@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, Mapping
 
 import httpx
@@ -95,12 +96,11 @@ class UsageRead:
 def _num(v: Any) -> float | None:
     if isinstance(v, bool) or v is None:
         return None
-    if isinstance(v, (int, float)):
-        return float(v)
     try:
-        return float(str(v).strip().rstrip("%"))
-    except (TypeError, ValueError):
+        number = float(v) if isinstance(v, (int, float)) else float(str(v).strip().rstrip("%"))
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if isfinite(number) else None
 
 
 def _moment(v: Any) -> float | None:

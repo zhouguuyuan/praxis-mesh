@@ -1,4 +1,4 @@
-name: Targeted checks
+name: PraxisMesh checks
 
 on:
   push:
@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -28,15 +30,27 @@ jobs:
           uptime
           ps -eo pid,comm,rss --sort=-rss | python -c 'import sys; print("".join(sys.stdin.readlines()[:8]))'
           df -h .
-      - run: python -m pip install -e '.[dev,api,plugins]'
+      - name: Check public source and reachable Git history without uploading contents
+        run: python -I tools/check_public_source.py --history
+      - run: python -m pip install -e '.[dev,api,plugins]' 'setuptools>=77' wheel
+      - name: Check publication scanner and PraxisMesh metadata
+        run: python -m pytest tests/test_public_source.py -q
       - name: Check isolated deployment
         run: python -m pytest tests/test_source_deployment.py AgentOS/tests/test_user_host_install.py -q
       - name: Check core and actual process connection
         run: python -m pytest tests/test_core.py tests/test_receipts.py tests/test_platform.py -q
+      - name: Check offline Core overhead plans, actual role tasks and failure evidence
+        run: python -m pytest tests/test_core_overhead.py -q
       - name: Check API and context
         run: python -m pytest tests/test_server.py tests/test_server_extensions.py tests/test_context.py -q
+      - name: Check authenticated read-only Git changes API
+        run: python -m pytest tests/test_changes_api.py -q
+      - name: Check memory events, management and packaged workbench
+        run: python -m pytest tests/test_context_event_api.py tests/test_memory_api.py tests/test_web_assets.py -q
       - name: Check actual terminal and workspace API consumption
-        run: python -m pytest tests/test_terminal_api.py tests/test_workspace_api.py -q
+        run: python -m pytest tests/test_terminal_api.py tests/test_workspace_api.py tests/test_semantic_api.py -q
+      - name: Check wheel and sdist workbench package data
+        run: python -m pytest tests/test_web_assets_package.py -q
       - run: python -m agentos --help
       - name: Measure final resources
         if: always()
@@ -58,10 +72,16 @@ jobs:
       - run: python -m pip install -e '.[dev,api,plugins,acp,mcp]'
       - name: Check bounded synthetic runtimes
         run: python -m pytest tests/test_runtime.py tests/test_runtime_extensions.py -q
+      - name: Check explicit SSH host configuration (loopback is opt-in)
+        run: python -m pytest tests/test_ssh_transport.py -q
       - name: Check optional adapters and workflows
         run: python -m pytest tests/test_integrations.py tests/test_config.py tests/test_workflows.py -q
+      - name: Check public SeatMux CLI host contract without model calls
+        run: python -m pytest tests/test_seatmux_cli.py -q
       - name: Check routing, triggers and MCP
         run: python -m pytest tests/test_orchestration.py tests/test_automation.py tests/test_mcp_server.py -q
+      - name: Check MCP CLI host contract
+        run: python -m pytest tests/test_mcp_cli.py -q
       - name: Check real PTY lifecycle and public runtime registry
         run: python -m pytest tests/test_terminal_runtime.py tests/test_terminal_sdk.py tests/test_runtime_registry.py -q
       - name: Check native model negotiation and actual adaptive runs
@@ -79,17 +99,31 @@ jobs:
         with:
           python-version: '3.12'
       - run: lscpu && free -h && uptime && df -h .
-      - run: python -m pip install -e '.[dev,plugins,intelligence,vectors]'
+      - run: python -m pip install -e '.[dev,plugins,intelligence,vectors,embeddings-onnx]'
       - name: Check deterministic and semantic maps
         run: python -m pytest tests/test_intelligence.py tests/test_intelligence_models.py tests/test_intelligence_service.py -q
+      - name: Check static scan semantic cache preservation
+        run: python -m pytest tests/test_map_semantic_cache.py -q
       - name: Check plugin lifecycle and metric honesty
         run: python -m pytest tests/test_plugins.py tests/test_benchmark_metrics.py tests/test_benchmark_runner.py -q
       - name: Check optional parsers and persistent maintenance
         run: python -m pytest tests/test_intelligence_parsers.py tests/test_map_maintenance.py -q
-      - name: Check local vectors and offline embedder loading contract
-        run: python -m pytest tests/test_vectors.py tests/test_bge_embedder.py -q
+      - name: Check local vectors and actual tiny offline ONNX pipeline
+        run: python -m pytest tests/test_vectors.py tests/test_bge_embedder.py tests/test_bge_onnx.py -q
+      - name: Check host-configured API vector retrieval and lifecycle
+        run: |
+          python -m pip install -e '.[api]'
+          python -m pytest tests/test_context_index_api.py tests/test_context_host.py -q
+      - name: Report explicit real BGE model checks (weights are never auto-downloaded)
+        run: python -m pytest tests/test_bge_onnx_model.py -q
+      - name: Check root MCP stdio CLI with a tiny offline ONNX index
+        run: |
+          python -m pip install -e '.[mcp]'
+          python -m pytest tests/test_mcp_context_stdio.py -q
       - name: Check optional process sandbox
         run: python -m pytest tests/test_plugin_process.py -q
+      - name: Check scope-bound read-only plugin platform services
+        run: python -m pytest tests/test_plugin_platform_host.py tests/test_platform_plugin_cli.py -q
       - name: Check explicit cleanup and plugin entry points
         run: python -m pytest tests/test_cleanup_automation.py tests/test_plugin_cli.py tests/test_plugin_subdirectory.py -q
       - if: always()
@@ -122,7 +156,28 @@ jobs:
         run: npx playwright test tests/workbench.spec.ts tests/platform.spec.ts --reporter=line
       - name: Check real PTY and workspace maintenance UI
         working-directory: apps/web
-        run: npx playwright test tests/terminal.spec.ts tests/workspace.spec.ts --reporter=line
+        run: npx playwright test tests/terminal.spec.ts tests/workspace.spec.ts tests/semantic.spec.ts --reporter=line
+      - name: Check workspace memory management and external SSE updates
+        working-directory: apps/web
+        run: npx playwright test tests/memory.spec.ts --reporter=line
+      - name: Check real read-only Git changes in the workbench
+        working-directory: apps/web
+        run: npx playwright test tests/changes.spec.ts --reporter=line
+      - name: Check explicit per-memory vector indexing in the workbench
+        working-directory: apps/web
+        env:
+          AGENTOS_TEST_CONTEXT_INDEX: '1'
+        run: |
+          python -m pip install -e '../../[vectors]'
+          npx playwright test tests/memory-vector.spec.ts --reporter=line
+      - name: Prepare and install a workbench wheel without runtime Node
+        run: |
+          python -I tools/prepare_web.py --dist apps/web/dist --package-root src/agentos
+          python -m pip wheel --no-deps . --wheel-dir .migration/workbench-wheels
+          python -m venv .migration/workbench-install
+          .migration/workbench-install/bin/python -I -m pip install --no-index --no-deps .migration/workbench-wheels/*.whl
+          export AGENTOS_INSTALLED_SITE="$(.migration/workbench-install/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          npm --prefix apps/web exec -- playwright test --config apps/web/playwright.installed.config.ts --reporter=line
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -151,6 +206,9 @@ jobs:
       - name: Check explicit per-call Sub permissions
         working-directory: llm_gateway
         run: python -m pytest tests/test_sub_permissions.py tests/test_external_sub.py tests/test_execution_targets.py -q
+      - name: Check owned subprocess cleanup after timeout or cancellation
+        working-directory: llm_gateway
+        run: python -m pytest tests/test_external_sub_cleanup.py tests/test_sub_pool.py tests/test_transient_payg_safety.py -q
       - name: Check sanitized provider fixtures
         working-directory: llm_gateway
         run: python -m pytest tests/test_official.py tests/test_staging_tool_regressions.py -q

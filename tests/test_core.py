@@ -188,7 +188,7 @@ def test_concurrent_cold_initialization(tmp_path):
         assert list(pool.map(open_and_write, range(24))) == ["wal"] * 24
     with Store(home) as store:
         assert len(store.events("fixture")) == 24
-        assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_version_one_migrates_without_losing_state(platform):
@@ -198,7 +198,7 @@ def test_version_one_migrates_without_losing_state(platform):
     with Store(store.home) as upgraded:
         assert WorkspaceManager(upgraded).get(workspace.id).id == workspace.id
         assert upgraded.connection.execute("SELECT count(*) FROM map_baselines").fetchone()[0] == 0
-        assert upgraded.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert upgraded.connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_future_database_version(tmp_path):

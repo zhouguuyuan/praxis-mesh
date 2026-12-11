@@ -192,7 +192,7 @@ class TaskSpec:
         self.acceptance_criteria = list(acceptance_criteria)
         self.context_summary = context_summary
         self.owned_files = list(owned_files or [])
-        self.allowed_tools = list(allowed_tools or ["Bash", "Read", "Edit", "Write"])
+        self.allowed_tools = list(["Bash", "Read", "Edit", "Write"] if allowed_tools is None else allowed_tools)
         self.forbidden_actions = list(forbidden_actions or [])
         self.target_model_tier = target_model_tier.lower()
         self.timeout_seconds = timeout_seconds

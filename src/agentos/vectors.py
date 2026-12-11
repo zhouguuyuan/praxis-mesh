@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 import re
+import threading
 import uuid
 
 from .context import ContextEngine, ContextScope
@@ -66,6 +67,87 @@ class BGEM3Embedder:
         return _vectors(value, len(texts), self.dimension)
 
 
+_ONNX_REGISTRATION_LOCK = threading.Lock()
+
+
+class BGEM3ONNXEmbedder:
+    """官方 BGE-M3 ONNX dense；复用 FastEmbed 的 tokenizer／CLS／归一化，永不自动下载。"""
+    dimension = 1024
+    model_id = "BAAI/bge-m3:onnx:dense"
+    _registered_name = "agentos/bge-m3-dense-local"
+
+    def __init__(self, model_path, *, batch_size=1, threads=2):
+        path = Path(model_path).expanduser().resolve(strict=True)
+        if (not path.is_dir() or type(batch_size) is not int or not 1 <= batch_size <= 8
+                or type(threads) is not int or not 1 <= threads <= 8):
+            raise ValueError("须提供已有本地 ONNX 模型目录，batch_size／threads 为 1–8")
+        required = {
+            "config.json": 65536, "tokenizer_config.json": 65536,
+            "special_tokens_map.json": 65536, "tokenizer.json": 32 * 1024 * 1024,
+            "onnx/model.onnx": 4 * 1024 * 1024, "onnx/model.onnx_data": 3 * 1024 ** 3,
+        }
+        for relative, maximum in required.items():
+            selected = (path / relative).resolve(strict=True)
+            if not selected.is_relative_to(path) or not selected.is_file() or not 0 < selected.stat().st_size <= maximum:
+                raise ValueError(f"ONNX 模型文件必须位于所选目录且满足大小预算：{relative}")
+        try:
+            import onnx
+            from fastembed import TextEmbedding
+            from fastembed.common.model_description import ModelSource, PoolingType
+        except ImportError as exc:
+            raise ImportError("BGE-M3 ONNX 需要可选 embeddings-onnx 依赖；不安装 torch、不下载模型") from exc
+        model = onnx.load(path / "onnx/model.onnx", load_external_data=False)
+        if model.functions or model.training_info or "token_embeddings" not in {value.name for value in model.graph.output}:
+            raise ValueError("需要官方 BGE-M3 的标准 ONNX 推理图与 token_embeddings 输出")
+        self._check_external_data(model.graph)
+        with _ONNX_REGISTRATION_LOCK:
+            if not any(item["model"].lower() == self._registered_name for item in TextEmbedding.list_supported_models()):
+                TextEmbedding.add_custom_model(
+                    model=self._registered_name, pooling=PoolingType.CLS, normalization=True,
+                    sources=ModelSource(hf="BAAI/bge-m3"), dim=self.dimension,
+                    model_file="onnx/model.onnx", additional_files=["onnx/model.onnx_data"],
+                    output_name="token_embeddings", license="MIT",
+                    description="Explicit local official BGE-M3 dense ONNX; no automatic download",
+                )
+        self.batch_size = batch_size
+        self.model = TextEmbedding(model_name=self._registered_name, specific_model_path=str(path),
+                                   cache_dir=str(path), local_files_only=True, threads=threads,
+                                   providers=["CPUExecutionProvider"])
+
+    @classmethod
+    def _check_external_data(cls, graph, depth=0):
+        if depth > 32:
+            raise ValueError("ONNX 图嵌套超过预算")
+        tensors = list(graph.initializer)
+        sparse = list(graph.sparse_initializer)
+        for node in graph.node:
+            for attribute in node.attribute:
+                if attribute.HasField("t"):
+                    tensors.append(attribute.t)
+                tensors.extend(attribute.tensors)
+                if attribute.HasField("sparse_tensor"):
+                    sparse.append(attribute.sparse_tensor)
+                sparse.extend(attribute.sparse_tensors)
+                if attribute.HasField("g"):
+                    cls._check_external_data(attribute.g, depth + 1)
+                for child in attribute.graphs:
+                    cls._check_external_data(child, depth + 1)
+        for value in sparse:
+            tensors.extend((value.values, value.indices))
+        for tensor in tensors:
+            if tensor.external_data:
+                locations = [item.value for item in tensor.external_data if item.key == "location"]
+                if locations != ["model.onnx_data"]:
+                    raise ValueError("ONNX 外部权重只能引用同目录 model.onnx_data，不能逃逸或访问其他文件")
+
+    def encode(self, texts):
+        if (not isinstance(texts, list) or not 1 <= len(texts) <= 100
+                or any(not isinstance(text, str) or not text.strip() or len(text) > 64000 for text in texts)):
+            raise ValueError("Embedding 输入须为 1–100 段、每段 1–64000 字符的显式记忆")
+        value = [vector.tolist() for vector in self.model.embed(texts, batch_size=self.batch_size, parallel=None)]
+        return _vectors(value, len(texts), self.dimension)
+
+
 class QdrantMemoryIndex:
     """仅 Qdrant 本地模式；不接受 URL、API key 或自动模型推理配置。"""
     def __init__(self, path, embedder, *, collection="agentos_context_dense"):
@@ -84,7 +166,9 @@ class QdrantMemoryIndex:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.embedder, self.dimension, self.model_id = embedder, dimension, model_id
         self.collection, self.models = collection, models
-        self.client = QdrantClient(path=str(directory))
+        # 宿主可跨线程借用；所有编码与 client 操作由同一锁串行保护。
+        self._lock = threading.RLock()
+        self.client = QdrantClient(path=str(directory), force_disable_check_same_thread=True)
         try:
             if not self.client.collection_exists(collection):
                 self.client.create_collection(collection, vectors_config=models.VectorParams(size=dimension, distance=models.Distance.COSINE))
@@ -96,7 +180,8 @@ class QdrantMemoryIndex:
             raise
 
     def close(self):
-        self.client.close()
+        with self._lock:
+            self.client.close()
 
     def __enter__(self):
         return self
@@ -128,12 +213,14 @@ class QdrantMemoryIndex:
             raise ValueError("每次索引须明确选择 1–100 个不同记忆 ID，不自动导入会话")
         engine = ContextEngine(store)
         records = [engine.get(scope, record_id) for record_id in record_ids]
-        vectors = _vectors(self.embedder.encode([row["content"] for row in records]), len(records), self.dimension)
-        points = [self.models.PointStruct(id=self._point_id(row["id"]), vector=vector,
-                    payload={"record_id": row["id"], "updated_at": row["updated_at"],
-                             "visibility": self._visibility_key(engine, row), "embedding_model": self.model_id})
-                  for row, vector in zip(records, vectors)]
-        self.client.upsert(self.collection, points=points, wait=True)
+        payloads = [{"record_id": row["id"], "updated_at": row["updated_at"],
+                     "visibility": self._visibility_key(engine, row), "embedding_model": self.model_id}
+                    for row in records]
+        with self._lock:
+            vectors = _vectors(self.embedder.encode([row["content"] for row in records]), len(records), self.dimension)
+            points = [self.models.PointStruct(id=self._point_id(row["id"]), vector=vector, payload=payload)
+                      for row, vector, payload in zip(records, vectors, payloads)]
+            self.client.upsert(self.collection, points=points, wait=True)
         return {"indexed": len(points), "model_id": self.model_id, "dimension": self.dimension,
                 "mode": "local", "content_stored_in_vector_payload": False}
 
@@ -152,12 +239,13 @@ class _ScopedVectorSearch:
         if self.scope.session_owner:
             keys.append("session:" + self.scope.session_owner)
         index, models = self.index, self.index.models
-        vector = _vectors(index.embedder.encode([query]), 1, index.dimension)[0]
-        hits = index.client.query_points(index.collection, query=vector, limit=limit, with_payload=True,
-            query_filter=models.Filter(must=[
-                models.FieldCondition(key="embedding_model", match=models.MatchValue(value=index.model_id)),
-                models.FieldCondition(key="visibility", match=models.MatchAny(any=keys)),
-            ])).points
+        with index._lock:
+            vector = _vectors(index.embedder.encode([query]), 1, index.dimension)[0]
+            hits = index.client.query_points(index.collection, query=vector, limit=limit, with_payload=True,
+                query_filter=models.Filter(must=[
+                    models.FieldCondition(key="embedding_model", match=models.MatchValue(value=index.model_id)),
+                    models.FieldCondition(key="visibility", match=models.MatchAny(any=keys)),
+                ])).points
         output = []
         for hit in hits:
             payload = hit.payload or {}

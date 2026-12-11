@@ -1316,6 +1316,84 @@ def test_checkpoint_full_mode_preserves_rotated_refresh_token(tmp_path):
     assert updated["management_key"] == payload["management_key"]
 
 
+def _two_codex_handover(tmp_path):
+    now = 1_000_000.0
+    vault, runtime, payload, _codex_name, _google_name = _prepare_codex_runtime(tmp_path, now)
+    second_id = "acct-handover-second"
+    second_name = cpa_runtime._codex_filename_for_identity(second_id)
+    payload["auth_files"][second_name] = {
+        "type": "codex", "account_id": second_id,
+        "access_token": "SECOND_ACCESS_SYNTHETIC", "expired": now + 7200,
+    }
+    vault.encrypt(payload)
+    materialize(vault, tmp_path, now=now)
+    names = sorted(name for name, item in payload["auth_files"].items() if item["type"] == "codex")
+    source = _write_source(tmp_path / "codex-full", {
+        "one.json": _full_codex_payload(expired=now + 7200),
+        "two.json": _full_codex_payload(account_id=second_id, expired=now + 7200),
+    })
+    return vault, runtime, names, source, now
+
+
+@pytest.mark.parametrize("stage", ["runtime", "vault"])
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_handover_partial_failure_restores_or_reports_unknown(
+        tmp_path, monkeypatch, stage, restore_fails):
+    vault, runtime, names, source, now = _two_codex_handover(tmp_path)
+    auth_dir = runtime / "auth"
+    before = {path.name: path.read_bytes() for path in auth_dir.iterdir()}
+    vault_before = vault.vault_path.read_bytes()
+    real_write = cpa_runtime._atomic_write
+    failed = False
+    def write(path, data, mode=0o600):
+        nonlocal failed
+        path = Path(path)
+        if stage == "runtime" and path.name == names[1] and not failed:
+            failed = True
+            raise OSError("本次第二文件注入失败")
+        if restore_fails and failed and path.name == names[0] and data == before[names[0]]:
+            raise OSError("本次旧快照恢复注入失败")
+        return real_write(path, data, mode)
+    def encrypt(_payload):
+        nonlocal failed
+        failed = True
+        raise cpa_runtime.VaultError("合成加密失败")
+    monkeypatch.setattr(cpa_runtime, "_atomic_write", write)
+    monkeypatch.setattr(cpa_runtime, "_source_port_accepts_connections", lambda _port: False)
+    if stage == "vault":
+        monkeypatch.setattr(vault, "encrypt", encrypt)
+    with pytest.raises(cpa_runtime.CpaRuntimeError) as error:
+        cpa_runtime.handover_codex(
+            vault=vault, runtime_root=runtime, source_auth_dir=source, now=now + 60,
+        )
+    assert vault.vault_path.read_bytes() == vault_before
+    after = {path.name: path.read_bytes() for path in auth_dir.iterdir()}
+    if restore_fails:
+        assert after[names[0]] != before[names[0]]
+        assert "恢复未完成" in error.value.next_step
+        assert "保持停机" in error.value.next_step
+    else:
+        assert after == before
+        if stage == "vault":
+            assert isinstance(error.value, cpa_runtime.VaultError)
+    assert SECRET_FULL_REFRESH not in str(error.value) + error.value.next_step
+
+
+def test_handover_two_files_success_keeps_full_mode(tmp_path, monkeypatch):
+    vault, runtime, names, source, now = _two_codex_handover(tmp_path)
+    monkeypatch.setattr(cpa_runtime, "_source_port_accepts_connections", lambda _port: False)
+    result = cpa_runtime.handover_codex(
+        vault=vault, runtime_root=runtime, source_auth_dir=source, now=now + 60,
+    )
+    assert result["codex_mode"] == "full"
+    assert result["codex_files"] == 2
+    saved = vault.decrypt()
+    for name in names:
+        runtime_auth = json.loads((runtime / "auth" / name).read_text())
+        assert runtime_auth == saved["auth_files"][name]
+        assert runtime_auth["refresh_token"] == SECRET_FULL_REFRESH
+
+
 def test_handover_runtime_snapshot_failure_does_not_overwrite_vault(
         tmp_path, monkeypatch):
     now = 1_000_000.0
@@ -1615,6 +1693,86 @@ def test_adopt_refuses_unmanaged_running_runtime(tmp_path, monkeypatch):
     with pytest.raises(cpa_runtime.AdoptError, match="runtime port is serving"):
         cpa_runtime.adopt(vault=vault, runtime_root=runtime)
     assert vault.vault_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("port", [18317, 18319])
+def test_adopt_checks_generated_server_port_before_vault_write(tmp_path, monkeypatch, port):
+    vault, runtime, _manifest = prepared_runtime(tmp_path)
+    materialize(vault, tmp_path, port=port)
+    _adopt_google_file(runtime)
+    before = vault.vault_path.read_bytes()
+    observed = []
+    def listening(actual_port):
+        observed.append(actual_port)
+        return actual_port == port
+    monkeypatch.setattr(cpa_runtime, "_runtime_is_listening", listening)
+    with pytest.raises(cpa_runtime.AdoptError, match="runtime port is serving"):
+        cpa_runtime.adopt(vault=vault, runtime_root=runtime)
+    assert observed == [port]
+    assert vault.vault_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("server", [None, {}, {"port": True}, {"port": 0},
+                                    {"port": 65536}, {"port": "18319"}])
+def test_adopt_unknown_server_port_refuses_without_probe(tmp_path, monkeypatch, server):
+    import yaml
+    vault, runtime, _manifest = prepared_runtime(tmp_path)
+    _adopt_google_file(runtime)
+    config_path = runtime / "config.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    config["server"] = server
+    config_path.write_text(yaml.safe_dump(config))
+    before = vault.vault_path.read_bytes()
+    observed = []
+    monkeypatch.setattr(cpa_runtime, "_runtime_is_listening", lambda port: observed.append(port))
+    with pytest.raises(cpa_runtime.AdoptError, match="runtime port invalid"):
+        cpa_runtime.adopt(vault=vault, runtime_root=runtime)
+    assert observed == []
+    assert vault.vault_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("via_cli", [False, True])
+def test_adopt_custom_port_consumes_bound_manifest(tmp_path, monkeypatch, capsys, via_cli):
+    vault, runtime, manifest_path = prepared_runtime(tmp_path)
+    materialize(vault, tmp_path, port=18319)
+    path, payload = _adopt_google_file(runtime)
+    observed = []
+    def not_listening(port):
+        observed.append(port)
+        return False
+    monkeypatch.setattr(cpa_runtime, "_runtime_is_listening", not_listening)
+    if via_cli:
+        monkeypatch.setattr(cpa_runtime, "_new_vault", lambda root: vault)
+        assert cpa_runtime.main([
+            "adopt", "--vault-root", str(tmp_path / "vault"),
+            "--runtime-root", str(runtime), "--manifest", str(manifest_path),
+        ]) == 0
+        output = capsys.readouterr()
+        assert "manifest_regeneration_required=true" in output.out
+        assert payload["refresh_token"] not in output.out + output.err
+    else:
+        summary = cpa_runtime.adopt(
+            vault=vault, runtime_root=runtime, manifest=manifest_path,
+        )
+        assert summary["manifest_regeneration_required"] is True
+    assert observed == [18319]
+    assert vault.decrypt()["auth_files"][path.name]["refresh_token"] == payload["refresh_token"]
+
+
+@pytest.mark.parametrize("field", ["runtime_dir", "config_path", "port"])
+def test_adopt_bound_manifest_mismatch_keeps_vault(tmp_path, field):
+    vault, runtime, manifest_path = prepared_runtime(tmp_path)
+    materialize(vault, tmp_path, port=18319)
+    _adopt_google_file(runtime)
+    manifest = json.loads(manifest_path.read_text())
+    manifest[field] = True if field == "port" else str(tmp_path / "other-runtime")
+    manifest_path.write_text(json.dumps(manifest))
+    before = vault.vault_path.read_bytes()
+    manifest_before = manifest_path.read_bytes()
+    with pytest.raises(cpa_runtime.AdoptError, match="manifest"):
+        cpa_runtime.adopt(vault=vault, runtime_root=runtime, manifest=manifest_path)
+    assert vault.vault_path.read_bytes() == before
+    assert manifest_path.read_bytes() == manifest_before
 
 
 def test_managed_admission_does_not_upgrade_access_only(tmp_path):

@@ -1,0 +1,45 @@
+import { useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { request } from './api';
+import { formatTime } from './data';
+
+export type RoleRef={id:string;name:string;status:string;capacity:number};
+function post<T>(path:string,body:unknown):Promise<T> {return request<T>(path,{method:'POST',body:JSON.stringify(body)});}
+function ErrorText({error}:{error:unknown}) {return error?<p className="error-box" role="alert">{error instanceof Error?error.message:String(error)}</p>:null;}
+
+export function RoleMailbox({organizationId,roleId,taskId,messages,onChange}:{organizationId:string;roleId:string;taskId?:string;messages:Array<{id:string;content:string;task_id:string|null;slice_id:string|null}>;onChange:()=>void}) {
+  const [content,setContent]=useState('');
+  const [replyTo,setReplyTo]=useState('');
+  const [mode,setMode]=useState('collaboration');
+  const [kind,setKind]=useState('inform');
+  const send=useMutation({mutationFn:()=>{
+    const parent=kind==='reply'?messages.find(message=>message.id===replyTo):undefined;
+    return post(`/organizations/${organizationId}/messages`,{role_id:roleId,task_id:kind==='reply'?(parent?.task_id??null):(taskId??null),slice_id:parent?.slice_id??null,content,mode,kind,sender:'human',reply_to:kind==='reply'?(replyTo||null):null});
+  },onSuccess:()=>{setContent('');onChange();}});
+  return <details><summary>发送角色消息</summary><form onSubmit={event=>{event.preventDefault();send.mutate();}}><label>协作模式<select value={mode} onChange={event=>setMode(event.target.value)}><option value="collaboration">Collaboration / 共同交付</option><option value="service">Service / 稳定服务</option><option value="assistance">Assistance / 专业辅助</option></select></label><label>消息类型<select value={kind} onChange={event=>setKind(event.target.value)}>{['inform','request','reply','propose','decide'].map(value=><option key={value}>{value}</option>)}</select></label>{kind==='reply'&&<label>回复的原消息<select required value={replyTo} onChange={event=>setReplyTo(event.target.value)}><option value="">选择原消息</option>{messages.map(message=><option key={message.id} value={message.id}>{message.content.slice(0,80)}</option>)}</select></label>}<label>消息内容<textarea required value={content} onChange={event=>setContent(event.target.value)} maxLength={64000}/></label><p className="hint">新消息保存到{taskId?'当前任务片':'职责公共收件箱'}，回复沿用原消息范围；不会中断原生会话、广播或自动调用其他模型。稳定服务由已注册的确定性接口执行。</p><ErrorText error={send.error}/><button className="secondary-button" disabled={send.isPending}>保存角色消息</button></form></details>;
+}
+
+export function RoleEvolution({role,roles,onChange}:{role:RoleRef;roles:RoleRef[];onChange:()=>void}) {
+  const [open,setOpen]=useState(false);
+  const [capacity,setCapacity]=useState(role.capacity);
+  const [target,setTarget]=useState('');
+  const [mergeName,setMergeName]=useState('');
+  const [partNames,setPartNames]=useState('');
+  const [assignments,setAssignments]=useState<Record<string,string>>({});
+  const [confirmed,setConfirmed]=useState(false);
+  const inventory=useQuery({queryKey:['role-inventory',role.id],queryFn:()=>request<Record<string,string[]>>(`/roles/${role.id}/inventory`),enabled:open,retry:false});
+  const parts=partNames.split('\n').map(name=>name.trim()).filter(Boolean);
+  const ids=Object.values(inventory.data??{}).flat();
+  const change=useMutation({mutationFn:({path,body}:{path:string;body:unknown})=>post(path,body),onSuccess:()=>{setConfirmed(false);void inventory.refetch();onChange();}});
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>调整职责席位、迁移、合并或拆分</summary><p className="hint">组织结构仅在此显式操作后改变。调整会保留任务 ID、知识来源和历史；活动任职会被 fencing，清理未知时不能重新执行。</p><ErrorText error={change.error}/><ErrorText error={inventory.error}/><label className="org-confirm"><input type="checkbox" checked={confirmed} onChange={event=>setConfirmed(event.target.checked)}/>我已核对职责与归属，本次调整由人类决定</label><div className="org-detail-grid"><form onSubmit={event=>{event.preventDefault();change.mutate({path:`/roles/${role.id}/resize`,body:{capacity}});}}><label>明确工作席位数<input type="number" min={1} max={100} required value={capacity} onChange={event=>{setCapacity(Number(event.target.value));setConfirmed(false);}}/></label><button className="secondary-button" disabled={!confirmed||change.isPending}>调整席位数</button></form><div><label>同组织目标角色<select value={target} onChange={event=>{setTarget(event.target.value);setConfirmed(false);}}><option value="">选择目标职责</option>{roles.filter(item=>item.id!==role.id&&item.status==='active').map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><button className="secondary-button" disabled={!confirmed||!target||change.isPending} onClick={()=>change.mutate({path:`/roles/${role.id}/transfer`,body:{target_role_id:target}})}>迁移全部归属至目标职责</button><label>合并后的职责名称<input value={mergeName} onChange={event=>{setMergeName(event.target.value);setConfirmed(false);}}/></label><button className="secondary-button" disabled={!confirmed||!target||!mergeName.trim()||change.isPending} onClick={()=>change.mutate({path:'/organization-evolution/merge',body:{role_ids:[role.id,target],name:mergeName}})}>合并两个职责</button></div></div><form onSubmit={event=>{event.preventDefault();change.mutate({path:`/roles/${role.id}/split`,body:{parts:parts.map(name=>({name,purpose:'',requirements:[],capacity:1})),assignments}});}}><label>拆分后的职责名称（每行一个，至少两个）<textarea value={partNames} onChange={event=>{setPartNames(event.target.value);setAssignments({});setConfirmed(false);}}/></label>{parts.length>=2&&Object.entries(inventory.data??{}).map(([group,records])=><fieldset key={group}><legend>{group}</legend>{records.map(identity=><label key={identity}>{identity}<select value={assignments[identity]??''} required onChange={event=>{setAssignments(current=>({...current,[identity]:event.target.value}));setConfirmed(false);}}><option value="">指定此记录的目标职责</option>{parts.map(name=><option key={name}>{name}</option>)}</select></label>)}</fieldset>)}<p className="hint">记录来自实际 inventory；必须完整分配任务、有效指令、角色知识和消息，不要求复制任何 ID。</p><button className="secondary-button" disabled={!confirmed||parts.length<2||new Set(parts).size!==parts.length||ids.some(identity=>!assignments[identity])||change.isPending}>按上述归属拆分职责</button></form></details>;
+}
+
+export function OrganizationSignals({organizationId,roles,onChange}:{organizationId:string;roles:RoleRef[];onChange:()=>void}) {
+  const [open,setOpen]=useState(false);
+  const [archiveConfirmed,setArchiveConfirmed]=useState(false);
+  const metrics=useQuery({queryKey:['organization-metrics',organizationId],queryFn:()=>request<{observed_at:number;roles:Array<{role_id:string;capacity:number;active_appointments:number;reserved_appointments:number;unfinished:number;tasks:Record<string,number>}>}>(`/organizations/${organizationId}/metrics`),enabled:open,retry:false});
+  const suggestions=useQuery({queryKey:['organization-suggestions',organizationId],queryFn:()=>request<{suggestions:Array<{kind:string;detail?:string;evidence:unknown}>}>(`/organizations/${organizationId}/suggestions`),enabled:open,retry:false});
+  const archive=useMutation({mutationFn:()=>post(`/organizations/${organizationId}/archive`,{}),onSuccess:onChange});
+  const labels:Record<string,string>={assign_vacant_role:'处理空缺职责的待办',inspect_blocked_dependencies:'检查阻塞依赖',inspect_service_boundary:'评估确定性服务边界'};
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>组织负载、演化建议与归档</summary><p className="hint">仅根据保存的任务与通信记录提供建议；费用、交付质量和未观测通信成本保持未知，不自动重组。</p><ErrorText error={metrics.error}/><ErrorText error={suggestions.error}/>{metrics.data&&<><p className="muted">观测时间：{formatTime(metrics.data.observed_at)}</p><div className="org-table-wrap"><table><thead><tr><th>职责</th><th>有效任职 / 席位</th><th>切换预留</th><th>未完成任务</th><th>保存的任务状态</th></tr></thead><tbody>{metrics.data.roles.map(row=><tr key={row.role_id}><td>{roles.find(role=>role.id===row.role_id)?.name??row.role_id}</td><td>{row.active_appointments} / {row.capacity}</td><td>{row.reserved_appointments}</td><td>{row.unfinished}</td><td>{Object.entries(row.tasks).map(([state,count])=>`${state}: ${count}`).join('；')||'无记录'}</td></tr>)}</tbody></table></div></>}{suggestions.data?.suggestions.map((suggestion,index)=><article className="org-message" key={index}><strong>{labels[suggestion.kind]??suggestion.kind}</strong>{suggestion.detail&&<p>{suggestion.detail}</p>}<details><summary>实际依据</summary><pre>{JSON.stringify(suggestion.evidence,null,2)}</pre></details></article>)}{suggestions.isSuccess&&!suggestions.data.suggestions.length&&<p className="org-empty">当前观测没有产生建议，不进行周期性改组。</p>}<form onSubmit={event=>{event.preventDefault();archive.mutate();}}><label className="org-confirm"><input type="checkbox" checked={archiveConfirmed} onChange={event=>setArchiveConfirmed(event.target.checked)}/>明确归档此组织及其角色，停止继续接纳工作，保留源文件与历史</label><ErrorText error={archive.error}/><button className="secondary-button" disabled={!archiveConfirmed||archive.isPending}>归档整个组织</button></form></details>;
+}

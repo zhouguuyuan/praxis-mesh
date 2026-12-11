@@ -521,6 +521,8 @@ def fake_runtime(tmp_path: Path, bundle: dict, monkeypatch: pytest.MonkeyPatch) 
                 Path(manifest_path).write_text(json.dumps(summary))
 
     monkeypatch.setattr(cpa_ops, "_run_helper", fake_helper)
+    # FakeChild 不是本测试启动的真实进程组，不探测任意固定 PID。
+    monkeypatch.setattr(cpa_ops, "_owned_group_exists", lambda _pid: False)
     return state
 
 
@@ -962,6 +964,7 @@ def test_terminate_child_escalates_after_timeout(
             _child.kill()
 
     monkeypatch.setattr(cpa_ops, "_signal_owned_child", fake_signal)
+    monkeypatch.setattr(cpa_ops, "_owned_group_exists", lambda _pid: False)
     cpa_ops._terminate_child(child, timeout=0.01)
     assert signals == [signal.SIGTERM, signal.SIGKILL]
     assert child.kill_calls == 1

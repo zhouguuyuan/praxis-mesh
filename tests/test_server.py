@@ -131,7 +131,16 @@ def test_workspace_task_scan_and_map_use_real_platform(client, tmp_path):
 
 
 def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
-    from agentos.sdk import Platform
+    import sys
+    from agentos.runtime import register_runtime, unregister_runtime
+    from agentos.runtime.claude_code import ClaudeCodeRuntime
+
+    class CompletionFixture(ClaudeCodeRuntime):
+        name = "completion-fixture"
+
+        def command(self, request):
+            return [sys.executable, "-c", "import json; print(json.dumps({'type':'result','subtype':'success','is_error':False,'result':'fixture:test'}))"]
+
     root = tmp_path / "completion-project"
     root.mkdir()
     workspace = client.post("/api/workspaces", json={"path": str(root)}).json()
@@ -139,15 +148,19 @@ def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
                                           "acceptance": ["指定结果已核验"]}).json()
     route = f"/api/tasks/{task['id']}/complete"
     assert client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}}).status_code == 400
-    # 仅构造库级状态夹具，不声称曾执行原生模型。
-    with Platform(tmp_path / "state") as service:
-        run = service.tasks.create_run(task["id"], "state-fixture")
-        service.tasks.start_run(run.id)
-        service.tasks.finish_run(run.id, "succeeded", {"fixture": True})
-    assert client.post(route, json={"evidence": {"其他条件": "fixture:test"}}).status_code == 400
-    accepted = client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}})
-    assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["status"] == "succeeded"
+    register_runtime(CompletionFixture.name, lambda home, **options: CompletionFixture(home, executable=sys.executable))
+    try:
+        # 走真实合成子进程及自动 Agent→Appointment→Execution，不伪造租约或清理状态。
+        ran = client.post(f"/api/tasks/{task['id']}/runs", json={"runtime": CompletionFixture.name})
+        assert ran.status_code == 200 and ran.json()["status"] == "succeeded", ran.text
+        history = client.get(f"/api/tasks/{task['id']}/executions").json()["executions"]
+        assert history[0]["cleanup"] == "confirmed" and history[0]["run_id"] == ran.json()["id"]
+        assert client.post(route, json={"evidence": {"其他条件": "fixture:test"}}).status_code == 400
+        accepted = client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}})
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["status"] == "done"
+    finally:
+        unregister_runtime(CompletionFixture.name)
 
 
 def test_public_events_sse_and_memory_preserve_task_privacy(client, tmp_path):

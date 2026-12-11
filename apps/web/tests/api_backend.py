@@ -1,5 +1,7 @@
 """浏览器集成测试独有的本地服务，不读取生产数据或调用模型。"""
+from contextlib import ExitStack
 from pathlib import Path
+import os
 import sys
 from tempfile import TemporaryDirectory
 
@@ -9,6 +11,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 from agentos.server import create_app
 from agentos.runtime import register_runtime
 from agentos.runtime.terminal import TerminalRuntime
+from agentos.runtime.claude_code import ClaudeCodeRuntime
+
+
+class BrowserAnalysisRuntime(ClaudeCodeRuntime):
+    """真实子进程只运行本仓合成输出脚本，不是 Claude 模型或 OS 沙箱验收。"""
+    name = "browser-analysis-fixture"
+    supports_read_only = True
+    supports_resume = False
+    supports_terminal = False
+
+    def command(self, request):
+        return [sys.executable, "-I", str(Path(__file__).with_name("semantic_fixture.py")), request.prompt, request.run_id]
 
 
 def browser_terminal(home, *, terminal=False):
@@ -29,7 +43,7 @@ def browser_terminal(home, *, terminal=False):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(prefix="agentos-browser-state-") as home:
+    with TemporaryDirectory(prefix="agentos-browser-state-") as home, ExitStack() as resources:
         Path(home, "browser_pty_fixture.py").write_text(
             'import sys\n'
             'print("PTY_READY", flush=True)\n'
@@ -41,6 +55,17 @@ if __name__ == "__main__":
             '    count += 1\n'
             '    print(f"PTY_ECHO_{count}:" + line.strip(), flush=True)\n', encoding="utf-8")
         register_runtime("browser-pty", browser_terminal)
+        register_runtime("browser-analysis-fixture", lambda home: BrowserAnalysisRuntime(home, executable=sys.executable))
+        index = None
+        if os.environ.get("AGENTOS_TEST_CONTEXT_INDEX") == "1":
+            from agentos.vectors import QdrantMemoryIndex
+            class BrowserEncoder:
+                # 仅验证浏览器消费真实本地索引，不是 BGE 质量实验。
+                dimension = 2
+                model_id = "browser-synthetic-2d"
+                def encode(self, texts):
+                    return [[1.0, 0.0] for _ in texts]
+            index = resources.enter_context(QdrantMemoryIndex(Path(home) / "vectors", BrowserEncoder()))
         app = create_app(home, token="browser-integration-test-only",
-                         allowed_origins=("http://127.0.0.1:4173",))
+                         allowed_origins=("http://127.0.0.1:4173",), context_index=index)
         uvicorn.run(app, host="127.0.0.1", port=58765, log_level="warning", access_log=False)

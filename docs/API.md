@@ -4,7 +4,9 @@
 
 ## 启动与连接
 
-安装 API extra 后，可以直接构造服务：
+包含已构建工作台的发行 wheel 安装 API extra 后，运行 `agentos serve`，直接打开终端显示的本机地址，在“设置”页输入同一终端显示的 Bearer token。运行工作台不需要 Node／Vite；缺少构建资源时首页明确返回 503 和准备命令，不伪造空白可用页面。只有固定首页和 assets 是公开静态资源，仍校验 Host／Origin；所有 API 和终端认证保持不变。
+
+安装 API extra 后，也可以直接构造服务：
 
 ```python
 import uvicorn
@@ -41,15 +43,29 @@ app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 | POST `/api/tasks/{id}/complete` | `{evidence: {验收条件: 证据说明}}`；必须恰好覆盖全部条件且 Task 已等待验收 |
 | GET `/api/runtimes` | 真实 Runtime 发现与能力；文件存在不证明已认证或模型可用 |
 | GET `/api/workspaces/{id}/map` | 原始项目地图；尚未扫描返回可操作的 404 |
+| GET `/api/workspaces/{id}/changes` | 只读已跟踪文件状态，最多 500 条，明确 `truncated` 和 `untracked=not_enumerated`；非 Git／不可用不冒充 clean |
+| GET `/api/workspaces/{id}/changes/diff?path=...` | 工作文件原始内容相对 HEAD 的有界差异，`basis=raw_worktree_vs_head`；不是仅未暂存 diff，二进制／截断显式报告；不接受任意仓库、命令或 ref |
 | POST `/api/workspaces/{id}/scan` | 确定性只读扫描，结果持久化；不调用模型 |
 | GET `/api/events?workspace_id=...&task_id=...&after=0` | 作用域过滤、按 seq 排序的 `{events: [...]}` |
 | GET `/api/events/stream?...` | 同样作用域的 SSE，支持 after 游标和无事件心跳；once=true 用于有界消费测试 |
-| GET `/api/memory/search?workspace_id=...&q=...` | `{records: [...]}`，仅 Global／Workspace 公开记忆，均为 data_only |
+| GET `/api/memory/search?workspace_id=...&q=...` | `{records: [...], retrieval: {vector: {status: ...}}}`；status 为 not_configured／available／degraded，仅 Global／Workspace 公开记忆，均为 data_only |
+| POST `/api/workspaces/{id}/memory/index` | `{record_ids: [...]}`；显式索引 1–100 个不重复的当前 Workspace 有效记录；未配置 409，模型／索引失败 503，不改 SQLite 正文 |
+| POST `/api/workspaces/{id}/memory` | `{content, source, kind?}`；仅写入当前 Workspace，kind 为 knowledge／decision／experience／procedure |
+| PATCH `/api/workspaces/{id}/memory/{memory_id}` | 明确提供 `content` 或 `source`；只更新提供的字段，不更改类型／归属／优先级 |
+| POST `/api/workspaces/{id}/memory/{memory_id}/invalidate` | 显式失效当前 Workspace 的有效记录；保留数据库原记录，不永久删除 |
 | GET `/api/capabilities` | 平台声明与当前 API 实际接入状态；未接入的管理能力明确 disabled |
 
 Run POST 当前是同步执行请求；其他线程仍可消费实际 SSE、查询 Run、请求取消。浏览器断开不等于取消 Runtime。不要把 HTTP 完成、进程退出或模型回合结束当作任务目标完成。
 
 Task 完成接口记录的是显式 `caller_attestation`，不是服务端独立验证了测试／业务结果；调用方应提供真实可核验的产物与证据。没有证据时保持等待验收。
+
+## 工作空间记忆管理
+
+工作台“记忆”页可显式写入有来源的记录、检索后编辑正文／来源，或二次确认使记录失效。失效不是物理删除，原记录仍保留；不会自动恢复失效记录。所有写操作直接调用 ContextEngine，FTS 与 metadata-only 事件沿用同一事务，外部更新经 SSE 刷新当前检索。正文最多 64000 字符、来源最多 2000 字符，并继续受 HTTP 256 KiB 请求体上限约束。记录始终是 `data_only`，输入不接受 scope／owner／Task／Session 或指令优先级。全局记录可检索但在此只读；其他 Workspace、Task、Session 记录及失效记录的修改返回通用 404，不泄露正文。
+
+适配参考：[FastAPI PATCH／exclude_unset](https://fastapi.tiangolo.com/tutorial/body-updates/)、[TanStack mutation 缓存失效](https://tanstack.com/query/latest/docs/framework/react/guides/mutations) 及其 [GitHub 示例说明](https://github.com/TanStack/query/blob/main/docs/framework/react/guides/optimistic-updates.md)。复用当前依赖与平台状态；不引入 SQLModel、第二个记忆库或乐观伪造的成功记录。
+
+复现：`python -m pytest tests/test_memory_api.py tests/test_context_event_api.py -q`；前端 `npx playwright test tests/memory.spec.ts`（在 `apps/web` 中）。均使用临时本机状态，不调用模型。
 
 ## 隔离和边界
 
@@ -58,6 +74,21 @@ Task 完成接口记录的是显式 `caller_attestation`，不是服务端独立
 这是本机用户的管理 API，Bearer 持有者能显式选择任务；它不是多租户身份系统，也不能把同一管理 Token 下发给不可信任务片后声称已实现强隔离。执行者上下文由实际 Run 派生，不接受客户端自报 slice 权限。第三方进程的操作系统隔离与远程业务授权仍是独立边界。
 
 底部活动输出保持只读，`terminal.output` 按 base64 原始字节显示。任务页可在 Runtime 声明 `terminal_opt_in` 时明确勾选 PTY，再按具体 Run 打开原生交互终端；未启用的批处理 Run 不能转换成 Shell。生产模型配置与公开模型目录尚未接入管理界面；模型需求建议不等于已选择服务或已获得执行权限。
+
+## 显式无头语义分析
+
+POST `/api/workspaces/{id}/map/understand` 复用 CLI `map understand` 的同一个 `semantic_service`，不是新的模型执行器。输入必须明确提供 `sub_runtime` 和 `super_runtime`，可选 `sub_model`／`super_model`；默认 `execute=false`，未明确执行时返回 403，**不扫描、不创建 Task／Run、不向 Runtime 交数据**。
+
+明确 `execute=true` 后，将有界结构摘要以及平台作用域内的有界参考上下文交给所选 Runtime；后者可能使用外部 Provider 和订阅／付费额度。网页不额外读取或打包源码片段，接口不接受 `source_snippets`、任意 `runtime_options`、可执行路径、Session 或回调导入。
+
+- 默认最多 2 次 Sub 加 1 次 Super；`max_sub_calls` 只能为 1–8 的明确整数，每次 `timeout` 默认 60 秒、至多 300 秒。请求摘要固定至多 8000 字节，结构化回复至多 16000 字节；预算不足保留 partial／blocked／unknown，不冒充完整理解。
+- 默认 `access=read-only`，不支持原生只读时不降级。选择 `read-write` 必须明确知晓沿用原生权限及审批，提示词约束不等于 OS 沙箱。
+- `refresh=false` 复用有效缓存和原 Task／Run 引用，不重复调用或重复统计 usage；显式 refresh 才跳过缓存。
+- 每次实际模型调用进入统一 Task／Run／Events。结构输出通过不等于业务验收，Task 仍可为 awaiting_acceptance；网页显示真实请求模型、已报告的实际模型与每个引用，未报告保持未知。
+- 原生拒绝／未知／运行错误保留并停止该分析链，不自动重试或换账号／模型。关闭页面不会取消；可在任务页沿实际 Run 请求取消。
+- 同期更新地图产生 409 `semantic_conflict`，响应保留此次分析 document 与 Task／Run 引用，绝不覆盖更新的地图；网页仅重新读取现有地图，不重新执行模型请求。
+
+工作台“项目认知”下的“配置本次无头分析”默认折叠且不选择 Runtime；每次执行需重新勾选外发／额度确认。HTTP 真实服务测试见 `tests/test_semantic_api.py`；`apps/web/tests/semantic.spec.ts` 使用真实子进程生产明确标为合成的结构输出，不是模型质量或生产 Provider 验收。
 
 ## 原生终端传输
 

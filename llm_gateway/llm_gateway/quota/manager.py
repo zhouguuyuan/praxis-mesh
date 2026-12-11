@@ -185,7 +185,8 @@ class QuotaManager:
           判成 draining、把流量推去付费兜底的那一份。真耗尽由上游 429/402 兜住。
         """
         off = self._official.get((spec.ledger_key, w.name))
-        if off is None:
+        # register 的空占位没有任何观测，不能冒充官方已用 0%。
+        if not off:
             return QuotaSnapshot(
                 provider=spec.id, window=w.name, limit=w.limit, used=0.0,
                 reset_at=None, source=UNKNOWN_SOURCE, confidence=0.0, stale=True,

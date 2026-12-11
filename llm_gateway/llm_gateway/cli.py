@@ -15,6 +15,7 @@ import asyncio
 import json
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -221,12 +222,16 @@ async def _probe_one(cfg: GatewayConfig, spec, timeout: float) -> dict:
                 if not row["visible_text"]:
                     row.update(error_class="empty_text", note="HTTP 200，但没有可见文本")
                 else:
-                    usage = adapter.parse_usage(payload)
-                    row["note"] = (
-                        f"usage in={usage.input_tokens} out={usage.output_tokens} "
-                        f"cache_read={usage.cache_read_tokens}"
-                        if usage else "200（响应无 usage，费用未知）"
-                    )
+                    try:
+                        usage = adapter.parse_usage(payload)
+                    except (TypeError, ValueError, OverflowError):
+                        row["note"] = "200（usage 计数无效，费用未知）"
+                    else:
+                        row["note"] = (
+                            f"usage in={usage.input_tokens} out={usage.output_tokens} "
+                            f"cache_read={usage.cache_read_tokens}"
+                            if usage else "200（响应无 usage，费用未知）"
+                        )
             else:
                 row["note"] = resp.text[:160]
                 if resp.headers.get("retry-after"):
@@ -622,44 +627,45 @@ def cmd_migrate_ledger(args) -> int:
         print(f"账本不存在：{db} —— 没有可迁的东西", file=sys.stderr)
         return 2
 
-    ledger = Ledger(db)
-    now = time.time()
-    mapping = ledger_key_migration(cfg, ledger.providers())
-    if not mapping:
-        print(f"{db}：{len(ledger.providers())} 个账本键，已经全按额度主体记 —— 不用迁")
+    with closing(Ledger(db, read_only=args.dry_run)) as ledger:
+        now = time.time()
+        mapping = ledger_key_migration(cfg, ledger.providers())
+        if not mapping:
+            print(f"{db}：{len(ledger.providers())} 个账本键，已经全按额度主体记 —— 不用迁")
+            return 0
+
+        # 按目标主体核对：既有主体消费／冻结也必须保留，不能只加待迁的旧腿。
+        before = {old: ledger.usage(old, 0.0, now, now) for old in mapping}
+        targets = set(mapping.values())
+        existing = {new: ledger.usage(new, 0.0, now, now) for new in targets}
+
+        print(f"{db}：{len(mapping)} 个 provider 名要并到额度主体上")
+        for old, new in sorted(mapping.items()):
+            print(f"  {old:<48} → {new:<14} 迁前 {before[old]:.6g}")
+        if args.dry_run:
+            print("→ --dry-run：没有动账本")
+            return 0
+
+        backup = ledger.backup_to(db.with_name(f"{db.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
+        ch, rv = ledger.migrate_keys(mapping)
+
+        bad = 0
+        for new in sorted(targets):
+            olds = [o for o, n in mapping.items() if n == new]
+            got = ledger.usage(new, 0.0, now, now)
+            exp = existing[new] + sum(before[o] for o in olds)
+            ok = abs(got - exp) <= 1e-12 * max(1.0, abs(exp))
+            bad += 0 if ok else 1
+            print(f"  {'✅' if ok else '⛔'} {new}: 账本 {got:.6g} == "
+                  f"原主体 {existing[new]:.6g} + Σ腿 {'+'.join(f'{before[o]:.6g}' for o in olds)}")
+        print(f"→ 改动 charges {ch} 行 / reservations {rv} 行；备份 {backup}")
+        if bad:
+            print(f"⛔ {bad} 个额度主体对不上 —— 用上面那个备份恢复，别继续用这个账本",
+                  file=sys.stderr)
+            return 1
+        print("   回退 = 恢复代码 + 把上面那个备份拷回原路径"
+              "（⛔ 不是把这个命令反着跑：合并之后分不回哪条腿花了多少）")
         return 0
-
-    # 迁移**前**逐腿读数，迁移后拿它核对。⛔ 不能核对「总额不变」：`UPDATE` 一个
-    # 文本列保住 `SUM(amount)` 是恒真的，那种核对什么也没验出来。
-    before = {old: ledger.usage(old, 0.0, now, now) for old in mapping}
-
-    print(f"{db}：{len(mapping)} 个 provider 名要并到额度主体上")
-    for old, new in sorted(mapping.items()):
-        print(f"  {old:<48} → {new:<14} 迁前 {before[old]:.6g}")
-    if args.dry_run:
-        print("→ --dry-run：没有动账本")
-        return 0
-
-    backup = ledger.backup_to(db.with_name(f"{db.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
-    ch, rv = ledger.migrate_keys(mapping)
-
-    bad = 0
-    for new in sorted(set(mapping.values())):
-        olds = [o for o, n in mapping.items() if n == new]
-        got = ledger.usage(new, 0.0, now, now)
-        exp = sum(before[o] for o in olds)
-        ok = abs(got - exp) <= 1e-12 * max(1.0, abs(exp))
-        bad += 0 if ok else 1
-        print(f"  {'✅' if ok else '⛔'} {new}: 账本 {got:.6g} == "
-              f"Σ腿 {'+'.join(f'{before[o]:.6g}' for o in olds)}")
-    print(f"→ 改动 charges {ch} 行 / reservations {rv} 行；备份 {backup}")
-    if bad:
-        print(f"⛔ {bad} 个额度主体对不上 —— 用上面那个备份恢复，别继续用这个账本",
-              file=sys.stderr)
-        return 1
-    print("   回退 = 恢复代码 + 把上面那个备份拷回原路径"
-          "（⛔ 不是把这个命令反着跑：合并之后分不回哪条腿花了多少）")
-    return 0
 
 
 # --------------------------------------------------------------------------- cpa-accounts

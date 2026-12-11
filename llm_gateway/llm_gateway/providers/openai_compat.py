@@ -60,6 +60,7 @@ class OpenAICompatAdapter(ProviderAdapter):
         details = u.get("prompt_tokens_details")
         if isinstance(details, dict):
             cached = int(details.get("cached_tokens") or 0)
+        cached = int(u.get("prompt_cache_hit_tokens") or cached)
         _merge_max(acc, "input_tokens", int(u.get("prompt_tokens") or 0) - cached)
         _merge_max(acc, "output_tokens", u.get("completion_tokens"))
         _merge_max(acc, "cache_read_tokens", cached)

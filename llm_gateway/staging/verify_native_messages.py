@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,8 +23,78 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from staging.cpa_ops import _owned_group_exists, _terminate_child  # noqa: E402
+
 TASK = ("请使用Read读取input.txt，用Write将实际内容逐字写入output.txt，必须保留末尾换行，"
         "然后Read output.txt核验。所有文件在当前项目目录；最后说明完成情况。")
+MAX_OBSERVATION_BYTES = 2 * 1024 * 1024
+
+
+def _stream_frames(raw: bytes) -> tuple[list[dict], list[str]]:
+    """观察完整 SSE 帧；错误仅保存稳定类别，不保存上游错误正文。"""
+    from staging.cpa_verify import _iter_sse_events
+
+    frames = []
+    errors = set()
+    terminated = False
+    for event, data in _iter_sse_events(raw.splitlines()):
+        if event == "error":
+            errors.add("upstream_sse_error")
+        if data.strip() == "[DONE]":
+            continue
+        try:
+            item = json.loads(data)
+        except json.JSONDecodeError:
+            errors.add("invalid_sse_payload")
+            continue
+        if not isinstance(item, dict):
+            errors.add("invalid_sse_payload")
+            continue
+        if item.get("type") == "error" or item.get("error") is not None:
+            errors.add("upstream_sse_error")
+        terminated |= (item.get("type") or event) == "message_stop"
+        frames.append(item)
+    if not terminated:
+        errors.add("incomplete_sse")
+    return frames, sorted(errors)
+
+
+def _start_gateway(config, workspace):
+    """移交进程与日志所有权；启动失败时关闭本次文件和监听 socket。"""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        gateway_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        log = (workspace / "gateway.log").open("w")
+        try:
+            child = subprocess.Popen(
+                [sys.executable, "-m", "llm_gateway.cli", "serve", "--config", str(config),
+                 "--ledger", str(workspace / "ledger.db"), "--fd", str(listener.fileno())],
+                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                pass_fds=(listener.fileno(),), start_new_session=True,
+            )
+        except BaseException:
+            log.close()
+            raise
+        return child, log, gateway_url
+
+
+def _run_client(command, *, cwd, env, timeout, receipt):
+    """只拥有本次 CLI 新建的 session；退出或异常都确认自有进程组已停止。"""
+    child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+    try:
+        stdout, stderr = child.communicate(timeout=timeout)
+        receipt["descendants_at_exit"] = _owned_group_exists(child.pid)
+        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+    finally:
+        try:
+            if child.poll() is None or _owned_group_exists(child.pid):
+                _terminate_child(child, 2.0)
+        finally:
+            # 超时或清理错误也保留真实已知退出码，不伪造为成功或丢掉组长的 0。
+            receipt["exit_code"] = child.returncode
 
 
 def check(output: Path, *, candidate_sha: str, code_sha: str, search=False) -> None:
@@ -38,6 +109,7 @@ def _check_search_result(receipt: dict) -> None:
     if not (receipt.get("scope") == "native-client-search" and receipt.get("status") == "success"
             and receipt.get("exit_code") == 0 and receipt.get("subtype") == "success"
             and receipt.get("is_error") is False and receipt.get("permission_denials") == []
+            and receipt.get("descendants_at_exit") is False and receipt.get("cleanup_error") is None
             and receipt.get("client_received_sources") is True and searches
             and all(row.get("status") == 200 and row.get("provider") == "seatmux"
                     and row.get("account") and row.get("target") == "canonical-native:hydrogen4"
@@ -51,10 +123,11 @@ def _check_result(receipt: dict) -> None:
     if not (receipt.get("scope") == "native-client-seatmux" and receipt.get("status") == "success"
             and receipt.get("exit_code") == 0 and receipt.get("subtype") == "success"
             and receipt.get("is_error") is False and receipt.get("permission_denials") == []
+            and receipt.get("descendants_at_exit") is False and receipt.get("cleanup_error") is None
             and receipt.get("file_exact_match") is True and len(children) >= 3
             and all(row.get("status") == 200 and row.get("provider") == "seatmux"
                     and row.get("account") and row.get("target") == "canonical-native:hydrogen4"
-                    and not row.get("error") for row in children)):
+                    and not row.get("error") and not row.get("stream_errors") for row in children)):
         raise ValueError("原生客户端、SeatMux路由、权限或逐字文件验收未通过")
 
 
@@ -71,20 +144,14 @@ def run(config: Path, output: Path, gateway_url: str | None = None, *, candidate
     if not cli:
         raise RuntimeError("需要已安装的官方claude客户端")
     records = []
-    with tempfile.TemporaryDirectory(prefix="native-sub-accept-") as temp:
+    with tempfile.TemporaryDirectory(prefix="native-sub-accept-") as temp, ExitStack() as resources:
         workspace = Path(temp)
         (workspace / "input.txt").write_text("native-seatmux-roundtrip-73\n")
         gateway = log = None
         if gateway_url is None:
-            listener = socket.socket()
-            listener.bind(("127.0.0.1", 0))
-            listener.listen()
-            gateway_url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-            log = (workspace / "gateway.log").open("w")
-            gateway = subprocess.Popen([sys.executable, "-m", "llm_gateway.cli", "serve", "--config", str(config),
-                "--ledger", str(workspace / "ledger.db"), "--fd", str(listener.fileno())],
-                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, pass_fds=(listener.fileno(),))
-            listener.close()
+            gateway, log, gateway_url = _start_gateway(config, workspace)
+            resources.callback(log.close)
+            resources.callback(_terminate_child, gateway, 8.0)
 
         client_sources = []
 
@@ -158,19 +225,25 @@ def run(config: Path, output: Path, gateway_url: str | None = None, *, candidate
                         self.end_headers()
                         error_body = bytearray()
                         search_response = bytearray()
+                        is_sse = "text/event-stream" in response.headers.get("content-type", "").lower()
+                        search_request = search and "web_search_20250305" in row["tool_types"]
                         for chunk in response.iter_bytes():
-                            if search and "web_search_20250305" in row["tool_types"]:
-                                search_response.extend(chunk[:max(0, 2 * 1024 * 1024 - len(search_response))])
+                            if is_sse or search_request:
+                                remaining = max(0, MAX_OBSERVATION_BYTES - len(search_response))
+                                search_response.extend(chunk[:remaining])
+                                if len(chunk) > remaining:
+                                    # 继续原字节转发；观察不完整只能失败，不能凭前缀验收。
+                                    row["error"] = "sse_observation_limit" if is_sse else "search_observation_limit"
                             if response.status_code >= 400:
                                 error_body.extend(chunk[:max(0, 4096 - len(error_body))])
                             self.wfile.write(chunk)
                             self.wfile.flush()
-                        if search_response and response.status_code == 200:
-                            if "text/event-stream" in response.headers.get("content-type", ""):
-                                from llm_gateway.core.stream import SSESplitter
-                                frames = [json.loads(data) for data in SSESplitter().feed(bytes(search_response))]
+                        frames = []
+                        if is_sse:
+                            frames, row["stream_errors"] = _stream_frames(bytes(search_response))
+                        if search_request and search_response and response.status_code == 200:
+                            if is_sse:
                                 blocks = [f["content_block"] for f in frames if f.get("type") == "content_block_start"]
-                                row["stream_errors"] = [f.get("error") for f in frames if f.get("type") == "error"]
                             else:
                                 blocks = json.loads(search_response).get("content", [])
                             row["search_block_types"] = [b.get("type") for b in blocks]
@@ -186,8 +259,11 @@ def run(config: Path, output: Path, gateway_url: str | None = None, *, candidate
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
         server.daemon_threads = True
+        resources.callback(server.server_close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
+        resources.callback(thread.join, 2.0)
+        resources.callback(server.shutdown)
         receipt = {"status": "error", "scope": "native-client-search" if search else "native-client-seatmux", "requests": records,
                    "candidate_sha256": candidate_sha, "code_sha256": code_sha, "gateway_url": gateway_url}
         try:
@@ -210,17 +286,19 @@ def run(config: Path, output: Path, gateway_url: str | None = None, *, candidate
             agents = {"seatmux-worker": {"description": "SeatMux真实工具消费验收", "prompt": "按任务使用工具完成文件操作。",
                                         "tools": ["Read", "Write"], "model": "haiku"}}
             allowed = "WebSearch" if search else "Agent,Read,Write"
-            proc = subprocess.run([cli, "-p", "搜索公开文档。" if search else "把文件验证任务交给seatmux-worker。", "--model", "sonnet",
+            proc = _run_client([cli, "-p", "搜索公开文档。" if search else "把文件验证任务交给seatmux-worker。", "--model", "sonnet",
                 "--agents", json.dumps(agents, ensure_ascii=False), "--tools", allowed,
                 "--allowedTools", allowed, "--settings", json.dumps({"env": binding}),
-                "--output-format", "json", "--no-session-persistence"], check=False, cwd=workspace,
-                env={**os.environ, **binding}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=420)
+                "--output-format", "json", "--no-session-persistence"], cwd=workspace,
+                env={**os.environ, **binding}, timeout=420, receipt=receipt)
             receipt.update(exit_code=proc.returncode, stderr=proc.stderr[-5000:])
             result = json.loads(proc.stdout) if proc.stdout.strip() else {}
             receipt.update(subtype=result.get("subtype"), is_error=result.get("is_error"),
                            permission_denials=result.get("permission_denials"), result=result.get("result"))
             copied = workspace / "output.txt"
             receipt["file_exact_match"] = copied.is_file() and copied.read_bytes() == (workspace / "input.txt").read_bytes()
+            if receipt["descendants_at_exit"]:
+                raise RuntimeError("原生客户端退出后仍有同组后代；已回收，不计验收成功")
             if search:
                 source_text = json.dumps(client_sources, ensure_ascii=False)
                 urls = [url for row in records for url in row.get("search_urls", [])]
@@ -232,22 +310,23 @@ def run(config: Path, output: Path, gateway_url: str | None = None, *, candidate
             receipt["error"] = f"{type(exc).__name__}: {exc}"
             raise
         finally:
-            server.shutdown()
-            server.server_close()
-            if gateway is not None:
-                gateway.terminate()
-                try:
-                    gateway.wait(timeout=8)
-                except subprocess.TimeoutExpired:
-                    gateway.kill()
-                    gateway.wait()
-                log.close()
-                receipt["gateway_exit_code"] = gateway.returncode
-                receipt["gateway_log_tail"] = (workspace / "gateway.log").read_text()[-5000:]
-            output.write_text(json.dumps(receipt, ensure_ascii=False, indent=2))
-            output.chmod(0o600)
-            print(json.dumps({k: v for k, v in receipt.items()
-                              if k not in {"requests", "gateway_log_tail", "stderr", "result"}}, ensure_ascii=False))
+            cleanup_error = None
+            try:
+                resources.close()
+            except Exception as exc:
+                cleanup_error = exc
+                receipt["status"] = "error"
+                receipt["cleanup_error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                if gateway is not None:
+                    receipt["gateway_exit_code"] = gateway.returncode
+                    receipt["gateway_log_tail"] = (workspace / "gateway.log").read_text()[-5000:]
+                output.write_text(json.dumps(receipt, ensure_ascii=False, indent=2))
+                output.chmod(0o600)
+                print(json.dumps({k: v for k, v in receipt.items()
+                                  if k not in {"requests", "gateway_log_tail", "stderr", "result"}}, ensure_ascii=False))
+            if cleanup_error is not None:
+                raise RuntimeError("原生验收隔离资源清理失败") from cleanup_error
         return receipt
 
 

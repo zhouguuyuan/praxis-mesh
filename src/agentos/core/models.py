@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 RunStatus = Literal["pending", "running", "succeeded", "failed", "blocked", "cancelled", "unknown"]
 TERMINAL_RUN = frozenset({"succeeded", "failed", "blocked", "cancelled", "unknown"})
-TERMINAL_TASK = frozenset({"succeeded", "failed", "cancelled"})
+TERMINAL_TASK = frozenset({"succeeded", "done", "failed", "cancelled"})
 
 
 @dataclass(frozen=True)
@@ -18,9 +18,14 @@ class Capability:
 class Agent:
     id: str
     runtime: str
-    role: Literal["coordinator", "worker"] = "worker"
-    model_requirement: str | None = None
-    capabilities: tuple[Capability, ...] = ()
+    organization_id: str
+    workspace_id: str
+    model: str | None = None
+    lifecycle: str = "alive"
+    work_status: str = "idle"
+    heartbeat_at: float = 0
+    incarnation: int = 1
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,9 @@ class Task:
     status: str
     created_at: float
     updated_at: float
+    owner_role_id: str | None = None
+    priority: int = 0
+    progress: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

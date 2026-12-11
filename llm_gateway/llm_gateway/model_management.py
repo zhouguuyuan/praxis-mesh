@@ -925,8 +925,12 @@ class ModelCandidateStore:
                     _fail(404, f"模型不存在：{provider}/{model}")
                 try:
                     spec = _parse_provider(provider, spec_raw)
-                except (ConfigError, KeyError, TypeError, ValueError) as exc:
-                    _fail(422, f"provider {provider} 的配置无效：{exc}")
+                except (ConfigError, KeyError, TypeError, ValueError, OverflowError):
+                    # 与独立 loader 一样只回白名单消息，异常可能带候选中的敏感值。
+                    raise ModelConfigError(
+                        422,
+                        f"provider {provider} 的配置无效；请检查模型、用量及数值字段后重试",
+                    ) from None
                 if outbound_for(spec, PROTOCOL_ANTHROPIC) is None:
                     _fail(
                         422,

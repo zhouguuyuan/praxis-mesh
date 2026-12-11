@@ -82,6 +82,31 @@ test('语义区划与静态结构分层，模型依赖不冒充静态关系',asy
   await expect(page.getByRole('table')).not.toContainText('服务能力');
 });
 
+test('单区域图在桌面切换手机后完整适配画布',async({page},testInfo)=>{
+  const singleMap={...projectMap,physical:{...projectMap.physical,regions:[{...projectMap.physical.regions[0],dependencies:[]}]}};
+  await fixture(page,singleMap);
+  await page.setViewportSize({width:1440,height:950});
+  await page.goto('/');
+  await page.getByRole('button',{name:'项目认知',exact:true}).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(async()=>{
+    const graph=await page.getByLabel('项目区域静态依赖关系图').boundingBox();
+    const node=await page.locator('.react-flow__node').boundingBox();
+    if(!graph||!node)return {graph,node};
+    return node.x>=graph.x&&node.x+node.width<=graph.x+graph.width ? 'contained' : {graph,node};
+  }).toBe('contained');
+  await page.screenshot({path:testInfo.outputPath('single-region-phone.png'),fullPage:true});
+  singleMap.physical.regions.push(...['tests','newer'].map((path,index)=>({...singleMap.physical.regions[0],id:`added-${index}`,path})));
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await expect.poll(async()=>{
+    const graph=await page.getByLabel('项目区域静态依赖关系图').boundingBox();
+    const nodes=await page.locator('.react-flow__node').evaluateAll(elements=>elements.map(element=>{const bounds=element.getBoundingClientRect();return {left:bounds.left,right:bounds.right};}));
+    return !!graph&&nodes.every(node=>node.left>=graph.x&&node.right<=graph.x+graph.width);
+  }).toBe(true);
+});
+
 test('等待验收任务由逐项证据声明完成，不凭原生退出自动完成',async({page})=>{
   await fixture(page);
   let status='awaiting_acceptance';

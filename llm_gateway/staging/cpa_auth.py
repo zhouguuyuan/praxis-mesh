@@ -136,8 +136,9 @@ def codex_access_snapshot(
     """Return a read-only whitelist snapshot of a Codex OAuth payload.
 
     The access token must still be valid for at least ``minimum_validity_s``
-    seconds.  A missing expiry is never treated as unlimited validity.  No
-    refresh is attempted and no credential-bearing field is copied.
+    seconds.  A missing expiry is never treated as unlimited validity.
+    不刷新 token，不复制 refresh token 或其他白名单外字段；
+    返回的 access token 仍是敏感数据。
     """
 
     if not isinstance(raw, Mapping):
@@ -241,7 +242,7 @@ def _parse_expiry(value) -> float:
     if type(value) is bool:
         raise ValueError("expired must be parseable")
     if isinstance(value, (int, float)):
-        return float(value)
+        return _finite_number(value, "expired")
     if not isinstance(value, str) or not value.strip():
         raise ValueError("expired must be parseable")
     text = value.strip()
@@ -259,7 +260,11 @@ def _parse_expiry(value) -> float:
 def _finite_number(value, name: str) -> float:
     if type(value) is bool or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number")
-    number = float(value)
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        # 与非有限数值一样走调用方已有的无效快照出口，不回显原值。
+        raise ValueError(f"{name} must be finite") from None
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite")
     return number

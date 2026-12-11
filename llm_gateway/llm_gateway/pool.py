@@ -126,6 +126,7 @@ def load_accounts(path: str | Path) -> list[PoolAccount]:
 
     out: list[PoolAccount] = []
     seen: set[str] = set()
+    active_keys: dict[str, str] = {}
     for idx, item in enumerate(entries):
         if not isinstance(item, dict):
             raise PoolError(f"{p}: accounts[{idx}] 必须是 object")
@@ -142,6 +143,15 @@ def load_accounts(path: str | Path) -> list[PoolAccount]:
             # 且看板上看不出是两个人。这是必须硬拦的。
             raise PoolError(f"{p}: slug 重复 {slug!r} —— id 与 cache_domain 都会撞在一起")
         seen.add(slug)
+        if item.get("status") == ACTIVE:
+            # 不同 slug 不能把同一有效凭据变成两份容量；历史非 active 记录保留。
+            normalized_key = key.strip()
+            if normalized_key in active_keys:
+                raise PoolError(
+                    f"{p}: active 账号 {active_keys[normalized_key]!r} 与 {slug!r} 使用重复凭据；"
+                    "不能将同一凭据计为两份账号容量"
+                )
+            active_keys[normalized_key] = slug
         try:
             expires_at = parse_moment(item.get("expires_at"))
         except ValueError as exc:

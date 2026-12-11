@@ -69,7 +69,7 @@ CPA v8.0.57 **直接连接既有 mock 端口**。成功路径由 `mock_upstream`
 4. **Landlock**：父进程先查询 ABI，再用独立、单线程的 Python child 执行 `prctl(NO_NEW_PRIVS)` → `landlock_create_ruleset` → 只放行配置中 mock 端点（`llm_gateway.mock_upstream` 的既有 loopback 端口，CPA 直连该端口）TCP 端口的 `CONNECT_TCP` → `landlock_restrict_self` → `execve(binary)`。ABI < 4、syscall 失败或规则安装失败都会明确报错，**不会静默放宽**。未使用 root、netns、全局防火墙。
    - 只声明 **TCP connect** 约束；不声称拦截 UDP/DNS，也不声称文件系统沙箱。
    - mock 配置是 literal loopback 且 `--local-model`，正常后台外网入口被关闭。
-5. **进程生命周期**：启动后做有界的 TCP ready / 进程退出 / 错误日志检查；失败与正常结束都会 `terminate` + 有界 `wait`，必要时 `kill`，只针对自己启动的 PID。绝不按端口或进程名杀其他服务。
+5. **进程生命周期**：两个子进程均以独立 session 启动；正常／异常退出时回收各自整组，组长已退出也不跳过同组后代。TERM 等待 5 秒，必要时 KILL 后再有界确认 2 秒；权限不明或回收未完成明确失败，不吞超时。某组清理失败仍尝试其他自有进程与日志读者，保留私有运行目录，不删除可能仍在写入的状态。冒烟的四项结果即使通过，收尾异常仍使整体 `ok=false` 且退出非零，已完成逐项结果保留。绝不按端口或进程名杀其他服务；不覆盖主动脱离 session 的后代，不构成 OS 沙箱。
 6. **日志与响应有界**：子进程输出由父进程线程有界落盘（512 KiB，超出继续 drain）；HTTP 响应 2 MiB 上限，SSE 单行 256 KiB 上限。
 
 ## 冒烟判据

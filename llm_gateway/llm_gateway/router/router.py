@@ -467,6 +467,9 @@ class Router:
         for spec, model in cands:
             if not spec.last_resort or spec.id in blocked:
                 continue
+            # 安全网只可略过自己的熔断；不能因存在不可用的免费腿绕过付费准入。
+            if payg_blocked and not (spec.is_free or last_resort_admissible):
+                continue
             ok, why = self._admissible(spec, model, req, now, new_session=True,
                                        ignore_breaker=True)
             if ok:

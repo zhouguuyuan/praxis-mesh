@@ -3,8 +3,9 @@
 设计要点（对应「不要等请求结束再扣额度」）：
     可用 = limit - (已结算 charges + 未过期 open reservations)
 
-reserve 与 settle 分两步，中间那笔钱是**冻结**状态；检查与冻结在同一个
-BEGIN IMMEDIATE 事务里完成，所以并发下不会超卖，也不依赖进程内存。
+reserve 与 settle 分两步，中间那笔钱是**冻结**状态；每次冻结／结算写入
+使用事务。can_reserve 的额度判定由 QuotaManager 单独读取，本类不提供
+跨进程的「检查并冻结」原子准入保证，不能把 SQLite 写入原子性当作不会超卖。
 
 ⚠️ 单文件 SQLite 允许多进程读写；check_same_thread=False + WAL。
 """
@@ -102,11 +103,30 @@ def _optional_id(value: object, field: str) -> str | None:
     return _validated_id(value, field)
 
 
+def _finite_number(value: object, field: str) -> float:
+    """写事务之前转换数值；避免 NaN→NULL 或溢出留下半完成事务。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} 必须是有限数值") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{field} 必须是有限数值")
+    return number
+
+
 class Ledger:
-    def __init__(self, path: str | Path, default_ttl_s: float = 900.0) -> None:
+    def __init__(
+        self, path: str | Path, default_ttl_s: float = 900.0, *, read_only: bool = False,
+    ) -> None:
         self.path = str(path)
-        self.default_ttl_s = default_ttl_s
+        self.default_ttl_s = _finite_number(default_ttl_s, "default_ttl_s")
         self._lock = threading.Lock()
+        if read_only:
+            if self.path == ":memory:":
+                raise ValueError("只读账本必须是已存在的数据库文件")
+            uri = Path(self.path).expanduser().resolve().as_uri() + "?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            return
         # 默认落点是 ./.llm_gateway/ledger.db，第一次跑时那个目录还不存在。
         # sqlite 不会替你建目录，只会甩一句 "unable to open database file" ——
         # 一句和「额度」毫无关系的错误，足以让首次启动卡住。
@@ -124,7 +144,7 @@ class Ledger:
 
     def purge_expired(self, now: float | None = None) -> int:
         """过期的冻结额度直接释放 —— 否则一次异常退出会永久漏额。"""
-        now = time.time() if now is None else now
+        now = _finite_number(time.time() if now is None else now, "now")
         with self._lock:
             cur = self._conn.execute(
                 "UPDATE reservations SET state='released' "
@@ -139,22 +159,25 @@ class Ledger:
         now: float | None = None,
     ) -> str:
         """冻结额度。调用方须先 can_reserve 判过，但这里的写是原子的。"""
-        now = time.time() if now is None else now
-        ttl = self.default_ttl_s if ttl_s is None else ttl_s
+        now = _finite_number(time.time() if now is None else now, "now")
+        amount = _finite_number(amount, "amount")
+        ttl = _finite_number(self.default_ttl_s if ttl_s is None else ttl_s, "ttl_s")
+        expires_at = _finite_number(now + ttl, "expires_at")
         rid = uuid.uuid4().hex
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             self._conn.execute(
                 "INSERT INTO reservations(id, provider, ts, amount, expires_at, state) "
                 "VALUES(?,?,?,?,?,'open')",
-                (rid, provider, now, float(amount), now + ttl),
+                (rid, provider, now, amount, expires_at),
             )
             self._conn.commit()
         return rid
 
     def settle(self, rid: str, actual: float, now: float | None = None) -> None:
         """结算：冻结转成实际扣费。actual 来自上游 usage，没有就用估计值。"""
-        now = time.time() if now is None else now
+        now = _finite_number(time.time() if now is None else now, "now")
+        actual = _finite_number(actual, "actual")
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             row = self._conn.execute(
@@ -168,7 +191,7 @@ class Ledger:
             )
             self._conn.execute(
                 "INSERT INTO charges(provider, ts, amount) VALUES(?,?,?)",
-                (row[0], now, float(actual)),
+                (row[0], now, actual),
             )
             self._conn.commit()
 
@@ -183,10 +206,12 @@ class Ledger:
 
     def record(self, provider: str, amount: float, now: float | None = None) -> None:
         """直接记一笔已结算消耗（用于外部对账 / 手工回填）。"""
+        now = _finite_number(time.time() if now is None else now, "now")
+        amount = _finite_number(amount, "amount")
         with self._lock:
             self._conn.execute(
                 "INSERT INTO charges(provider, ts, amount) VALUES(?,?,?)",
-                (provider, time.time() if now is None else now, float(amount)),
+                (provider, now, amount),
             )
             self._conn.commit()
 

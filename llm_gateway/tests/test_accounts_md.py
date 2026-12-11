@@ -13,13 +13,13 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
 import pytest
 
 from llm_gateway.accounts_md import (
-    DEFAULT_MD,
     AccountsMdError,
     import_accounts,
     merge_accounts,
@@ -336,14 +336,12 @@ def test_cli_exits_nonzero_when_the_table_is_missing(tmp_path, capsys):
 # --------------------------------------------------------------------------- 真台账
 
 def test_the_real_ledger_is_still_parseable():
-    """台账是人手改的 ⇒ 拿真文件跑一遍，改坏了当场红。
-
-    这份文件在 `.gitignore` 里（明文凭据），别的检出可能没有 ⇒ 缺席时跳过，
-    ⛔ 不把「文件不在」当成通过。
-    """
-    real = Path(DEFAULT_MD).expanduser()
-    if not real.is_file():
-        pytest.skip("没有 GITHUB_ACCOUNTS.md（明文凭据，不入库）")
+    """只消费显式指定的测试台账，不自动探测实例的凭据文件。"""
+    explicit = os.environ.get("GW_TEST_ACCOUNTS_MD")
+    if not explicit:
+        pytest.skip("未显式指定 GW_TEST_ACCOUNTS_MD，不读取实例台账")
+    real = Path(explicit).expanduser()
+    assert real.is_file(), "显式指定的测试台账不存在，不能作为缺省跳过"
 
     r = parse_accounts_md(real.read_text(encoding="utf-8"))
 

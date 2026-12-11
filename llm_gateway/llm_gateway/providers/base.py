@@ -1,8 +1,7 @@
 """Provider 适配器基类。
 
-V1 只做**同协议直通**：Agent 用 Anthropic 格式进来，就只发给 anthropic 适配器的
-provider；用 OpenAI 格式进来，就只发给 openai 系。跨协议转换（Anthropic ↔ OpenAI）
-交给 LiteLLM，不在这一层重造。
+本层只做**同协议直通**；显式启用的跨协议转换由网关 Core IR／codec 承担，
+引擎将转换后的请求交给相应上游适配器，不要求另接 LiteLLM。
 
 适配器只干三件事：换 model、换鉴权、把 usage 解析出来。
 """
@@ -138,9 +137,10 @@ class StreamUsageAccumulator:
         self.adapter = adapter
         self.acc: dict[str, int] = {}
         self._done = False
+        self._invalid_usage = False
 
     def add(self, data: str) -> None:
-        if self._done:
+        if self._done or self._invalid_usage:
             return
         if data.strip() == "[DONE]":
             self._done = True
@@ -149,11 +149,16 @@ class StreamUsageAccumulator:
             obj = json.loads(data)
         except json.JSONDecodeError:
             return
-        self.adapter.merge_stream_usage(obj, self.acc)
+        try:
+            self.adapter.merge_stream_usage(obj, self.acc)
+        except (TypeError, ValueError, OverflowError):
+            # 一部分计数已合并也不能冒充完整实测；后续帧不恢复这份不完整读数。
+            self.acc.clear()
+            self._invalid_usage = True
 
     @property
     def usage(self) -> Usage | None:
-        if not self.acc:
+        if self._invalid_usage or not self.acc:
             return None
         return Usage(
             input_tokens=self.acc.get("input_tokens", 0),
@@ -175,8 +180,10 @@ def _scan_sse_usage(adapter: ProviderAdapter, raw: bytes) -> Usage | None:
 
 def _merge_max(acc: dict[str, int], key: str, value: Any) -> None:
     """流式里同一个字段会反复上报 —— 累计量取 max，增量累加由子类决定。"""
+    if value is None:
+        return
     try:
         v = int(value)
-    except (TypeError, ValueError):
-        return
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("上游用量计数无法解析") from exc
     acc[key] = max(acc.get(key, 0), v)

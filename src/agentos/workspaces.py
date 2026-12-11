@@ -110,7 +110,7 @@ class WorkspaceManager:
                 raise ValueError("仅允许当前空间正在执行的确定性维护 Run 避免自我阻塞，不豁免其他任务")
             exempt = row[0]
         return db.execute("SELECT 1 FROM tasks WHERE workspace_id=? AND id!=? "
-                          "AND status NOT IN ('succeeded','failed','cancelled') LIMIT 1", (workspace_id, exempt)).fetchone() is not None
+                          "AND status NOT IN ('succeeded','done','failed','cancelled') LIMIT 1", (workspace_id, exempt)).fetchone() is not None
 
     def set_status(self, workspace_id: str, status: str) -> Workspace:
         if status not in ("active", "idle", "archived"):

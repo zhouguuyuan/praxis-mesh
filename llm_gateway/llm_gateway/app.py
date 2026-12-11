@@ -444,9 +444,16 @@ def create_app(
             )
         # Gateway.inspect() 使用与准入一致的 chars/4 保守估计；它同时加了
         # max_tokens 的输出预算，这里减掉该预算，只返回输入 token 数。
-        _caps, estimated_total = gw.inspect(body, PROTOCOL_ANTHROPIC)
-        estimated_output = float(body.get("max_tokens") or 1024)
-        input_tokens = max(1, int(round(estimated_total - estimated_output)))
+        try:
+            _caps, estimated_total = gw.inspect(body, PROTOCOL_ANTHROPIC)
+            estimated_output = float(body.get("max_tokens") or 1024)
+            input_tokens = max(1, int(round(estimated_total - estimated_output)))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            # 与生成入口保持一致：输入错误不是网关故障，也不回显原始字段值。
+            return JSONResponse(
+                error_body(PROTOCOL_ANTHROPIC, 400, "invalid_request", "请求字段类型非法"),
+                status_code=400,
+            )
         return {"input_tokens": input_tokens}
 
     @app.post("/v1/chat/completions")

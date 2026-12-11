@@ -222,6 +222,12 @@ def run_external_sub(spec: ExternalSub | None, prompt: str, cwd: str) -> tuple[d
             except ProcessLookupError:
                 pass
             _, stderr = proc.communicate()
+        finally:
+            # 组长退出且管道关闭不证明后代已退出；只回收本调用创建的独占组。
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         result, code, _ = failed("cancelled" if isinstance(exc, KeyboardInterrupt) else "timeout", "外部任务已停止；不会自动重放", 130 if isinstance(exc, KeyboardInterrupt) else 124)
         return {**result, "seatmux_exit_code": proc.returncode}, code, stderr.decode(errors="replace")
     diagnostic = stderr.decode(errors="replace")
@@ -232,7 +238,10 @@ def run_external_sub(spec: ExternalSub | None, prompt: str, cwd: str) -> tuple[d
     except (ValueError, UnicodeDecodeError):
         result, code, _ = failed("invalid_result", "SeatMux未返回有效JSON对象")
         return {**result, "seatmux_exit_code": proc.returncode}, code, diagnostic
-    receipt = {**result, **base, "seatmux_exit_code": proc.returncode}
+    receipt = {
+        **result, **base, "served_model": result.get("served_model"),
+        "seatmux_exit_code": proc.returncode,
+    }
     valid = (
         proc.returncode == 0 and result.get("status") == "success"
         and result.get("agent") == "antigravity" and result.get("model") == MODEL

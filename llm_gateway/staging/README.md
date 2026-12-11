@@ -34,6 +34,50 @@ staging/stage.sh promote --native-messages
 
 此范围还必须通过默认完整池 CLI 文件任务和真实官方子 Agent 的 SeatMux Read→Write→Read 逐字文件闭环。promote 重检同配置、证据内容及绑定，再复用现有 gateway-only 重启和 health；不能混用其他范围、降级批准或付费开关，默认 promote 不消费此范围证据。查看本次 `verify-*.txt`、`.serve.log` 和 `native-messages-*.json` 定位失败；不自动重放任务。配置变化须回到普通发布。Google 绑定恢复或统一依赖发布替代时合并删除该有限模式；同配置发布没有旧源码快照，重启失败不等于已回退代码。
 
+### 原生客户端生命周期
+
+验收器为本次官方 CLI 创建独立 session；正常退出及超时／异常均确认自有组停止，
+复用 wrapper 的有界 TERM→KILL 回收，不清理已有网关或其他任务的进程。
+正常 CLI 退出后若仍有同组后代，回收后仍保留验收失败，不因零退出、文件核验通过而成功。
+文件与搜索收据均要求明确的 `descendants_at_exit=false`；缺失是未知，不能当作已完成回收。
+旧收据不能手工补该字段来复用，须在原有批准与额度范围内重新取得真实运行证据。
+
+超时或清理错误保留真实已知退出码，不把受控终止伪造为 0；失败不自动重放。
+宿主 `CLAUDECODE`／原生权限上下文与既有模型绑定保持原样，不为通过验收删除嵌套保护。
+该管理不覆盖主动新建 session 的后代，也不是 OS 沙箱或整条网关生命周期验收。
+
+离线复验：`python -m pytest -o addopts= -q tests/test_native_client_process_cleanup.py`。
+仅运行本次合成 Python 可执行文件，模型／路由判据由明确替身隔离，验证实际进程、
+合成文件与持久失败，不调用官方 CLI、真实 Provider 或生产服务。
+
+### 验收器自建网关的资源所有权
+
+未传 `--gateway-url` 时，验收器只管理本次新建 session 的隔离网关与私有日志／监听 socket。
+启动失败关闭本次日志和 listener；后续代理构造失败也回收已创建的资源。
+正常／异常出口按同一作用域关闭代理、等待服务线程、回收网关组并关闭日志，不重复清理。
+外部传入的已有网关不在该作用域内，不接管、不停止。
+
+清理失败不能保留 `status=success`：收据记录 `status=error` 与 `cleanup_error`，
+保留真实已知退出码，命令非零失败；文件与搜索的证据消费者也拒绝非 null 的清理错误。
+不自动重跑验收或重启其他服务。离线复验：
+`python -m pytest -o addopts= -q tests/test_native_gateway_cleanup.py`。
+测试使用假进程和真实临时 socket／文件，验证所有权及句柄关闭，不执行 `serve`、真实网关或模型。
+
+### 原生验收的流式证据
+
+文件与 WebSearch 两种闭环都观察实际转发的 SSE：命名 `error` 事件、`type: error`、
+非 null 的 `error` 字段、损坏 JSON 或缺少完整 `message_stop` 均不能验收通过，
+即使 CLI 零退出、文件逐字相同或已看见搜索来源也不能抵消。`stream_errors` 只保存
+稳定错误类别，不保存 SSE 上游错误正文。
+
+每次响应最多观察 2 MiB；超限保留 `sse_observation_limit`，不能拿不完整前缀作完整证据。
+观察失败不改写／截断转发字节，不重放请求，也不把无法验收等同于 CLI 实际失败；
+真实退出码、文件核验和来源消费字段分别保留。
+
+离线复验：`python -m pytest -o addopts= -q tests/test_native_messages_sse_evidence.py`。
+它使用本次临时 loopback 代理、HTTP 上游替身和 CLI 启动替身，验证失败持久化、
+健康正控、原字节透传及错误正文隔离，不执行官方 CLI／真实模型，不构成上述生产验收。
+
 ## WorkBuddy 完整移除的批准范围
 
 ```bash
@@ -85,7 +129,7 @@ staging/stage.sh reset       # 从生产拉一份新的候选（覆盖候选，�
 staging/stage.sh check       # 配置能否加载（不需要 key）
 staging/stage.sh accept      # 确定性验收：路由/额度/E2E（mock 上游，零外网）
 staging/stage.sh verify      # 隔离实例 8010 + 真实最小推理（每条别名一次）
-staging/stage.sh promote     # 门禁通过才覆盖生产并零停机重启
+staging/stage.sh promote     # 门禁通过才覆盖生产并请求网关重启
 ```
 
 `promote` 默认拒绝条件（任一即拒，且**不改生产**）：
@@ -97,6 +141,20 @@ staging/stage.sh promote     # 门禁通过才覆盖生产并零停机重启
 
 若上游存在已测明的降级，但用户明确要求上线，可由 AI 执行
 `staging/stage.sh promote --approved-degraded`。它仍要求当前候选/代码哈希匹配且 `accept` 通过；仅允许 `verify=FAIL`，原失败读数不改写，并自动生成 `staging/results/promotion-<ts>.txt`，记录授权来源、证据路径和最终部署/回滚结果。此模式不把失败伪装成通过；没有 `verify` 结果、哈希不匹配或 `accept` 失败仍然拒绝。
+
+### “同一份代码”的绑定范围
+
+既有 `code_sha256` 同时消费网关包内 Python 文件、`staging/` 顶层 Python／Shell
+脚本（含 `stage.sh`）和 `gw.sh`，按相对路径和实际内容计算；文件链接绑定其目标内容。
+使用固定排序及 NUL 分隔，路径含空白／换行也不会被拆错。
+不递归 `staging/` 的结果、runtime 或下载目录，不读取其中的认证、账本或临时数据。
+新增／删除／修改上述代码会使旧 `accept`／`verify` 失效，须重新运行原有验收流程；
+**不能手工替换旧收据里的摘要**来绕过真实验证。指纹命令失败时在写配置前拒绝晋升，
+即使它曾输出形似合法的摘要也不放行。
+
+这仍是稳定源码快照的内容绑定，不是并发修改隔离、文件系统沙箱或已运行版本证明。
+离线复验：`python -m pytest -o addopts= -q tests/test_staging_code_binding.py`；
+只在临时副本检查旧证据拒绝与健康正控，不运行真实发布或模型。
 
 ## 验收判据
 
@@ -129,8 +187,18 @@ staging/stage.sh promote     # 门禁通过才覆盖生产并零停机重启
 
 - 结果写在 `staging/results/{accept,verify}-<ts>.txt`，首行是 `candidate_sha256`，
   末行是 `RESULT=PASS|FAIL`。`promote` 只认这两样。
-- 每次 `promote` 前把生产配置备份成 `config/providers.live.yaml.bak-<ts>`；
-  `stage.sh rollback` 恢复**最新**备份并零停机重启。
+- `promote` 需要写配置时，先备份为 `config/providers.live.yaml.bak-<ts>`；
+  同配置的纯代码晋升不新增配置备份。`stage.sh rollback` 恢复**最新**备份并请求网关重启。
+- `reset`／`promote` 备份复制失败时拒绝覆盖；写入失败时尝试恢复当次备份并非零退出，
+  不继续请求重启。恢复也失败则明确报告“状态未知”，保留备份和真实残留，人工核对后再操作。
+  这只是异常补偿，不是跨文件事务、掉电恢复或并发写者隔离。
+- 自动／手动回滚必须成功复制才能请求重启；重启失败不能由旧进程的健康 HTTP 200 抵消。
+  降级发布记录区分 `BACKUP_FAILED`、`CONFIG_RESTORED_NO_RESTART`、`ROLLBACK_FAILED`；
+  只有回滚重启及健康检查均成功才记 `ROLLED_BACK`。原发布仍以非零退出，不自动再次发布。
+- 重启命令成功和 `/healthz` 200 不是无损切换、实际加载代码版本或业务任务验收证明。
+  复制／恢复失败时，先核对日志中的原配置、候选及备份，不对未知配置自动重启。
+  离线复验：`python -m pytest -o addopts= -q tests/test_staging_promote.py`；
+  使用临时脚本副本、合成配置和假网关／假 curl，不触及真实服务或发布授权。
 
 ## 生产侧的安全网（已就位，不属于本目录）
 

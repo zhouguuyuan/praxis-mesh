@@ -49,10 +49,14 @@ def parse_groups(
         raise GroupError("groups 必须是 mapping")
     declared = raw
     out: dict[str, GroupSpec] = {}
+    # 仅复用本次解析中已完成的子图；未完成时不记缓存，环检测仍先执行。
+    expanded: dict[str, tuple[tuple[str, str], ...]] = {}
 
     def expand(name: str, stack: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
         if name in stack:
             raise GroupError(f"group {name}: 嵌套成环 {stack + (name,)}")
+        if name in expanded:
+            return expanded[name]
         body = declared.get(name)
         if not isinstance(body, dict):
             raise GroupError(f"group {name}: 必须是 mapping")
@@ -90,7 +94,8 @@ def parse_groups(
             if pair not in seen:
                 seen.add(pair)
                 deduped.append(pair)
-        return tuple(deduped)
+        expanded[name] = tuple(deduped)
+        return expanded[name]
 
     for name in declared:
         body = declared[name]

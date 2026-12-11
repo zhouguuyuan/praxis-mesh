@@ -242,7 +242,7 @@ def make_worker_settings(
 def make_sanitized_env() -> Dict[str, str]:
     """生成子进程隔离环境变量，剥离父会话干扰。"""
     env = temporary_environment(os.environ, prepare=True)
-    env["CLAUDECODE"] = ""
+    # 原生嵌套保护由客户端决定，不能清空 CLAUDECODE 绕过拒绝。
     env["CLAUDE_CODE_CHILD_SESSION"] = ""
     env["CLAUDE_CODE_SESSION_ID"] = ""
     env["CLAUDE_CODE_ENTRYPOINT"] = ""
@@ -1139,9 +1139,10 @@ def _run_streaming_cli(
             # 管道已 EOF；给进程一个有限收尾窗口，绝不无限等待。
             try:
                 proc.wait(timeout=max(0.1, min(5.0, deadline - time.monotonic())))
-                if _TASK_ADMISSION.get() is not None and _process_group_exists(proc.pid):
+                # 进程所有权不依赖可选资源准入；关闭 stdio 的后代也不能遗留。
+                if _process_group_exists(proc.pid):
                     _terminate_process_group(proc)
-                    raise ResourceExecutionError("CLI退出时仍有本任务进程组后代，已清理且不计成功")
+                    raise ResourceExecutionError("CLI退出时仍有本任务进程组后代，已尝试回收且不计成功")
                 _check_task_resources()
             except subprocess.TimeoutExpired:
                 timed_out = True
@@ -1342,10 +1343,12 @@ class AutonomousRunner:
         permission_rules: List[str] = []
         if model_tier == "subordinate":
             tool_names, explicit_permission_rules = _partition_allowed_tools(allowed_tools)
-            tool_names = tool_names or list(SUBORDINATE_ALLOWED_TOOLS)
-            permission_rules = _build_subordinate_permission_rules(
-                self.project_root, spec.owned_files, explicit_permission_rules
-            )
+            if allowed_tools:
+                # 保留旧的“仅权限规则”默认工具语义，但显式空集合不作回退。
+                tool_names = tool_names or list(SUBORDINATE_ALLOWED_TOOLS)
+                permission_rules = _build_subordinate_permission_rules(
+                    self.project_root, spec.owned_files, explicit_permission_rules
+                )
         else:
             tool_names = allowed_tools
 
@@ -1499,8 +1502,10 @@ class AutonomousRunner:
                 cmd.extend(["-p", goal_prompt])
                 if max_turns is not None:
                     cmd.extend(["--max-turns", str(max_turns)])
-                if tool_names:
-                    cmd.extend(["--tools", ",".join(tool_names)])
+                cmd.extend(["--tools", ",".join(tool_names)])
+                if not allowed_tools:
+                    # --tools 只限制内置工具；空集合还须关闭 MCP 工具。
+                    cmd.extend(["--disallowedTools", "mcp__*"])
                 if model_tier == "subordinate" and permission_rules:
                     # 追加显式权限规则；平台/Hook 的 deny 仍优先于 --allowedTools。
                     cmd.extend(["--allowedTools", *permission_rules])

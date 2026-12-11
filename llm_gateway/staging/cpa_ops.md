@@ -124,8 +124,24 @@ python staging/cpa_ops.py serve \
   后最多 60 秒持久化，不需手工 adopt、不因合法新账号停服务。首次合法 bcrypt
   更新或旧 SHA 对齐也可刷新配置 SHA；wrapper 再核对实际 config 文件哈希。
   **checkpoint 失败 ⇒ 停 CPA 并非零退出**，不允许带着丢失的刷新状态继续跑。
-- 停止时只对本 wrapper 自己启动的进程组发 SIGTERM，超时才 SIGKILL；
-  不按端口杀其他服务，不清理未知 runtime 文件。
+- 停止时只对本 wrapper 自己启动的进程组发 SIGTERM，等待整个组消失而非只等组长；
+  超时才 SIGKILL，再有界确认（最多 2 秒）。不按端口杀其他服务，不清理未知 runtime 文件。
+  组长自行退出却仍有同组后代时也执行回收，并将本轮记为失败，不能因组长零退出而成功。
+  状态不可确认或回收未完成返回不可自动重试的 `2`，不写退出 checkpoint、不宣称停止成功；
+  先核对本次自有进程组并排除残留写者，再按原流程启动。
+  已确认回收但本轮存在后代遗留的异常返回 `1`，保留组长真实退出码，不改写成假进程失败码。
+  轮询／checkpoint 错误与受控停止复用同一 finally，不自动重复发送多轮终止信号。
+- wrapper 临时接管的 SIGINT／SIGTERM 处理器在正常出口、启动失败、轮询异常及
+  终止异常时均恢复原值；恢复不吞掉原异常，也不将失败计为成功。
+  离线复验：`python -m pytest -o addopts= -q tests/test_cpa_ops_handlers.py`。
+  该测试在独立 pytest 进程里检查真实处理器，runtime／helper／子进程均为替身，
+  不发送信号、不启动 CPA，不证明真实进程组回收或 systemd 生命周期已经验收。
+- 本地进程组复验：`python -m pytest -o addopts= -q tests/test_cpa_ops_process_cleanup.py`。
+  仅启动隔离的合成 Python 组长／后代，覆盖组长已退出／仍运行、后代响应／忽略 TERM、
+  遗留后代不能成功、未知与未完成回收保持失败。Linux 测试进程临时接收并 waitpid 自己的
+  孤儿后代，finally 杀死／回收本次组并恢复原设置，不留下测试写者或僵尸。
+  它不覆盖后代自行新建 session 逃离进程组、真实 CPA／OAuth 或 systemd 启停，
+  不将进程组管理冒充 OS 沙箱，也不授权按进程名、端口或其他任务的 PID 清理。
 
 该入口由单独的 systemd 服务消费（`MemoryMax=512M`、`TasksMax=64`），
 本仓库不安装单元文件。

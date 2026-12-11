@@ -320,15 +320,20 @@ def _parse_provider(pid: str, raw: dict, default_proxy: str | None = None) -> Pr
     if not isinstance(thinking_echo, bool):
         raise ConfigError(f"provider {pid}: thinking_echo_required 必须是布尔值")
 
-    windows = tuple(
-        WindowSpec(
-            name=str(w["name"]),
-            seconds=int(w["seconds"]),
-            limit=float(w["limit"]),
-            mode=str(w.get("mode") or "rolling"),
+    try:
+        windows = tuple(
+            WindowSpec(
+                name=str(w["name"]),
+                seconds=int(w["seconds"]),
+                limit=float(w["limit"]),
+                mode=str(w.get("mode") or "rolling"),
+            )
+            for w in (raw.get("windows") or [])
         )
-        for w in (raw.get("windows") or [])
-    )
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ConfigError(
+            f"provider {pid}: windows 必须声明 name、有限正数 seconds 和 limit"
+        ) from exc
 
     meter_raw = raw.get("meter") or {}
     meter = MeterSpec(
@@ -740,9 +745,27 @@ def _parse_control(raw: object) -> ControlConfig:
     if unknown:
         raise ConfigError(f"control.payg: 未知键 {unknown}；可用 {sorted(_PAYG_KEYS)}")
 
+    try:
+        payg = PaygLimits(
+            daily_soft_limit_usd=_opt_float(payg_raw.get("daily_soft_limit_usd")),
+            daily_hard_limit_usd=_opt_float(payg_raw.get("daily_hard_limit_usd")),
+            mode=str(payg_raw.get("mode") or base.payg.mode),
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ConfigError("control.payg: 消费上限必须是有限非负数或 null") from exc
+
+    def finite_num(key: str, value: object) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ConfigError(f"control.{key}: 必须是有限数值") from exc
+        if not isfinite(number):
+            raise ConfigError(f"control.{key}: 必须是有限数值")
+        return number
+
     def num(key: str, default: float) -> float:
         v = raw.get(key, default)
-        return default if v is None else float(v)
+        return default if v is None else finite_num(key, v)
 
     # A YAML boolean is not a duration: false must not silently disable dwell.
     dwell_raw = raw.get("recovery_min_dwell_s", base.recovery_min_dwell_s)
@@ -766,7 +789,8 @@ def _parse_control(raw: object) -> ControlConfig:
         tick_s=num("tick_s", base.tick_s),
         forecast_horizon_s=num("forecast_horizon_s", base.forecast_horizon_s),
         expiry_warn_s=(
-            tuple(sorted(float(x) for x in tiers)) if tiers else base.expiry_warn_s
+            tuple(sorted(finite_num("expiry_warn_s", x) for x in tiers))
+            if tiers else base.expiry_warn_s
         ),
         activation_quantum=num("activation_quantum", base.activation_quantum),
         fragment_floor=num("fragment_floor", base.fragment_floor),
@@ -777,17 +801,15 @@ def _parse_control(raw: object) -> ControlConfig:
         recovery_check_interval_s=num(
             "recovery_check_interval_s", base.recovery_check_interval_s
         ),
-        payg=PaygLimits(
-            daily_soft_limit_usd=_opt_float(payg_raw.get("daily_soft_limit_usd")),
-            daily_hard_limit_usd=_opt_float(payg_raw.get("daily_hard_limit_usd")),
-            mode=str(payg_raw.get("mode") or base.payg.mode),
-        ),
+        payg=payg,
         notify_desktop=bool(raw.get("notify_desktop", base.notify_desktop)),
         notify_telegram=bool(raw.get("notify_telegram", base.notify_telegram)),
         telegram_token_env=str(raw.get("telegram_token_env", base.telegram_token_env)),
         telegram_chat_id_env=str(raw.get("telegram_chat_id_env", base.telegram_chat_id_env)),
         notify_proxy=raw.get("notify_proxy", base.notify_proxy),
     )
+    if control.tick_s <= 0:
+        raise ConfigError("control.tick_s: 必须是有限正数秒，不能关闭巡检等待")
     if control.recover_headroom < control.drain_headroom:
         raise ConfigError(
             f"control: recover_headroom={control.recover_headroom} < "

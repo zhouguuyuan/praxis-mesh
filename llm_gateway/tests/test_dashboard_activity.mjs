@@ -280,8 +280,98 @@ for (const oldStatus of [200, 500]) {
   });
 }
 
+for (const [state, label] of [
+  ['preferred', 'Sticky 保持中'],
+  ['degraded', '降级粘滞'],
+  ['reselect', '等待重新选路'],
+  [undefined, '绑定状态未知'],
+  ['<img src=x onerror=alert(1)>', '绑定状态未知'],
+]) {
+  test(`会话绑定显示后端真实状态 ${state}`, async () => {
+    const app = boot({ health: {
+      sessions: [{ session_id: 'synthetic', provider: 'p', model: 'm',
+        cache_domain: 'domain', age_s: 1, routing_state: state }],
+      breakers: {}, stats: { active: [], recent: [] },
+    } });
+    await flush();
+    const html = app.elements.get('session-table-body').innerHTML;
+    assert.ok(html.includes(label));
+    if (state !== 'preferred') assert.ok(!html.includes('Sticky 保持中'));
+    assert.ok(!html.includes('<img'));
+  });
+}
+
+test('健康读取失败后旧绑定和熔断不能继续显示为当前健康', async () => {
+  let failed = false;
+  const app = boot({ healthHandler: () => response(failed ? 503 : 200, {
+    sessions: [{ session_id: 'old-session', provider: 'p', model: 'm', routing_state: 'preferred' }],
+    breakers: { p: { state: 'CLOSED', consecutive_failures: 0 } },
+    stats: { active: [], recent: [] },
+  }) });
+  await flush();
+  assert.ok(app.elements.get('session-table-body').innerHTML.includes('old-session'));
+  assert.ok(app.elements.get('breaker-table-body').innerHTML.includes('健康可用'));
+  failed = true;
+  await app.load();
+  assert.ok(app.elements.get('session-table-body').innerHTML.includes('未知'));
+  assert.ok(!app.elements.get('session-table-body').innerHTML.includes('old-session'));
+  assert.ok(app.elements.get('breaker-table-body').innerHTML.includes('未知'));
+  assert.ok(!app.elements.get('breaker-table-body').innerHTML.includes('健康可用'));
+  failed = false;
+  await app.load();
+  assert.ok(app.elements.get('session-table-body').innerHTML.includes('old-session'));
+});
+
+for (const failure of ['http', 'network', 'pending']) {
+  test(`健康接口 ${failure} 不阻断独立配额读取`, async () => {
+    let finishHealth;
+    const app = boot({
+      healthHandler: () => {
+        if (failure === 'network') throw new Error('synthetic network error');
+        if (failure === 'pending') return new Promise(resolve => { finishHealth = resolve; });
+        return response(503, {});
+      },
+      quotaHandler: () => response(200, { providers: {
+        'quota-independent': { billing: 'plan', metered: false, windows: [] },
+      }, account_pools: {} }),
+    });
+    await flush();
+    assert.ok(app.elements.get('quota-cards').innerHTML.includes('quota-independent'));
+    assert.equal(app.fetchCalls.filter(call => call.url === '/admin/quota').length, 1);
+    if (finishHealth) {
+      finishHealth(response(200, { sessions: [], breakers: {}, stats: { active: [], recent: [] } }));
+      await flush();
+    }
+  });
+}
+
+for (const oldStatus of [200, 503]) {
+  test(`旧配额响应 ${oldStatus} 不能覆盖新配额`, async () => {
+    let finishOld;
+    let calls = 0;
+    const app = boot({
+      health: { sessions: [], breakers: {}, stats: { active: [], recent: [] } },
+      quotaHandler: () => {
+        calls += 1;
+        if (calls === 1) return new Promise(resolve => { finishOld = resolve; });
+        return response(200, { providers: { 'new-quota': { metered: false, windows: [] } } });
+      },
+    });
+    await flush();
+    await app.load();
+    assert.ok(app.elements.get('quota-cards').innerHTML.includes('new-quota'));
+    finishOld(response(oldStatus, { providers: { 'old-quota': { metered: false, windows: [] } } }));
+    await flush();
+    assert.ok(app.elements.get('quota-cards').innerHTML.includes('new-quota'));
+    assert.ok(!app.elements.get('quota-cards').innerHTML.includes('old-quota'));
+  });
+}
+
 test("health expiry shows last read time and fresh poll restores idle", async () => {
-  const app = boot({ health: { stats: { active: [], recent: [] } } });
+  const app = boot({ health: {
+    sessions: [{ session_id: 'fresh-session', provider: 'p', model: 'm', routing_state: 'preferred' }],
+    breakers: { p: { state: 'CLOSED' } }, stats: { active: [], recent: [] },
+  } });
   await flush();
   const tick = app.intervals.find(item => item.ms === 1000);
   assert.ok(tick);
@@ -291,6 +381,9 @@ test("health expiry shows last read time and fresh poll restores idle", async ()
   tick.fn();
   assert.ok(app.currentModels.innerText.includes("已过期"));
   assert.ok(app.elements.get("sys-status-text").innerText.includes("上次读取"));
+  assert.ok(app.elements.get('session-table-body').innerHTML.includes('未知'));
+  assert.ok(!app.elements.get('session-table-body').innerHTML.includes('fresh-session'));
+  assert.ok(app.elements.get('breaker-table-body').innerHTML.includes('未知'));
   await app.load();
   tick.fn();
   assert.ok(app.currentModels.innerText.includes("空闲"));

@@ -1,6 +1,6 @@
-# AgentOS development
+# PraxisMesh development
 
-This checkout is the canonical AgentOS source repository. GitHub is the upstream; user installations, including `~/.claude/AgentOS`, are deployment instances, never source authorities.
+This checkout is the canonical PraxisMesh source repository. The `agentos` Python package, distribution name, legacy CLI and data paths remain compatibility interfaces. GitHub is the upstream; user installations, including `~/.claude/AgentOS`, are deployment instances, never source authorities.
 
 ## Scope and boundaries
 

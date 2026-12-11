@@ -1,7 +1,6 @@
-"""派发与角色边界回归：只用注入执行器，不运行 CLI、不读取真实模型配置。"""
+"""原生权限与可选发现回归：只用注入执行器，不读取真实模型配置。"""
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 import sys
@@ -10,7 +9,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from AgentOS.coop import runner, subordinate
-from AgentOS.integrations.claude_code import hierarchy_guard as guard
 from AgentOS.integrations.claude_code import user_host_runtime
 
 
@@ -30,9 +28,14 @@ def test_platform_denial_is_failure_without_retry_or_parent_verification(tmp_pat
         verification_calls.append(True)
         return True, "不应执行"
 
+    def fixture_settings(model, path, *args, **kwargs):
+        # 满足当前配置 producer 的落盘契约，不读取真实模型配置。
+        Path(path).write_text(json.dumps({"env": {}}), encoding="utf-8")
+        return path
+
     # 不读取父会话的凭据或配置；不会启动任何真实子进程。
     monkeypatch.setattr(runner, "make_sanitized_env", lambda: {})
-    monkeypatch.setattr(runner, "make_worker_settings", lambda model, path, *args, **kwargs: path)
+    monkeypatch.setattr(runner, "make_worker_settings", fixture_settings)
     monkeypatch.setattr(runner.subprocess, "Popen", lambda *args, **kwargs: pytest.fail("不得启动命令"))
     spec = subordinate.build_task_spec(
         task="一个轻量子任务", owned=["a.py"], verify="fixture-verification",
@@ -58,38 +61,20 @@ def test_platform_denial_is_failure_without_retry_or_parent_verification(tmp_pat
     assert len(receipt["attempts"]) == 1
 
 
-@pytest.mark.parametrize("role,expected", [(guard.ROLE_SUPER, "deny"), (guard.ROLE_SUB, "allow")])
-def test_small_source_change_has_no_super_exemption(role, expected):
-    decision = guard.evaluate_tool({
-        "tool_name": "Edit", "tool_input": {
-            "file_path": "AgentOS/example.py", "old_string": "1", "new_string": "2",
-        },
-    }, role)
-    assert decision.decision == expected
-
-
-@pytest.mark.parametrize("role", [guard.ROLE_SUB, guard.ROLE_SUPER])
-def test_hook_read_allow_never_overrides_platform_permission(role, monkeypatch, capsys):
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"tool_name": "Read", "tool_input": {}})))
-    monkeypatch.setattr(guard, "resolve_role", lambda *args: guard.RoleResolution(role, "夹具角色，非身份认证"))
-    assert guard.main(["--project-root", "."]) == 0
-    assert capsys.readouterr().out == ""
-
-
-def test_missing_role_evidence_is_not_replaced_by_self_report():
-    resolution = guard.resolve_role({"role": "sub", "model": "fixture-model"})
-    assert resolution.role == guard.ROLE_UNKNOWN
-    decision = guard.evaluate_tool({
-        "tool_name": "Write", "tool_input": {"file_path": "a.py", "content": "x"},
-    }, resolution)
-    assert decision.decision == "unknown"
-
-
-def test_discovery_context_allows_single_child_but_does_not_claim_trusted_binding():
-    text = user_host_runtime._context_text({
+@pytest.mark.parametrize("role", ["super", "sub", "unknown"])
+def test_discovery_context_keeps_native_authority_independent_of_role_labels(role):
+    binding = {
         "home": "/fixture/host", "name": "fixture-project",
-        "project_root": "/fixture/project", "state_root": "/fixture/state", "config_dir": "/fixture/config",
-    })
-    for expected in ("仅一个 Sub 子任务", "小改不豁免", "前置任务实际 DONE", "独占路径重叠不得并发",
-                     "PLANNED 不等于已派发或成功", "平台拒绝后停止", "不等于可信角色绑定"):
+        "project_root": "/fixture/project", "state_root": "/fixture/state",
+        "config_dir": "/fixture/config",
+    }
+    text = user_host_runtime._context_text(binding)
+    assert user_host_runtime._context_text({**binding, "role": role}) == text
+    for expected in (
+        "可选项目发现，不接管生命周期", "原生协作", "任意会话都可按需协调",
+        "消息仅用于协作，不授予业务执行权", "不同任务片仍不得读取私有上下文",
+        "权限、额度与业务门禁遵循平台原生流程",
+    ):
         assert expected in text
+    for retired in ("仅一个 Sub 子任务", "小改不豁免", "前置任务实际 DONE", "可信角色绑定"):
+        assert retired not in text

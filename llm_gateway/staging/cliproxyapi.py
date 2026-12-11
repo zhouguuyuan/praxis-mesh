@@ -8,7 +8,7 @@
   · 子进程环境用白名单重建，不继承 PGSTORE/GITSTORE/OBJECTSTORE/代理/插件变量。
   · Linux Landlock 只限制 TCP connect，且只放行 mock 端口；不声称拦截 UDP/DNS。
     ABI 查询或规则安装失败时明确报错，绝不静默放宽。
-  · 只终止自己启动的 PID，不碰 8000/8080/8317 上的其他服务。
+  · 只回收自己以独立 session 启动的进程组，不碰既有服务；回收不明时报错。
 
 用法：
     .venv/bin/python -B staging/cliproxyapi.py smoke \
@@ -25,6 +25,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -413,19 +414,37 @@ def _wait_ready(proc: subprocess.Popen, port: int, timeout: float,
 
 
 def _stop(proc: subprocess.Popen | None, name: str) -> None:
-    """只 terminate 自己启动的 PID；绝不按端口/进程名杀别的服务。"""
+    """回收本次独立 session 的整组；不按端口或进程名查杀。"""
     if proc is None:
         return
-    if proc.poll() is None:
-        proc.terminate()
+
+    def group_exists() -> bool:
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    # 保持本隔离工具只依赖标准库，不引入生产 wrapper 的 YAML／配置模块。
+    # 与受管 wrapper 一样，poll 回收组长，但成功还须确认同组后代全部退出。
+    try:
+        if proc.poll() is not None and not group_exists():
+            return
+        for sig, timeout in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 2.0)):
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
                 pass
+            deadline = time.monotonic() + timeout
+            while True:
+                if proc.poll() is not None and not group_exists():
+                    return
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+    except OSError:
+        raise IsolationError(f"{name} 自有进程组状态未知；保留运行目录，检查进程权限") from None
+    raise IsolationError(f"{name} 自有进程组回收未完成；保留运行目录，确认进程后再重试")
 
 
 @dataclass
@@ -533,10 +552,12 @@ def run_isolated(*, binary: str | os.PathLike[str] = DEFAULT_BINARY,
         )
         yield stack
     finally:
-        _stop(cpa_proc, "CPA")
-        _stop(mock_proc, "mock 上游")
-        for reader in readers:
-            reader.join()
+        # 即使某一组回收失败，也尝试其他自有资源；失败时不删除运行目录。
+        with contextlib.ExitStack() as cleanup:
+            for reader in readers:
+                cleanup.callback(reader.join)
+            cleanup.callback(_stop, mock_proc, "mock 上游")
+            cleanup.callback(_stop, cpa_proc, "CPA")
         if runtime is not None and not keep_runtime:
             shutil.rmtree(runtime, ignore_errors=True)
 
@@ -827,6 +848,7 @@ def smoke(output: Path | None = None, *, binary: str = str(DEFAULT_BINARY),
             if not evidence["ok"]:
                 evidence["cpa_log_tail"] = stack.log_tail()
     except Exception as exc:
+        evidence["ok"] = False
         evidence["error"] = f"{type(exc).__name__}: {exc}"
     _write_evidence(output, evidence)
     return 0 if evidence.get("ok") else 1

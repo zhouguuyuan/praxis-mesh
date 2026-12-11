@@ -97,7 +97,7 @@ req7  paid_backup   payg-fallback              这一发先撞上 plan_b 的 429
 ⚠️ 别名有多长，**尝试预算**就得多长：`engine.handle` 的预算原来是 3，而聚合别名
 展开后是 4 条腿 ⇒ 前 3 条各失败一次就把预算吃光，**兜底那一格一次都没被调用过**，
 请求以 500/502 结束而账上还有一条能用的路（负控实测：预算 3 → 500 且 provider 头为空；
-预算 4 → 200 落在 payg）。现在预算是 `min(8, max(max_attempts, 候选数))`。
+预算 4 → 200 落在 payg）。当前实现每轮让每个 provider 至多尝试一次，不再以 8 次截断长链；`max_attempts <= 1` 关闭额外救援轮，但不截断本轮后继。其余配置最多两轮瞬时故障救援，每轮重查准入；鉴权、真实额度与本请求削峰不作为救援重撞对象。
 
 ### 聚合入口：两个别名（2026-10-07）
 
@@ -152,6 +152,11 @@ req7  paid_backup   payg-fallback              这一发先撞上 plan_b 的 429
 - **Antigravity 偶发 OAuth 401**：代理返回精确文本 `Authentication failed. Make sure Antigravity is running with a valid token.` 时，识别为 token refresh 瞬态错误（≤120s cooldown，可切备份腿），不触发 900s 静态凭据 AUTH 熔断，也不发 `auth_failed` 告警。只有精确命中这句才降级；`Invalid or missing API key` 仍是 AUTH，避免把真正的配置错误伪装成容量抖动。
 - `./gw.sh gemini` 只对 `antigravity_gemini`（Gemini 3.8 Flash High）检查生命周期；active 直接切换，短暂 cooldown 仍允许切换，明确耗尽/过期则拒绝并打印原因。
 - 账号级会话粘滞的机制、验证和回滚见 [scripts/affinity-proxy.md](scripts/affinity-proxy.md)；会话身份沿用网关现有规则，首次启用无法恢复之前未记录的账号绑定。
+- 旧可选代理的数值 `remainingFraction` 若非有限数，按未知处理，不夹成满额／零或参与分桶；
+  全部未知时保留原选择器回退，已有绑定及旧版冷却语义不变。源码回归可运行
+  `node --disable-warning=ExperimentalWarning --test tests/test_account_affinity_numeric.mjs tests/test_account_affinity.mjs`
+  （从网关源码目录运行，仅临时 SQLite）。源码修复不会自动更新已构建或运行的代理，
+  重建／部署仍遵守上述原流程及独立上线授权。
 
 另：`gw.sh` 里所有本机探活都带 `--noproxy '*'` —— 环境变量指向的 Clash 收到指向自己 loopback 的请求会回 502，否则会把能用的通道读成坏的。
 
@@ -261,7 +266,13 @@ Claude Code 的接入**不走**任何第三方管理器，用本仓根目录的�
 haiku 走 `cc`（deepseek 快腿，小活别占 plan 额度）、其余走 `smart-cc`。~~
 2026-11-12 订正：正常 `on` 管理 13 个 env 键：端点、四角色映射及名称、fresh Sub 模型及强制开关、
 大小写 `NO_PROXY`。`switch new/old` 若已经在健康的目标网关，只刷新客户端绑定，不重复重启服务、
-同步账本或重写单元；配置写入失败返回非零，不报告成功。Sonnet/Opus/Fable 走 `agentos-superior`；
+同步账本或重写单元；配置写入失败返回非零，不报告成功。
+
+跨目录账本同步使用 SQLite 在线备份，不手工复制 WAL／SHM；覆盖前保存含已提交 WAL 内容的目标一致性备份 `ledger.db.bak-*`（新备份权限 `0600`）。数据库打开／备份失败或备份锁等待超时返回切换错误码 `5`，不继续变更服务或客户端设置；无来源账本、源目标同一本账明确跳过。备份操作的 BUSY 重试有 30 秒进度检查时限，不无限等待。此处是单个快照复制，不是两本账的合并，也不包含快照之后的新增写入；不能据此宣称活跃写入期间的切换无损。
+
+服务单元备份失败返回 `6`，不写新单元；探活失败仅使用本次成功保存的单元备份，不误用旧尝试的残留文件。写回文件及发出重启请求不证明恢复健康，未验证时明确报告，不承诺原子回退或零 502。`switch new/old` 仍是需要单独授权的实例操作，不是源码验证步骤；本地回归不会执行真实切换。
+
+Sonnet/Opus/Fable 走 `agentos-superior`；
 Haiku 与 `CLAUDE_CODE_SUBAGENT_MODEL` 指向完整 `agentos-subordinate`。原生 Agent / Workflow
 的 Messages 请求由异构入口按 canonical 顺序执行：Hydrogen 通过 SeatMux 的官方 ACP 会话连接，
 客户端工具经 MCP 中继返回 `tool_use`，仍由调用方原生权限系统执行并交回 `tool_result`。
@@ -440,8 +451,10 @@ luna 变成快的 Go）。想让 cc 回到 deepseek 直连，把 `smart-cc` 换�
 ⚠️ **跑之前先确认自己不在网关上**（`gw status` 会直接告诉你 CC 现在指着哪）——
 在网关上做这次置换，就是拿自己的通话线路施工。顺序是「先离开网关，再迁账本」。
 
-验收判据是「并完之后**从任一条腿读出来**的用量 == 两条腿原先之和」（命令自己会逐主体打印
-`✅ <账号>: 账本 X == Σ腿 …`）—— ⛔ 不是「总额不变」：`UPDATE` 一个文本列保住
+`migrate-ledger --dry-run` 使用 SQLite `mode=ro` 读取已有账本，不创建目录／数据库、升级 schema 或切换 journal mode；正常迁移仍先做一致性备份，命令各返回路径关闭连接。只读账本缺失时失败，不偷偷创建空库；SQLite 原生只读连接拒绝写入。
+
+验收判据是「并完之后**从任一条腿读出来**的用量 == 目标主体原有用量 + 待迁各腿原有用量」，包括未过期冻结（命令逐主体打印
+`✅ <账号>: 账本 X == 原主体 Y + Σ腿 …`）—— ⛔ 不是「总额不变」：`UPDATE` 一个文本列保住
 `SUM(amount)` 是恒真的，那种核对什么也没验。回退 = **恢复迁移前的备份**（路径在输出里），
 ⛔ 不是把命令反着跑（合并之后分不回哪条腿花了多少）。
 
@@ -606,6 +619,8 @@ pool:
 ⛔ 不静默退回模板渠道 —— 那等于拿一个池子不知道的账号去答题，
 **答对了，但记在别人账上**。
 
+同一把去除首尾空白后的凭据不能出现在两个不同 slug 的 `active` 登记中，否则拒绝加载，错误只指出冲突 slug、不输出 key。非 active 历史记录继续保留，加载器不修改账号文件；请通过原账号生产者解决登记冲突，不复制凭据来扩大容量。不同 key 本身也不证明对应不同真实账号或独立官方额度，实际身份与额度仍以上游事实为准。
+
 池文件里有**明文 key**（按用户要求不加密，网关要直接拿它发请求），保存在 `toolbox/secret/opencodego/accounts.json`，权限 `0600`；其他服务 API key 按服务分别存于 `toolbox/secret/<service>/llm_gateway.env`。格式：
 
 ```json
@@ -654,7 +669,7 @@ python -m llm_gateway.cli import-accounts --dry-run  # 只算不写
   **2026-11-10 修复**：CPA 探测按已声明账号发送 `prefix/model`，公开模型名不变；
   一个账号失败后在同一总期限内尝试其余已声明账号，JSON 保留 `account_attempts`。
   单次输出预算为 1024，复用底层 IR/codec 验证可见文本；HTTP 200 但只有 thinking
-  或非模型响应不算通过。任一渠道失败时，普通/JSON 输出都返回非零退出码。
+  或非模型响应不算通过。有效正文的可选 usage 若有计数转换错误，只报告“费用未知”，不丢掉整批诊断、不按零实测，也不为此再探其他账号；缺失 usage 的原有未知语义保留。探测成功仅指本次物理请求有有效正文，不证明完整用量、真实业务成果或原生权限状态。任一渠道失败时，普通/JSON 输出都返回非零退出码。
   例如 `python -m llm_gateway.cli probe --config config/providers.live.yaml --provider antigravity_gemini --timeout 30 --json`。
   `probe` 直接验证物理渠道，不证明生产 breaker 已放行或原生 worker 已执行；后两者分别看
   `/admin/lifecycle` 与执行收据。它不修改生产路由或清除冷却；账号服务停用/风控须按上游原始原因处理，不盲目换号。
@@ -733,10 +748,32 @@ curl -s -X POST localhost:8000/admin/quota/refresh   # 立即同步账号 + 重�
   `/admin/cpa-accounts` 或 `cpa-accounts list --live` 核对，不把「候选通过」误读成
   「运行池里只有候选声明的那几个账号」。
 - 改 YAML/overlay 后需重启网关（运行中进程不热加载配置）；镜像本身在运行中自动更新。
+- 镜像缓存创建／写入失败会记录错误类型与权限／空间检查提示，不中断本轮内存镜像更新
+  或旧额度读数失效；同步 `ok(N)` 不证明缓存已持久化，重启可能使用旧缓存或无缓存。
+  原缓存保留，只清理本次未完成临时文件。手工 overlay 的写入失败仍报错，不假称保存成功。
+  故障隔离可用 `python -m pytest tests/test_cpa_cache_failure.py tests/test_cpa_accounts.py`
+  在网关源码目录复验；两文件只使用临时材料／替身。
 
 ---
 
 ## 决策顺序（固定，且每步都能说出理由）
+
+`/admin/health` 的 `sessions` 与 `active_cache_domains` 共用路由查询的绑定 TTL：
+读取快照或活跃域时回收过期内存项，不续期、不重置降级驻留／恢复检查时钟，
+尚未过期的失败绑定保留 `reselect` 状态。恰好达到 TTL 仍有效，超过才失效；
+这是绑定状态，不是正在执行任务数或真实上游缓存存活证明。浏览器按 `routing_state`
+区分首选粘滞、降级粘滞、等待重选及未知，不把失效绑定画成健康保持。
+健康读取失败或超过 15 秒未取得新读数时，活动／近期调用／绑定／熔断视图明确转为未知；
+新鲜健康响应恢复展示。配额接口独立读取，健康接口的失败或等待不阻断配额更新，
+旧响应也不能覆盖更新的读数。可用
+`node --test tests/test_dashboard_activity.mjs tests/test_dashboard_accounts.mjs tests/test_dashboard_controls.mjs`
+在网关源码目录复验真实页面脚本的消费逻辑。没有新增后台清理线程，
+也不承诺在没有任何查询时自动回收。回滚仅恢复源码，不改运行配置或持久账号绑定库。
+可从网关源码目录复验（合成时钟、临时账本，不启动服务或模型）：
+
+```bash
+python -m pytest tests/test_affinity_expiry.py tests/test_affinity_scope.py tests/test_failover_binding.py
+```
 
 ```
 1. 粘滞   同 session 已绑定且健康 → 直接用它，不算别人的分
@@ -803,6 +840,13 @@ usage:
 - 读数**过期**（默认 30 分钟）只标 `stale`，数值与准入照旧；**完全没有读数**时
   记 `official_unavailable`，此时 `headroom = 1.0` 是「**不约束**」的意思，
   ⛔ 不是「额度满」——真耗尽由上游 429/402 兜住。
+  这包括注册后的初始空占位及清空读数后重新注册：`official_percent=null`、
+  `confidence=0`，不能当官方实测 0%；真实零读数仍为 `official_api`。
+  看板只有全部配置窗口都有有效读数时才显示整体余量；部分窗口未知时摘要明确标为未知、
+  不绘制确定余量条，逐窗已知值仍保留，不改变后端准入策略。前端可用
+  `node --test tests/test_dashboard_accounts.mjs tests/test_dashboard_activity.mjs` 复验。
+  `python -m pytest tests/test_official_initialization.py tests/test_official.py tests/test_quota.py`
+  可在网关源码目录复验初始化／HTTP 消费与准入回归，仅使用临时配置和合成读数。
 - 采集跑在网关进程内的后台任务里（默认 5 分钟一轮，`/v1/usage` **不耗额度**），
   按**账号**去重（一个账号两条协议腿共用一份额度，只问一次）。
   手工仪器：`python -m llm_gateway.cli quota-refresh` 打官方 percent 与本地折算的**对照表**。
@@ -832,7 +876,9 @@ EXPIRED / EXHAUSTED / COOLDOWN，两条判据分开：
 Telegram 会把用量摘要发到第三方，且**必须显式配 `notify_proxy`**（本机直连不通，
 靠环境变量碰运气不算配置）。事件严重级别四档（INFO/NOTICE/WARNING/CRITICAL），
 下游只收 >= `min_level` 的；`POOL_CAPACITY_LOW` / `LAST_PROVIDER` / 进入 PAYG
-都是高优先级。PAYG 另有软/硬日限（`control.payg`），硬限到了直接拒，不静默烧钱。
+都是高优先级。PAYG 另有软／硬日限（`control.payg`）：只有显式 `mode: cost_first` 才按硬上限拒绝新消费；默认 `availability_first` 只告警，不能把配置了金额误认为已开启硬闸。
+
+`notify-send` 非零退出会记录到 `notifier_errors`，已有 `notify-test` 命令也返回失败；没有桌面命令仍按不可用跳过。Telegram 的请求构造／传输异常只保留错误类型，HTTP 错误另保留状态码，不将可能含 token 或代理凭据的原异常文本写入日志／状态。失败不阻断其他通知通道，也不自动重试。`emit=True` 只表示未被去重挡掉并进入投递流程，不证明收件人已收到；桌面进程零退出、HTTP 请求正常结束也不等于用户实际看到了通知。排查使用错误类型／HTTP 状态码和显式启用后的 `notify-test`，不要为诊断打印带 token 的 URL。回滚恢复 `events.py`，不更改通知开关、代理或凭据。
 
 **③ 量化调度**（`policy.py`，Quantized Sticky Failover）。这一块解决的是
 「剩得多」≠「值得切过去」：周还剩 30% 但 5h 只剩 8% 的渠道，账面上有 30%，
@@ -891,8 +937,53 @@ curl localhost:8000/admin/models   # 别名 → 候选渠道/模型/能力
 ## 验证
 
 ```bash
-python -m pytest tests/ -q          # 225 项（2026-10-09 实测）：账本/窗口/路由/配置/出站头/账号池导入/控制面/量化调度/官方额度 单测 + 真起进程的 E2E
+# 从网关源码目录执行；其他测试也按相关范围分批，每批至多三个文件。
+python -m pytest tests/test_count_tokens.py tests/test_gateway_translation.py -q
+python -m pytest tests/test_payg_limits.py tests/test_window_spec.py -q
+python -m pytest tests/test_ledger_numeric.py tests/test_quota.py -q
+python -m pytest tests/test_pool.py tests/test_accounts_md.py -q
+python -m pytest tests/test_native_sub_cleanup.py tests/test_sub_executor.py tests/test_sub_pool.py -q
+python -m pytest tests/test_payg_session_limit.py tests/test_lifecycle.py tests/test_transient_payg_safety.py -q
+python -m pytest tests/test_openai_cache_accounting.py tests/test_stream_usage_memory.py tests/test_codec_openai.py -q
+python -m pytest tests/test_invalid_native_usage.py tests/test_stream_usage_memory.py tests/test_openai_cache_accounting.py -q
+python -m pytest tests/test_usage_statistics.py tests/test_invalid_native_usage.py tests/test_active_models.py -q
+python -m pytest tests/test_official_numeric.py tests/test_official.py tests/test_config.py -q
+python -m pytest tests/test_quota_header_numeric.py tests/test_cliproxy_numeric_isolation.py tests/test_quota.py -q
+python -m pytest tests/test_cliproxy_quota.py -q
+python -m pytest tests/test_notifier_failures.py tests/test_events.py tests/test_control.py -q
+python -m pytest tests/test_control_numeric.py tests/test_config.py tests/test_control.py -q
+python -m pytest tests/test_invalid_ir_usage.py tests/test_codec_anthropic.py tests/test_codec_openai.py -q
+python -m pytest tests/test_group_expansion_reuse.py tests/test_groups.py tests/test_config.py -q
+python -m pytest tests/test_switcher_ledger_safety.py tests/test_switcher_state_safety.py tests/test_cpa_ops.py -k switcher -q
+python -m pytest tests/test_ledger_migration_cli.py tests/test_ledger_numeric.py tests/test_quota.py -q
+python -m pytest tests/test_probe_invalid_usage.py tests/test_cli_probe.py -q
 ```
+
+路由组的共享子组在单次配置解析中复用已完成的展开结果，不按每条引用路径递归重算；成员顺序、首次出现去重及环／非法引用检查保留。结果不跨次加载缓存，重新加载会重新解析，旧配置结果不被原地改写。回归使用深度 4／7 的有界图核对实际校验次数，不作为生产延迟或收益基准；回滚恢复 `core/groups.py`。
+
+控制面的数值配置和 `expiry_warn_s` 各档必须有限，转换失败返回带 `control.<字段>` 上下文的 `ConfigError`。`tick_s` 必须为正数，避免无等待巡检或等待溢出；`null` 标量仍使用默认值，`recovery_min_dwell_s=0`／`recovery_check_interval_s=0` 的既有回切语义保留。这里只约束配置加载入口，不改变刷新／回切策略，也不更新 live 配置；回滚恢复 `config.py` 源码。
+
+`count_tokens` 只做本地输入 token 近似预估，不调用模型，也不等于官方 tokenizer 或计费 usage；字段转换错误返回协议形状的 HTTP 400，不冒充网关故障。接口与协议转换两文件使用隔离 ASGI／MockTransport 回归，不启动周期额度刷新；其他端到端网络行为由真实 HTTP 测试另行覆盖。
+
+`NativeAgentExecutor` 在正常退出后也检查并尝试回收本次自有进程组；发现遗留后代时返回 `process_group_remained`，不计成功。权限拒绝仍优先返回 `permission_denied`，真实 `native_exit_code` 与 `descendants_at_exit` 保留。进程回归使用本地合成 CLI，覆盖关闭 stdio、忽略 TERM 的后代；不启动官方 CLI 或模型，也不证明生产生效。回滚恢复此执行器源码，不修改池或权限。
+
+账号池与台账测试默认只用临时合成材料，不读取实例的默认明文台账。可选解析检查只消费显式指定的 `GW_TEST_ACCOUNTS_MD` 路径；未指定时跳过，显式指定但文件不存在时失败。该入口不验证账号、凭据有效性或真实额度，也不授权将私有材料用于其他任务。
+
+配置的额度窗口 `seconds`／`limit` 必须是有限正数；`control.payg.daily_soft_limit_usd`／`daily_hard_limit_usd` 只能是有限非负数或 `null`，`NaN`／无穷值／负数在加载时返回配置错误。`null` 保留未设上限的含义；`cost_first` 下硬上限 `0` 会阻止新消费，到达正数硬上限也会阻止；既有 PAYG 粘滞会话的下一请求同样检查硬上限，不取消已在途请求或释放其冻结。非流式 thinking-only 响应已结算后，提高输出预算前也重查钱闸；达到上限返回 `429/payg_hard_limit`，不再重试或换目标重放，首笔实际消耗保留。检查基于已结算及未过期冻结，不保证在途实际用量绝不超过预估。默认 `availability_first` 仍按原契约只告警，软上限不变成硬上限。这些验证不修改运行实例、预算配置或付费授权，回滚时恢复源码／候选文件，不将非法数值当作关闭钱闸的开关。
+
+OpenAI-compatible 用量解析在流式及 IR 路径也识别 `prompt_cache_hit_tokens`，与非流式沿用同一优先／标准字段回退规则；缓存读取不能再次按普通输入全价计入。合成四路径测试核对实际临时账本结算及直通字节保留，不作为真实费用或节省收益证明。
+
+原生直通的计数转换异常按 Unknown 处理：持久请求记录 `usage=null`／`usage_known=false`，沿用估计结算，不因用量元数据出错重放生成。流式读数一旦有转换错误，本次部分计数不能作为完整实测；原始回复字节不重写。测试使用合法 JSON 内的非法计数，不代表任意坏 JSON 或自定义整流解析器的兼容性已获验证。
+
+显式 `translate: true` 的跨协议路径也按同一结算原则处理计数转换错误：两个 codec 输出无效读数标记，IR Collector 清掉不完整计数并在本次保持 `saw_usage=false`，有效正文继续转换，持久记录 Unknown 并沿用估计结算。缺失与实测零仍不同，错误前后的合法片段不能冒充完整实测，不因计数错误重放生成。已有协议帧的数值字段／占位值不等于账本的完整实测，已发出的流帧无法回撤；完整性应看持久记录的 `usage_known`。回归覆盖两方向、流式／非流式的 Gateway→临时账本，不自动开启翻译或部署实例；回滚恢复 `core/ir.py` 与两个 codec。
+
+`/admin/health` 的 `stats.by_provider` 保留原 token 小计，另提供 `usage_known_requests`／`usage_unknown_requests` 和 `usage_complete`；小计及缓存命中率只覆盖已知用量请求，混合样本不能冒充完整覆盖。无有效输入分母时 `cache_hit_ratio=null`；实测有输入但没有缓存命中仍为数值 0。`stats.recent[].usage_known` 与持久流水一致，`amount` 仍保留原来的实测／估计结算语义，不表示所有费用均已实测。
+
+官方配额百分比／剩余比例的非有限值归无读数，不钳制成满额或耗尽；坏响应不覆盖或续期上次真实观测，有效辅助字段的回退保留。共享到期时间解析只接受有限 epoch 或合法 ISO，`NaN`／无穷值不能充当“永不到期”开关；未设置、零和有限负 epoch 保持原义。这些检查不改变现有刷新／过期读数准入策略。
+
+响应头中的非有限限额／剩余量只丢弃对应 bucket，不影响其他有效读数；非有限重试／reset 时长归 Unknown，有效限额仍保留。非法用量头可回退其他有效头，真实零用量不当缺失。CPA 单账号剩余比例的超大整数归该账号采集错误，不中断后继健康账号，也不标记凭据被停用；沿用既有三主机有界顺序，不增加重试。回归仅使用合成响应／MockTransport，不查询真实账号或额度；回滚恢复 `quota/collectors.py`／`quota/cliproxy.py` 源码，不修改运行实例。
+
+账本的新写入在开启事务前校验金额、时刻和 TTL 的有限性，并检查到期时刻相加溢出；非法默认 TTL 不创建目录或数据库。拒绝后原冻结保持不变，连接仍可正常结算。有限负 TTL／epoch、零用量及手工对账调整保持原语义，不自动修改历史记录；`test_ledger_numeric.py` 只操作临时 SQLite。
 
 E2E 起的是**真的 HTTP 进程**而不是内存 mock —— 「首包之前能不能切」「429 头怎么
 解析」「SSE 里的 usage 有没有被结算」这几类问题，只有真打网络才暴露。
@@ -978,6 +1069,10 @@ change 处理，不复制一份前端实现，也不依赖浏览器或 npm 包�
   校验通过才原子替换候选；客户端必须回传 GET 得到的 revision（CAS），旧 revision
   返回 409，失败时原候选保持不变。`cpa_antigravity` 的「一个 provider 恰好一个
   model」约束不会被绕过，会返回带下一步说明的 422。
+  模型池编辑的 provider 预校验同样不返回异常原文；坏计数或转换溢出为带检查提示的
+  422，不回显误填的配置值，不改候选、运行配置或 revision。可用
+  `python -m pytest tests/test_model_pool_error_privacy.py tests/test_model_pools.py`
+  复验两个角色入口及候选编辑回归（只使用临时配置和 ASGI）。
 
 测试：
 `python -m pytest tests/test_model_management.py`（临时假配置，不碰真实候选/生产）
@@ -1011,7 +1106,8 @@ change 处理，不复制一份前端实现，也不依赖浏览器或 npm 包�
   `staging/stage.sh check → accept → verify → promote` 后才改变承重。
 - **路由边界**：原生 `agentos-subordinate` 和 CLI 完整任务都按 canonical 顺序评估目标，
   SeatMux 目标不再被 HTTP projection 跳过；工具往返期间固定同一目标与会话。
-  只有已证明原生任务未开始且官方配额为新鲜零余额时才允许顺延，未知/刷新失败不等于耗尽。
+  仅在可证明任务尚未启动且目标不可用时允许顺延；判据与错误留痕见前文 `gw.sh sub` 完整任务说明，
+  未知／刷新失败不等于额度耗尽，不能仅凭只读快照跳过目标。
   单目标 HTTP alias 与 `--model <target-id>` 仅用于明确固定目标，不用于绕开完整池；
   不从 alias 推断实际账号，执行后失败、权限拒绝或超时不跨目标重放。
   以下 HTTP provider 内部恢复策略保持原样：原本首选上的健康会话保持粘滞，人工重排不强制搬家；

@@ -91,8 +91,9 @@ def verify(force: bool) -> dict:
                 "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1" if force else "0",
             }
             (config / "settings.json").write_text(json.dumps({"env": model_env}))
+            # 隔离模型绑定不等于绕过宿主嵌套保护；原生 CLI 可据此拒绝启动。
             env = {k: v for k, v in os.environ.items()
-                   if not k.startswith(("ANTHROPIC_", "CLAUDE", "OMC_"))
+                   if (k == "CLAUDECODE" or not k.startswith(("ANTHROPIC_", "CLAUDE", "OMC_")))
                    and k.lower() not in ("http_proxy", "https_proxy", "all_proxy")}
             env.update(model_env, HOME=temp, CLAUDE_CONFIG_DIR=str(config),
                        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",

@@ -28,6 +28,46 @@ def memory(tmp_path):
         yield engine, store
 
 
+@pytest.mark.parametrize("target", ["workspace", "task", "session"])
+def test_memory_mutations_emit_scoped_metadata_without_content(memory, target):
+    engine, store = memory
+    scope = engine.scope_for_run("run-task-a")
+    row = engine.write(scope, "private content sentinel", source="private source sentinel", target=target)
+    engine.update(scope, row["id"], content="updated private sentinel")
+    engine.invalidate(scope, row["id"])
+    task_id = None if target == "workspace" else "task-a"
+    events = store.events("workspace-a", task_id=task_id)
+    assert [event["kind"] for event in events] == ["memory.written", "memory.updated", "memory.invalidated"]
+    assert all(event["payload"]["id"] == row["id"] for event in events)
+    assert "private content sentinel" not in json.dumps(events)
+    assert "updated private sentinel" not in json.dumps(events)
+    assert "private source sentinel" not in json.dumps(events)
+    if task_id is not None:
+        assert store.events("workspace-a") == []
+        assert store.events("workspace-a", task_id="task-b") == []
+
+
+@pytest.mark.parametrize("operation", ["update", "invalidate"])
+def test_memory_mutation_and_event_are_one_transaction(memory, monkeypatch, operation):
+    engine, store = memory
+    scope = engine.workspace_scope("workspace-a")
+    row = engine.write(scope, "original searchable knowledge", source="fixture")
+
+    def interrupt(db, kind, **options):
+        raise RuntimeError("synthetic event storage failure")
+
+    monkeypatch.setattr(store, "emit", interrupt)
+    with pytest.raises(RuntimeError):
+        if operation == "update":
+            engine.update(scope, row["id"], content="replacement unique marker")
+        else:
+            engine.invalidate(scope, row["id"])
+    assert engine.get(scope, row["id"])["content"] == "original searchable knowledge"
+    assert engine.search(scope, "original")[0]["id"] == row["id"]
+    assert engine.search(scope, "replacement") == []
+    assert [event["kind"] for event in store.events("workspace-a")] == ["memory.written"]
+
+
 def test_global_workspace_task_and_session_visibility(memory):
     engine, _ = memory
     own = engine.scope_for_run("run-task-a")

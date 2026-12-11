@@ -12,8 +12,8 @@
 #   ./stage.sh verify [--cpa-manifest PATH]
 #                          隔离实例 127.0.0.1:8010 + 真实最小推理（每条别名 1 次）；
 #                          给 --cpa-manifest 时追加 CPA 逐腿证据并绑定 manifest
-#   ./stage.sh promote [--approved-degraded]  验收通过，或明确授权降级上线后，覆盖生产并零停机重启
-#   ./stage.sh rollback    恢复最近一次生产备份并零停机重启
+#   ./stage.sh promote [--approved-degraded]  验收通过，或明确授权降级上线后，覆盖生产并网关重启
+#   ./stage.sh rollback    恢复最近一次生产备份并网关重启
 #
 # 隔离边界（见 README.md）：候选配置独立、端口 8010、账本 staging/ledger.db。
 # ⛔ 本脚本**不会**在 verify/accept 期间碰生产服务；只有 promote/rollback 会重启它。
@@ -41,7 +41,19 @@ sha()  { sha256sum "$1" | cut -d' ' -f1; }
 # 代码也要绑进证据：`promote` 只认「同一个候选配置 + 同一份代码」下测出来的结论。
 # 只看配置哈希的话，改完代码再 promote 会带上**旧代码**的验收结果。
 code_sha() {
-  ( cd "$REPO" && find llm_gateway -name '*.py' -type f | sort | xargs sha256sum       | sha256sum | cut -d' ' -f1 )
+  (
+    set -o pipefail
+    cd "$REPO" || exit 1
+    export LC_ALL=C
+    # 绑定实际执行的第一方入口；不递归 staging 的结果、runtime 或下载树。
+    # NUL 分隔保留空白/换行文件名；文件链接按实际目标内容绑定。
+    {
+      find llm_gateway -name '*.py' \( -type f -o -type l \) -print0 || exit 1
+      find staging -maxdepth 1 \( -name '*.py' -o -name '*.sh' \) \
+        \( -type f -o -type l \) -print0 || exit 1
+      printf 'gw.sh\0'
+    } | sort -z | xargs -0 -r sha256sum --zero -- | sha256sum | cut -d' ' -f1
+  )
 }
 ts()   { date +%Y%m%d-%H%M%S; }
 latest() { ls -1 "$RESDIR"/$1-*.txt 2>/dev/null | sort | tail -1; }
@@ -97,13 +109,24 @@ cmd_status() {
 }
 
 cmd_reset() {
-  mkdir -p "$RESDIR"
-  local stamp; stamp="$(ts)"
+  mkdir -p "$RESDIR" || return 4
+  local stamp backup=""; stamp="$(ts)"
   if [ -f "$CAND" ]; then
-    cp -p "$CAND" "$CAND.bak-$stamp"
-    say "候选已备份：$CAND.bak-$stamp"
+    backup="$CAND.bak-$stamp"
+    if ! cp -p "$CAND" "$backup"; then
+      warn "⛔ 候选备份失败；未覆盖候选，检查权限与磁盘后再操作"; return 4
+    fi
+    say "候选已备份：$backup"
   fi
-  cp -p "$LIVE" "$CAND"
+  if ! cp -p "$LIVE" "$CAND"; then
+    warn "⛔ 候选写入失败；不计为 reset 成功"
+    if [ -n "$backup" ] && cp -p "$backup" "$CAND"; then
+      warn "   已恢复原候选；备份保留于 $backup"
+    else
+      warn "   ⛔ 候选恢复失败或无旧备份，状态未知；检查候选与备份后再操作"
+    fi
+    return 4
+  fi
   say "候选 = 生产（sha=$(sha "$CAND")）"
 }
 
@@ -501,9 +524,12 @@ gate_ok() {
   local allow_degraded="${1:-0}" external_sub="${2:-0}" unified_migration="${3:-0}" workbuddy_removal="${4:-0}" native_messages="${5:-0}"
   local -a binding_args=() task_args=()
   need_cand || return 2
-  # 候选与生产一致时仍允许晋升：那是**纯代码变更**，晋升动作 = 零停机重启。
+  # 候选与生产一致时仍允许晋升：那是**纯代码变更**，晋升动作 = 网关重启。
   # 仍然要求证据存在且与当前代码/配置同版本（下面的哈希检查）。
-  local cur code; cur="$(sha "$CAND")"; code="$(code_sha)"
+  local cur code
+  if ! cur="$(sha "$CAND")" || ! code="$(code_sha)"; then
+    warn "⛔ 配置或代码指纹计算失败；保留原配置，修复文件与哈希工具后重新验收"; return 3
+  fi
   local kind f cand_sha res
   for kind in accept verify; do
     f="$(latest "$kind")"
@@ -699,17 +725,31 @@ cmd_promote() {
 
   local backup
   if cmp -s "$CAND" "$LIVE"; then
-    say "① 候选与生产一致 ⇒ 保留配置，只做零停机重启"
+    say "① 候选与生产一致 ⇒ 保留配置，只做网关重启"
   else
     backup="$LIVE.bak-$(ts)"
-    cp -p "$LIVE" "$backup"
+    if ! cp -p "$LIVE" "$backup"; then
+      warn "⛔ 生产配置备份失败；未写生产、未请求重启，检查权限与磁盘后再操作"
+      if [ -n "${receipt:-}" ]; then printf 'RESULT=BACKUP_FAILED\n' >> "$receipt"; fi
+      return 4
+    fi
     say "① 备份生产配置 → $backup"
-    cp "$CAND" "$LIVE"
+    if ! cp "$CAND" "$LIVE"; then
+      warn "⛔ 生产配置写入失败；尝试恢复当次备份，不请求重启"
+      if cp -p "$backup" "$LIVE"; then
+        warn "   已恢复原配置；本次发布失败，未请求重启"
+        if [ -n "${receipt:-}" ]; then printf 'RESULT=CONFIG_RESTORED_NO_RESTART\n' >> "$receipt"; fi
+      else
+        warn "   ⛔ 生产配置恢复失败，状态未知；未请求重启，核对 $backup 与 $LIVE 后再操作"
+        if [ -n "${receipt:-}" ]; then printf 'RESULT=ROLLBACK_FAILED\n' >> "$receipt"; fi
+      fi
+      return 4
+    fi
     say "② 写入生产配置（sha=$(sha "$LIVE")）"
   fi
   if "$REPO/gw.sh" restart --gateway-only >/tmp/stage_promote.$$ 2>&1 && \
      curl --noproxy '*' -sf --max-time 3 -o /dev/null "http://127.0.0.1:8000/healthz"; then
-    say "③ 零停机重启完成；/healthz 200 ✅（代码已生效）"
+    say "③ 网关重启命令成功；/healthz 200（不代表无损切换、代码版本或任务验收）"
     if [ -n "${receipt:-}" ]; then
       printf 'RESULT=DEPLOYED_APPROVED_DEGRADED\n' >> "$receipt"
       say "降级上线记录：$receipt"
@@ -719,11 +759,19 @@ cmd_promote() {
   fi
   warn "⛔ 重启或健康检查失败 —— 自动回滚${backup:+到 $backup}"
   cat /tmp/stage_promote.$$ >&2; rm -f /tmp/stage_promote.$$
-  [ -n "${backup:-}" ] && cp -p "$backup" "$LIVE"
-  "$REPO/gw.sh" restart --gateway-only >/dev/null 2>&1
-  curl --noproxy '*' -sf --max-time 3 -o /dev/null "http://127.0.0.1:8000/healthz" \
-    && warn "   已回滚且服务恢复" || warn "   ⛔ 回滚后仍不健康：看 ./gw.sh log"
-  if [ -n "${receipt:-}" ]; then printf 'RESULT=ROLLED_BACK\n' >> "$receipt"; fi
+  if [ -n "${backup:-}" ] && ! cp -p "$backup" "$LIVE"; then
+    warn "   ⛔ 生产配置恢复失败，状态未知；不再次重启，核对 $backup 与 $LIVE 后再操作"
+    if [ -n "${receipt:-}" ]; then printf 'RESULT=ROLLBACK_FAILED\n' >> "$receipt"; fi
+    return 4
+  fi
+  if "$REPO/gw.sh" restart --gateway-only >/dev/null 2>&1 && \
+     curl --noproxy '*' -sf --max-time 3 -o /dev/null "http://127.0.0.1:8000/healthz"; then
+    warn "   回滚重启命令成功且 /healthz 200；业务任务状态仍需独立确认"
+    if [ -n "${receipt:-}" ]; then printf 'RESULT=ROLLED_BACK\n' >> "$receipt"; fi
+  else
+    warn "   ⛔ 回滚重启或健康检查失败，服务状态未知：看 ./gw.sh log"
+    if [ -n "${receipt:-}" ]; then printf 'RESULT=ROLLBACK_FAILED\n' >> "$receipt"; fi
+  fi
   return 4
 }
 
@@ -731,9 +779,13 @@ cmd_rollback() {
   local backup
   backup="$(ls -1 "$LIVE".bak-* 2>/dev/null | sort | tail -1)"
   [ -n "$backup" ] || { warn "⛔ 没有生产配置备份"; return 2; }
-  cp -p "$backup" "$LIVE"
+  if ! cp -p "$backup" "$LIVE"; then
+    warn "⛔ 生产配置恢复失败，状态未知；未请求重启，核对 $backup 与 $LIVE 后再操作"; return 4
+  fi
   say "已恢复 $backup → $LIVE"
-  "$REPO/gw.sh" restart --gateway-only >/dev/null 2>&1
+  if ! "$REPO/gw.sh" restart --gateway-only >/dev/null 2>&1; then
+    warn "⛔ 回滚重启命令失败，服务状态未知：看 ./gw.sh log"; return 3
+  fi
   curl --noproxy '*' -sf --max-time 3 -o /dev/null "http://127.0.0.1:8000/healthz" \
     && say "/healthz 200 ✅" || { warn "⛔ /healthz 不通"; return 3; }
 }

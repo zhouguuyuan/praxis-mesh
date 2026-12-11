@@ -1,15 +1,9 @@
-"""AgentOS 与 Toolbox 双网关一键切换与安全回滚控制器。
+"""显式网关切换与客户端模型偏好映射；不会在导入时操作运行实例。
 
-支持：
-  - switch new: 一键安全切入新网关 (crypto-quant/AgentOS/llm_gateway) 并将 Claude Code 主会话设为 agentos-superior
-  - switch old: 一键安全回滚老网关 (toolbox/llm_gateway) 并恢复 Claude Code 聚合配置
-  - switch status: 实时检查当前生效网关、systemd 单元、socket 状态、健康度与 Claude Code 模型角色分配
-
-安全保障：
-  - 依赖 systemd socket 激活机制，端口 8000 保持监听，连接排队不丢弃 (零 502)
-  - 预检机制：切换前核验目标网关依赖、配置语法及无退休/无效模型
-  - 账本继承：切换时对齐并同步 SQLite WAL 账本数据，确保额度与扣费记忆不丢失
-  - 自动回滚：若新网关启动或探活异常，自动触发原子回退，恢复原单元与配置，杜绝系统崩溃
+new / old 改动部署实例，必须由获授权的调用方显式执行；status 读取状态。
+预检复用目标实例的配置检查，账本通过 SQLite 一致性备份同步，失败不继续切换。
+探活失败只尝试写回本次保存的服务单元并请求重启，不证明恢复健康、零 502 或
+完整事务回退。模型标签是资源偏好，不授予或收回原生工具权限。
 """
 from __future__ import annotations
 
@@ -23,6 +17,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
@@ -128,43 +123,44 @@ def preflight_check(gateway_dir: str) -> Tuple[bool, str]:
     return True, "预检通过"
 
 
-def sync_ledger(src_dir: str, dst_dir: str) -> None:
-    """原子同步 SQLite 账本，保留额度与用量记忆。"""
+def sync_ledger(src_dir: str, dst_dir: str) -> bool:
+    """以 SQLite 一致性快照同步；失败抛出，未同步返回 False。"""
     src_db = os.path.join(src_dir, ".llm_gateway/ledger.db")
     dst_ledger_dir = os.path.join(dst_dir, ".llm_gateway")
     dst_db = os.path.join(dst_ledger_dir, "ledger.db")
 
     if not os.path.isfile(src_db):
-        return
+        return False
+    if os.path.exists(dst_db) and os.path.samefile(src_db, dst_db):
+        return False
 
-    os.makedirs(dst_ledger_dir, exist_ok=True)
+    deadline = time.monotonic() + 30.0
 
-    # 尝试 WAL checkpoint 刷盘
-    try:
-        conn = sqlite3.connect(src_db)
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.close()
-    except Exception:
-        pass
+    def progress(status: int, remaining: int, total: int) -> None:
+        # backup 的 BUSY 重试不受 connect(timeout) 限制，必须有本次操作的时限。
+        if status != sqlite3.SQLITE_DONE and time.monotonic() >= deadline:
+            raise TimeoutError("账本备份等待超过 30 秒，停止切换")
 
-    # 备份目标既有数据库
-    ts = int(time.time())
-    if os.path.isfile(dst_db):
-        backup_db = f"{dst_db}.bak-{ts}"
-        try:
-            shutil.copy2(dst_db, backup_db)
-        except Exception:
-            pass
-
-    # 复制主库与 WAL/SHM 文件
-    for suffix in ("", "-wal", "-shm"):
-        s_file = f"{src_db}{suffix}"
-        d_file = f"{dst_db}{suffix}"
-        if os.path.isfile(s_file):
+    source_uri = Path(src_db).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(source_uri, uri=True)) as source:
+        os.makedirs(dst_ledger_dir, mode=0o700, exist_ok=True)
+        if os.path.isfile(dst_db):
+            backup_db = Path(f"{dst_db}.bak-{time.time_ns()}")
+            backup_db.touch(mode=0o600, exist_ok=False)
             try:
-                shutil.copy2(s_file, d_file)
-            except Exception:
-                pass
+                target_uri = Path(dst_db).resolve().as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(target_uri, uri=True)) as previous:
+                    with closing(sqlite3.connect(backup_db)) as backup:
+                        previous.backup(backup, pages=256, progress=progress, sleep=0.05)
+            except (OSError, sqlite3.Error):
+                backup_db.unlink()
+                raise
+            _say(f"   目标账本备份: {backup_db}")
+
+        # 不复制 WAL/SHM，不强制来源 checkpoint；SQLite 自行维护目标事务及日志。
+        with closing(sqlite3.connect(dst_db)) as target:
+            source.backup(target, pages=256, progress=progress, sleep=0.05)
+    return True
 
 
 def generate_service_unit(gateway_dir: str) -> str:
@@ -217,7 +213,7 @@ def update_claude_settings(mode: str) -> bool:
     no_proxy_str = "127.0.0.1,localhost,::1"
 
     if mode == "new":
-        # 新网关：Super 模型专属绑定架构/Leader/审验，Sub 模型专属执行单点实现与自愈
+        # 新网关的模型资源偏好映射；不改变任一角色的原生工具权限。
         mods = {
             "ANTHROPIC_BASE_URL": GATEWAY_URL,
             "ANTHROPIC_MODEL": "sonnet",
@@ -265,7 +261,7 @@ def update_claude_settings(mode: str) -> bool:
 
 
 def switch_gateway(target_mode: str) -> int:
-    """一键切换到指定网关 ('new' 或 'old')，带完整预检、账本同步与异常自动回滚。"""
+    """显式切换到 new／old；保留预检、账本同步及本次服务单元的回退尝试。"""
     target_mode = target_mode.lower()
     if target_mode not in ("new", "old"):
         _warn(f"未知目标网关模式: {target_mode} (必须是 'new' 或 'old')")
@@ -312,18 +308,28 @@ def switch_gateway(target_mode: str) -> int:
             _say("\n[2/5] 目标账本比来源更新 ⇒ 跳过覆盖（保护生产额度记忆）")
         else:
             _say("\n[2/5] 同步最新账本与配额状态...")
-            sync_ledger(current_dir, target_dir)
-            _say("   ✅ 账本状态对齐完成")
+            try:
+                synced = sync_ledger(current_dir, target_dir)
+            except (OSError, sqlite3.Error) as exc:
+                _warn(f"⛔ 账本同步失败: {type(exc).__name__}: {exc}；未继续变更服务或客户端设置")
+                return 5
+            if synced:
+                _say("   ✅ 账本状态对齐完成")
+            else:
+                _say("   来源无账本或源目标为同一本账，跳过同步")
     else:
         _say("\n[2/5] 无需跨目录账本对齐 (跳过)")
 
     # 3. 备份与更新 systemd 单元
     _say("\n[3/5] 更新 systemd 服务单元 (保持 Socket 激活状态)...")
+    has_service_backup = False
     if os.path.exists(SERVICE_FILE):
         try:
             shutil.copy2(SERVICE_FILE, SERVICE_BACKUP)
-        except Exception as exc:
-            _warn(f"⚠️ 备份当前服务单元失败: {exc}")
+        except OSError as exc:
+            _warn(f"⛔ 备份当前服务单元失败，停止切换: {exc}")
+            return 6
+        has_service_backup = True
 
     new_unit_text = generate_service_unit(target_dir)
     tmp_unit = f"{SERVICE_FILE}.tmp.{os.getpid()}"
@@ -338,13 +344,15 @@ def switch_gateway(target_mode: str) -> int:
     # 4. 健康检查与自动回滚
     _say("\n[4/5] 验证网关健康状态 (最多等待 40 秒)...")
     if not health_check(timeout_s=40.0):
-        _warn("⛔ 网关探活超时！立即触发自动原子回滚，防止系统瘫痪...")
-        if os.path.exists(SERVICE_BACKUP):
+        _warn("⛔ 网关探活超时，检查本次服务单元备份并尝试回退...")
+        if has_service_backup:
             shutil.copy2(SERVICE_BACKUP, SERVICE_FILE)
             subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
             subprocess.run(["systemctl", "--user", "restart", "llm-gateway"], check=True)
-            _warn("   ✅ 原服务单元已回退重载")
-        _warn("❌ 网关切换失败，已安全回退到原状态。查看日志: journalctl --user -u llm-gateway -n 30")
+            _warn("   原服务单元已写回并请求重启；恢复健康未验证")
+        else:
+            _warn("   本次没有服务单元备份，未自动回退；不使用旧尝试的备份")
+        _warn("❌ 网关切换失败，恢复状态未验证。查看日志: journalctl --user -u llm-gateway -n 30")
         return 3
     _say("   ✅ 网关探活通过 (HTTP 200 OK)")
 
@@ -367,9 +375,9 @@ def switch_gateway(target_mode: str) -> int:
 
     _say(f"\n🎉 成功切换至 {target_mode.upper()} 网关！")
     if target_mode == "new":
-        _say("📌 当前架构分工:")
-        _say("   • Super 模型 (主会话): 角色为【架构师 / Leader / 审验师】，强制禁止直接编写具体实现杂活")
-        _say("   • Sub 模型 (Subordinate): 承担单点代码修改、单元测试编写与自治自愈循环")
+        _say("📌 当前模型偏好映射（不改变工具权限）:")
+        _say("   • Super (主会话): 负责理解、协调与整合，也可在原生权限内直接编码")
+        _say("   • Sub: 按已配置资源池承担独立任务；实际模型与执行结果需另行核实")
         _say(f"   • 可视化 Web 看板: {GATEWAY_URL}/dashboard")
     else:
         _say("📌 当前架构: 已回退至 Toolbox 老网关 (smart-cc 聚合)")
@@ -426,9 +434,9 @@ def print_status() -> int:
             print(f"  • Haiku (Sub):    {haiku_m}")
 
             if sonnet_m == "agentos-superior" and haiku_m == "agentos-subordinate":
-                print("  🔒 角色隔离状态:   ✅ 严格强制分工已激活 (Super 模型架构/审验 + Sub 模型实现/单测)")
+                print("  ℹ️ 模型角色偏好:   Super 协调/整合，Sub 独立任务；不构成权限隔离")
             elif sonnet_m == "smart-cc":
-                print("  ℹ️ 角色隔离状态:   老网关 smart-cc 统一模式")
+                print("  ℹ️ 模型映射:       老网关 smart-cc 统一模式")
             else:
                 print(f"  ℹ️ 角色配置:       {sonnet_m}")
         except Exception as e:
@@ -436,6 +444,7 @@ def print_status() -> int:
     else:
         print("  ⚠️ settings.json 文件未找到")
 
+    print("  原生权限:       由客户端原生权限系统决定，配置标签不证明权限或实际执行模型")
     print(f"\n可用操作命令:")
     print(f"  • 切入新网关: ./gw.sh switch new  (或 python scripts/agentos_gw.py switch new)")
     print(f"  • 切回老网关: ./gw.sh switch old  (或 python scripts/agentos_gw.py switch old)")

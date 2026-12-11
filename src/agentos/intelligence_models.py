@@ -339,6 +339,53 @@ async def _invoke(analyzer: Analyzer, request: AnalysisRequest, budget: Semantic
     return {**reply, "callback_invoked": True}
 
 
+def preserve_semantics(project_map: dict, previous: dict | None) -> dict:
+    """静态扫描仅保留输入仍相同的模型认知；不调用 analyzer 或读取源码片段。"""
+    result = deepcopy(project_map)
+    if not previous or previous.get("root") != result.get("root") or previous.get("schema") != SCHEMA:
+        return result
+    prior = previous.get("semantic", {})
+    if "analysis" not in prior:
+        return result
+    regions, files = _validate_map(result)
+    old_regions, old_files = _validate_map(previous)
+    budget = SemanticBudget(**prior["analysis"]["budget"])
+    catalog = {row["id"]: row for row in regions}
+    old_catalog = {row["id"]: row for row in old_regions}
+
+    def inputs(region, members, known):
+        # 比较原／新地图投影而非重造原分析指纹：显式片段不落盘，文件版本未变才保留。
+        return {"request": _sub_request(region, members, known, {}, budget).to_dict(),
+                "all_files": sorted((members[key]["path"], members[key]["revision"])
+                                    for key in region["file_ids"])}
+
+    unchanged = {key for key in catalog.keys() & old_catalog.keys()
+                 if inputs(catalog[key], files, catalog) == inputs(old_catalog[key], old_files, old_catalog)}
+    semantic = result["semantic"]
+    for key in ("model_understanding", "module_summaries", "global_architecture", "areas",
+                "inferred_dependencies", "analysis"):
+        if key in prior:
+            semantic[key] = deepcopy(prior[key])
+    if unchanged != catalog.keys() or unchanged != old_catalog.keys() or result["status"] != previous["status"]:
+        summaries = [row for row in semantic.get("module_summaries", []) if row["region_id"] in unchanged]
+        retained = {row["region_id"] for row in summaries}
+        semantic.update(module_summaries=summaries, global_architecture=None, areas=[], inferred_dependencies=[],
+                        model_understanding="partial" if summaries else "unknown")
+        state = semantic["analysis"]
+        state.update(status="partial" if summaries else "unknown", reused_regions=sorted(retained),
+                     omitted_regions=sorted(catalog.keys() - retained), reused_synthesis=False)
+        if "runtime_runs" in state:
+            state["runtime_runs"] = [row for row in state["runtime_runs"]
+                                     if row.get("tier") == "sub" and row.get("region_id") in retained]
+    semantic["runtime_verified"] = False
+    for region in result["physical"]["regions"]:
+        summary = next((row for row in semantic.get("module_summaries", []) if row["region_id"] == region["id"]), None)
+        if summary:
+            region.update(responsibility=summary["summary"], understanding="model_inferred",
+                          risks=deepcopy(summary["risks"]), risk_assessment="model_inferred_unverified")
+    return result
+
+
 async def analyze_semantics(
     project_map: dict,
     analyzer: Analyzer,

@@ -41,8 +41,8 @@ providers:
         capabilities: [tool_calling, vision, reasoning, long_context]
         context: 200000
 
-  # 兜底必须和它兜的那条路由**同协议** —— 跨协议转换是 LiteLLM 的活，
-  # 网关在路由阶段就会把不匹配的候选挡掉（那时它一个字节都还没发出去）。
+  # 本例兜底沿用同协议直通；跨协议需显式 translate: true 并由 Core IR 转换。
+  # 未显式允许或无法表达必要语义的候选，会在发出请求前被路由拒绝。
   paid_backup:
     adapter: anthropic
     base_url: http://127.0.0.1:9103

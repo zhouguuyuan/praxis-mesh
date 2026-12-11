@@ -396,22 +396,30 @@ class OpenAICodec(Codec):
         return collector.finish()
 
     @staticmethod
-    def _read_usage(usage: dict) -> Usage:
+    def _read_usage(usage: dict) -> Usage | None:
         """OpenAI 的 prompt_tokens **包含** cached_tokens，IR 的 input 不包含。
 
         ⛔ 不减这一下就是双重记账：缓存读的 token 会按全价再算一次，翻译腿的
         账比同协议腿贵一倍（实测口径见 providers/openai_compat.parse_usage，
         原生直通路径早就减掉了；两条路径必须同口径）。
         """
+        if not isinstance(usage, dict):
+            return None
         details = usage.get("prompt_tokens_details") or {}
-        prompt = int(usage.get("prompt_tokens") or 0)
-        cached = int((details or {}).get("cached_tokens") or 0)
-        cached = min(max(cached, 0), prompt)
-        return Usage(
-            input=prompt - cached,
-            output=int(usage.get("completion_tokens") or 0),
-            cache_read=cached,
-        )
+        if not isinstance(details, dict):
+            return None
+        try:
+            prompt = int(usage.get("prompt_tokens") or 0)
+            cached = int(details.get("cached_tokens") or 0)
+            cached = int(usage.get("prompt_cache_hit_tokens") or cached)
+            cached = min(max(cached, 0), prompt)
+            return Usage(
+                input=prompt - cached,
+                output=int(usage.get("completion_tokens") or 0),
+                cache_read=cached,
+            )
+        except (TypeError, ValueError, OverflowError):
+            return None
 
     def decode_sse(self, data: str) -> list[Event]:
         data = data.strip()

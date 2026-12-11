@@ -15,10 +15,11 @@
 
 ## 当前工程选择
 
-- 保留用户指定的项目名 `AgentOS`；对外说明增加 **local-first, provider-neutral agent work platform**，避免把它写成唯一的“Agent 操作系统”。
-- Python distribution 使用较明确的 `agentos-local-platform`，import package 与 CLI 分别保持 `agentos`／`agentos`，避免为更名破坏现有源码兼容。
+- 用户于 2026-12-10 明确项目现名为 **PraxisMesh**；这取代此前沿用 `AgentOS` 产品名的工程选择。上文保留旧名称的有界检索事实，不把它当作 PraxisMesh 的名称或商标清权。
+- 为保留安装与数据兼容，Python distribution 继续使用 `agentos-local-platform`，import package 保持 `agentos`，安装后提供等价的 `praxismesh`／`agentos` CLI。环境变量、数据目录和已有部署不自动改名或迁移；不创建可并装但覆盖同一 import 的第二个 distribution。
 - 与其他同名 CLI 同机安装时优先使用隔离虚拟环境或 pipx；同名 import 不能在一个环境里通过安装顺序可靠区分。
-- GitHub 源码必须核对完整 owner/repository，不按大小写不敏感的裸名称判断来源。干净公开仓的创建、可访问性、提交及 CI 必须分别由实际 GitHub 结果证明，不能用本地包名代替。
-- 未发布 PyPI 或 npm 包，未预留域名，也未完成商标注册检索；此处**不声称包名已可占用、商标已获准或 GitHub 已公开成功**。
+- GitHub 目标仓库统一为 [`zhouguuyuan/praxis-mesh`](https://github.com/zhouguuyuan/praxis-mesh)，本地 `origin` 已同步到 `git@github.com:zhouguuyuan/praxis-mesh.git`。旧远端 `zhouguuyuan/AgentOS` 不再作为目标名称；当前活跃 checkout 的目录名不强行移动，以免破坏其他会话和开发工具的工作路径。
+- 2026-12-10 初次查询时旧仓库不可解析、目标新仓返回 `404`；随后经维护者明确授权，GitHub 实际成功创建公开仓 [`zhouguuyuan/praxis-mesh`](https://github.com/zhouguuyuan/praxis-mesh)。这是创建已选定的新名称，不冒充已对不可访问旧仓库完成远端更名。准备与发布边界见 [公开仓准备](PUBLISHING.md)；提交上传、可访问性及 CI 仍须分别核实。
+- 未发布 PyPI 或 npm 包，未预留域名，也未完成商标注册检索；GitHub 仓库创建不等于包名已可占用、商标已获准、CI 通过或正式版本发布。
 
-正式品牌重命名、购买域名、商标注册和向包索引发布均是维护者单独决定的事项；开发过程不自动执行这些动作。根 MIT 只授权本项目自有代码，不授予任何其他项目的名称、商标或服务权利。
+产品名已由用户确定；购买域名、商标注册、技术入口／数据迁移和向包索引发布仍是维护者单独决定的事项，不能由产品更名自动获得授权。根 MIT 只授权本项目自有代码，不授予任何其他项目的名称、商标或服务权利。

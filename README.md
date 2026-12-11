@@ -1,6 +1,14 @@
-# AgentOS 2
+# PraxisMesh
 
-本地优先、插件化、与模型无关的 Agent 工作平台。一次安装连接多个项目，源码留在原处；平台状态集中存储，默认不上传项目、会话或记忆。
+**Agents act. Roles persist. Humans decide.**
+
+**Agent 执行，角色延续，人类决策。**
+
+面向人类主导型 Agent 组织的开放工作框架。Agent 是具体执行实体，Role 是持续职责，任务与知识不随某次会话结束而消失。平台本地优先、插件化、与模型无关；一次安装连接多个项目，源码留在原处，默认不上传项目、会话或记忆。
+
+GitHub 源码仓库为 [**`zhouguuyuan/praxis-mesh`**](https://github.com/zhouguuyuan/praxis-mesh)，自有源码采用 [MIT License](LICENSE)。第三方组件保留各自许可，见 [第三方声明](THIRD_PARTY_NOTICES.md)。公开前检查与实际发布边界见 [公开仓准备](docs/PUBLISHING.md)。
+
+产品现名 **PraxisMesh**。为保持安装与数据兼容，发行包名仍为 `agentos-local-platform`，Python 导入仍用 `agentos`；新安装提供 `praxismesh` 与 `agentos` 两个等价 CLI 入口。下文的既有 `agentos` 示例继续有效。环境变量、数据目录和已有部署不自动改名或迁移；新名称不代表已完成公开发布、商标或包索引清权。
 
 **当前是开发版，不是完整 P0–P7 验收或生产迁移完成证明。** 已实现全局 Workspace、统一 Task/Run/Events、公开 Runtime 注册、自适应显式派工、周期地图／安全回收、可选 JS/TS AST 与本地向量检索、受限插件进程及双向终端工作台。真实模型／Embedding 表现、跨 Provider 成本收益、生产兼容和公开发布仍须分别验收。
 
@@ -43,7 +51,7 @@ from agentos.sdk import Platform
 with Platform() as platform:
     workspace = platform.workspaces.attach('/path/to/project', kind='persistent')
     project_map = platform.scan(workspace.id)
-    task = platform.tasks.create(
+    task = platform.create_task(
         workspace.id, '修复指定问题',
         context='只修改目标模块，不触碰生产配置',
         constraints=('保留已有未提交修改',),
@@ -53,7 +61,9 @@ with Platform() as platform:
     # run = platform.run(task.id, 'claude-code')
 ```
 
-CLI、API 和 MCP 适配同一 `Platform`，不各建任务状态。Core 不导入 Provider、具体客户端、前端或插件实现。
+CLI、API 和 MCP 适配同一 `Platform`，不各建任务状态。`platform.create_task()` 为新用户工作建立持久角色归属；明确角色时使用 `platform.organization.create_task()`。底层 `platform.tasks.create()` 只用于历史兼容与 operational 跟踪，不作为新组织工作的默认入口。Core 不导入 Provider、具体客户端、前端或插件实现。
+
+组织层将具体 Agent、持续 Role 与动态 Appointment 分开：`platform.organization` 管理任职、任务认领、检查点、收件箱与记忆；`platform.organization_router()` 提供人类通用接入。无语义解析器时保留待定原话，不默认调用模型。[完整本地示例与边界](docs/ORGANIZATION.md)。
 
 ## 配置、Hook 与外部资源
 
@@ -84,13 +94,25 @@ agentos run task_ID --runtime claude-code --environment worktree --worktree-pare
 
 ## 工作台
 
+包含已构建工作台的发行 wheel 安装后只需 Python；启动时不运行 Node、不下载资源：
+
+```bash
+python -m pip install './agentos_local_platform-2.0.0a1-py3-none-any.whl[api]'
+agentos serve --port 8766
+# 浏览器打开 http://127.0.0.1:8766，将本机终端显示的 Bearer token 输入工作台
+# token 只交给本机工作台，不放 URL、日志或仓库
+```
+
+源码开发仍可使用独立 Vite 服务：
+
 ```bash
 python -m pip install -e '.[api]'
 agentos serve --port 8766 --allow-origin http://127.0.0.1:5173
-# 本机终端显示 Bearer token；只交给本机工作台，不放 URL、日志或仓库
 npm --prefix apps/web ci
 AGENTOS_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --host 127.0.0.1
 ```
+
+构建带工作台的发行包时，在选定的独立源码候选中执行 `npm --prefix apps/web ci`、`npm --prefix apps/web run build`，再执行 `python3 -I tools/prepare_web.py --dist apps/web/dist --package-root src/agentos`，之后按正常流程构建 wheel／sdist。准备工具只读取显式 dist 及其父工程的 package-lock／已安装运行时依赖 LICENSE 文本，不运行 Node 或输入目录中的脚本；生成的 `src/agentos/_web/` 不提交 Git。未标记的同名目标保留不覆盖，输入校验失败在替换目标前给出原因。发布资产保留第三方许可证，不由项目 MIT 许可证重新授权。若未准备 bundle，根页面明确返回 `workbench_not_bundled`，API 仍可正常使用；不从当前目录猜测或暴露任意项目文件。
 
 工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
 
@@ -139,6 +161,8 @@ agentos plugin profile Minimal            # 停用非核心插件，Core 仍可�
 
 ## 文档
 
+- [组织哲学：Agents act. Roles persist. Humans decide.](PHILOSOPHY.md)
+- [组织核心：使用、迁移与能力边界](docs/ORGANIZATION.md)
 - [平台结构与当前边界](docs/PLATFORM.md)
 - [API](docs/API.md) · [Runtime](src/agentos/runtime/README.md)
 - [Context](docs/CONTEXT.md) · [模型需求与路由](docs/ORCHESTRATION.md)
@@ -166,4 +190,4 @@ python3 -m pytest tests/test_intelligence.py tests/test_intelligence_models.py t
 - [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter)：`.[intelligence]` 可选 JS/TS AST，精确固定已测试版本；Python AST 默认离线可用。细节见 [项目认知](docs/PROJECT_INTELLIGENCE.md)。
 - [ACP Python SDK](https://github.com/agentclientprotocol/python-sdk)：复用公开协议实现，避免自写 JSON-RPC 传输。
 
-自有源码采用 [MIT License](LICENSE)，第三方依赖与参考边界见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。[名称评估](docs/NAMING.md) 已确认多个 AgentOS 同名上游，不能宣称名称唯一或包名已预留；商标清权、完整依赖许可与隐私审查、官方索引和正式发布仍须分别验收。GitHub 公开创建曾返回服务端错误，不能把本地构建当作公开成功。
+自有源码采用 [MIT License](LICENSE)，第三方依赖与参考边界见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)。[名称评估](docs/NAMING.md) 已确认多个 AgentOS 同名上游，不能宣称名称唯一或包名已预留；商标清权、完整依赖许可与隐私审查、官方索引和正式发布仍须分别验收。GitHub 源码仓已按 PraxisMesh 名称创建；提交上传、CI、GitHub Release 与包索引发布仍分别以实际结果为准，不能由本地构建推断。

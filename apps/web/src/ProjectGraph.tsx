@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, ReactFlow, MarkerType, Position } from '@xyflow/react';
 import type { Edge, Node } from '@xyflow/react';
 import type { ProjectMap, Region } from './data';
@@ -9,6 +9,18 @@ export function ProjectGraph({map, selected, onSelect}: {
 }) {
   const [table, setTable] = useState(false);
   const [semantic, setSemantic] = useState(false);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [canvasSize,setCanvasSize] = useState('');
+  useEffect(()=>{
+    if(!canvas.current)return;
+    // fitView 是初始布局；画布实际缩放时重建视图，不沿用旧的桌面变换。
+    const observer=new ResizeObserver(([entry])=>{
+      const {width,height}=entry.contentRect;
+      if(width>0&&height>0)setCanvasSize(`${Math.round(width)}x${Math.round(height)}`);
+    });
+    observer.observe(canvas.current);
+    return()=>observer.disconnect();
+  },[table]);
   const inferred = useMemo(() => semanticRegions(map), [map]);
   const showSemantic = semantic && inferred.length > 0;
   const regions = showSemantic ? inferred : map.physical.regions;
@@ -43,8 +55,8 @@ export function ProjectGraph({map, selected, onSelect}: {
         onKeyDown={event => event.key === 'Enter' && onSelect(region)}>
         <td>{region.path}</td><td>{region.file_ids.length}</td><td>{region.dependencies.map(id => regions.find(r => r.id === id)?.path ?? id).join('、') || '未提取到'}</td>
         <td>{region.responsibility ?? '未知'}</td></tr>)}</tbody></table></div>
-    : <div className="graph-canvas" aria-label={showSemantic ? '模型推断语义区划关系图' : '项目区域静态依赖关系图'}>
-      <ReactFlow key={`${map.root}:${showSemantic}`} nodes={nodes} edges={edges} fitView nodesDraggable={false}
+    : <div ref={canvas} className="graph-canvas" aria-label={showSemantic ? '模型推断语义区划关系图' : '项目区域静态依赖关系图'}>
+      <ReactFlow key={`${map.root}:${showSemantic}:${canvasSize}:${regions.map(region=>region.id).join(':')}`} nodes={nodes} edges={edges} fitView nodesDraggable={false}
         nodesConnectable={false} fitViewOptions={{maxZoom:1}} onNodeClick={(_, node) => {const region = regions.find(r => r.id === node.id); if (region) onSelect(region);}}
         minZoom={0.2} maxZoom={1.5}>
         <Background color="var(--graph-grid)" gap={24} size={1}/><Controls showInteractive={false}/>

@@ -675,3 +675,54 @@ test('quota HTTP 503 updates quota and account pools with error without erasing 
   assert.ok(app.quotaCards.innerHTML.includes('HTTP 503'));
   assert.ok(app.accountPools.innerHTML.includes('HTTP 503'));
 });
+
+for (const [index, unknownWindow] of [
+  { window: 'weekly', source: 'official_unavailable', official_percent: null, headroom: 1, reset_in_s: null },
+  { window: 'weekly', source: 'unknown', official_percent: null, headroom: 1, stale: true },
+  null,
+].entries()) {
+  test(`部分窗口未知时不把已知窗口余量冒充整体余量 ${index}`, async () => {
+    const app = boot({ quota: { providers: { partial: {
+      billing: 'plan', metered: true, cache_domain: 'synthetic',
+      windows: [
+        { window: '5h', source: 'official_api', official_percent: 10, headroom: 0.9, reset_in_s: 1200 },
+        unknownWindow,
+      ],
+    } }, account_pools: {} } });
+    await flush();
+    const html = app.quotaCards.innerHTML;
+    assert.ok(html.includes('未知（部分窗口无读数）'));
+    assert.ok(html.includes('部分窗口读数未知'));
+    assert.ok(html.includes('5h: 已用 10% · 余 90%'), '已知逐窗读数保留');
+    assert.ok(html.includes('读数未知'));
+    assert.ok(html.includes('fill-unknown'));
+    assert.ok(!html.includes('fill-green'));
+    assert.ok(!html.includes('width: 90%'));
+  });
+}
+
+test('空窗口项保留未知而不打断整个配额区', async () => {
+  const app = boot({ quota: { providers: { unknown: {
+    billing: 'plan', metered: true, windows: [null],
+  } }, account_pools: {} } });
+  await flush();
+  assert.ok(app.quotaCards.innerHTML.includes('未知（无有效读数）'));
+  assert.ok(app.quotaCards.innerHTML.includes('读数未知'));
+  assert.ok(!app.quotaCards.innerHTML.includes('fill-green'));
+});
+
+test('所有窗口有真实读数时仍按最紧窗口显示余量', async () => {
+  const app = boot({ quota: { providers: { known: {
+    billing: 'plan', metered: true,
+    windows: [
+      { window: '5h', source: 'official_api', official_percent: 0, headroom: 1 },
+      { window: 'weekly', source: 'official_api', official_percent: 10, headroom: 0.9 },
+    ],
+  } }, account_pools: {} } });
+  await flush();
+  const html = app.quotaCards.innerHTML;
+  assert.ok(html.includes('fill-green'));
+  assert.ok(html.includes('width: 90%'));
+  assert.ok(html.includes('5h: 已用 0% · 余 100%'));
+  assert.ok(!html.includes('部分窗口读数未知'));
+});

@@ -12,13 +12,14 @@ import cpa_release as cr
 import unified_sub_release as release
 import verify_native_messages as native
 from test_cpa_release import make_evidence, make_receipt, write_world
-from test_staging_promote import promote
+from test_staging_promote import promote, stage_code_sha
 from test_staging_promote import staging as staging  # noqa: PLC0414 — 显式重导出 pytest fixture
 from test_workbuddy_removal import world as world  # noqa: PLC0414 — 显式重导出 pytest fixture
 
 
 def receipt():
     return {"scope": "native-client-seatmux", "status": "success", "exit_code": 0,
+            "descendants_at_exit": False,
             "subtype": "success", "is_error": False, "permission_denials": [],
             "file_exact_match": True, "candidate_sha256": "candidate", "code_sha256": "code",
             "requests": [{"model": "agentos-subordinate", "status": 200, "provider": "seatmux",
@@ -35,7 +36,7 @@ def test_native_scope_requires_exact_live_config(world):
         release.assert_native_messages(candidate, live)
 
 
-@pytest.mark.parametrize("defect", ["status", "binding", "permission", "file", "failed_child", "target", "short"])
+@pytest.mark.parametrize("defect", ["status", "binding", "permission", "file", "failed_child", "stream_error", "cleanup_error", "cleanup_unknown", "descendant", "target", "short"])
 def test_native_receipt_rejects_bad_or_incomplete_results(tmp_path, defect):
     data = receipt()
     if defect == "status": data["status"] = "error"
@@ -43,6 +44,10 @@ def test_native_receipt_rejects_bad_or_incomplete_results(tmp_path, defect):
     elif defect == "permission": data["permission_denials"] = [{"tool": "Read"}]
     elif defect == "file": data["file_exact_match"] = False
     elif defect == "failed_child": data["requests"].append({"model": "agentos-subordinate", "status": 503})
+    elif defect == "stream_error": data["requests"][0]["stream_errors"] = ["upstream_sse_error"]
+    elif defect == "cleanup_error": data["cleanup_error"] = "synthetic incomplete cleanup"
+    elif defect == "cleanup_unknown": data.pop("descendants_at_exit")
+    elif defect == "descendant": data["descendants_at_exit"] = True
     elif defect == "target": data["requests"][0]["target"] = "canonical-native:cpa-luna"
     elif defect == "short": data["requests"].pop()
     path = tmp_path / "native.json"
@@ -66,6 +71,7 @@ def test_existing_gateway_is_not_started_or_terminated_on_failure(tmp_path, monk
         pytest.fail("已有网关模式不允许启动或接管服务")
 
     def client(*args, **kwargs):
+        kwargs["receipt"]["descendants_at_exit"] = False
         workspace = kwargs["cwd"]
         (workspace / "output.txt").write_bytes((workspace / "input.txt").read_bytes())
         result = {"subtype": "success", "is_error": False, "permission_denials": []}
@@ -73,7 +79,7 @@ def test_existing_gateway_is_not_started_or_terminated_on_failure(tmp_path, monk
 
     monkeypatch.setattr(native.shutil, "which", lambda _: "/synthetic/claude")
     monkeypatch.setattr(native.subprocess, "Popen", no_spawn)
-    monkeypatch.setattr(native.subprocess, "run", client)
+    monkeypatch.setattr(native, "_run_client", client)
     monkeypatch.setattr(native.httpx, "get", lambda *a, **k: SimpleNamespace(status_code=200))
     output = tmp_path / "failed.json"
     with pytest.raises(ValueError, match="验收未通过"):
@@ -127,7 +133,7 @@ def prepare_stage(staging, world):
     tasks.write_text(json.dumps({"scope": "unified-sub-tasks", "result": "PASS", "cases": rows}))
     cand_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
     accept = results / "accept-20261031-000000.txt"
-    code_sha = accept.read_text().split("code_sha256=", 1)[1].splitlines()[0]
+    code_sha = stage_code_sha(script)
     accept.write_text(f"candidate_sha256={cand_sha}\ncode_sha256={code_sha}\nRESULT=PASS\n")
     data = receipt()
     data.update(candidate_sha256=cand_sha, code_sha256=code_sha)
@@ -181,7 +187,7 @@ def test_native_promote_cannot_bypass_checks(staging, world, defect):
     assert staging[2].read_bytes() == before
 
 
-@pytest.mark.parametrize("defect", ["missing", "failed", "no_sources", "stream_error", "stale"])
+@pytest.mark.parametrize("defect", ["missing", "failed", "no_sources", "stream_error", "cleanup_error", "cleanup_unknown", "descendant", "stale"])
 def test_native_search_evidence_is_required(staging, world, defect):
     _, _, verify = prepare_stage(staging, world)
     path = verify.parent / "search.json"
@@ -193,6 +199,9 @@ def test_native_search_evidence_is_required(staging, world, defect):
         if defect == "failed": data["status"] = "error"
         elif defect == "no_sources": data["client_received_sources"] = False
         elif defect == "stream_error": data["requests"][0]["stream_errors"] = [{"type": "native_failed"}]
+        elif defect == "cleanup_error": data["cleanup_error"] = "synthetic incomplete cleanup"
+        elif defect == "cleanup_unknown": data.pop("descendants_at_exit")
+        elif defect == "descendant": data["descendants_at_exit"] = True
         elif defect == "stale": data["code_sha256"] = "old"
         path.write_text(json.dumps(data))
         verify.write_text(verify.read_text().replace(old, hashlib.sha256(path.read_bytes()).hexdigest()))

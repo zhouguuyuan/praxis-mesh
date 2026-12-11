@@ -1,0 +1,27 @@
+include benchmarks/runner.py
+include benchmarks/core_overhead.py
+include benchmarks/summarize.py
+include benchmarks/README.md
+include tests/test_benchmark_runner.py
+include tests/test_benchmark_metrics.py
+include agentos
+include CLAUDE.md
+include PHILOSOPHY.md
+include CONTRIBUTING.md
+include SECURITY.md
+include .github/workflows/ci.yml
+include .github/workflows/build.yml
+include tools/prepare_web.py
+include tools/check_public_source.py
+recursive-include docs *.md
+recursive-include tests *.py
+recursive-include examples *.md *.json *.toml *.py *.txt
+include apps/web/package.json
+include apps/web/package-lock.json
+include apps/web/tsconfig.json
+include apps/web/index.html
+include apps/web/vite.config.ts
+include apps/web/*playwright*.ts
+recursive-include apps/web/src *.ts *.tsx *.css
+recursive-include apps/web/tests *.ts *.py
+recursive-include apps/web/licenses *.LICENSE *.md

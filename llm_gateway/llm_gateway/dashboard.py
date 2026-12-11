@@ -5,7 +5,7 @@
 - AgentOS 2.0 统一执行目标目录与优先级队列（成员、顺序和四属性由运行中配置数据驱动渲染）
 - 活跃会话粘滞保护监控 (Session Affinity & Prefix Cache Protection)
 - Gemini 削峰等待与熔断器健康状态 (Capacity Shedding & Circuit Breakers)
-- 零外部依赖 (Pure HTML/CSS/JS)，内网与代理环境下 100% 稳定运行
+- 静态 HTML/CSS/JS，无外部页面资源；运行状态由管理接口提供
 """
 from __future__ import annotations
 
@@ -1648,10 +1648,14 @@ def get_dashboard_html() -> str:
           headroomLabel = '未知（未计量）';
           statusSummary = billing === 'PAYG' ? '按量计费 (PAYG) · 无额度窗' : '未计量（无额度窗）';
           resetSummary = '-';
-        } else if (validFracs.length === 0) {
-          headroomLabel = anyStale ? '未知（已过期）' : '未知（无有效读数）';
-          statusSummary = anyStale ? '读数未知 · 已过期' : '读数未知';
-          const firstKnownReset = windows.find(w => typeof w.reset_in_s === 'number' && Number.isFinite(w.reset_in_s));
+        } else if (validFracs.length < windows.length) {
+          // 一窗有余量不能证明整体有余量；逐窗详情仍保留已有读数。
+          const partiallyKnown = validFracs.length > 0;
+          headroomLabel = partiallyKnown ? '未知（部分窗口无读数）'
+            : anyStale ? '未知（已过期）' : '未知（无有效读数）';
+          statusSummary = partiallyKnown ? '部分窗口读数未知' : '读数未知';
+          if (anyStale) statusSummary += ' · 已过期';
+          const firstKnownReset = windows.find(w => w && typeof w.reset_in_s === 'number' && Number.isFinite(w.reset_in_s));
           resetSummary = firstKnownReset ? formatTime(firstKnownReset.reset_in_s) : '未知';
         } else {
           const minFrac = Math.min(...validFracs);
@@ -1895,6 +1899,20 @@ def get_dashboard_html() -> str:
       }
     }
 
+    function markHealthUnknown(message) {
+      for (const id of ['current-models', 'recent-models', 'sys-status-text']) {
+        const element = document.getElementById(id);
+        if (element) element.innerText = message;
+      }
+      for (const [id, label] of [['session-table-body', '绑定'], ['breaker-table-body', '熔断']]) {
+        const element = document.getElementById(id);
+        if (element) element.innerHTML = '<tr><td colspan="6" style="color: var(--text-muted);">'
+          + escapeHtml(message) + '；当前' + label + '状态未知</td></tr>';
+      }
+      const status = document.getElementById('sys-status');
+      if (status) status.style.color = 'var(--text-muted)';
+    }
+
     async function loadAllData() {
       loadExternalSub();
       // 渠道开关只读；与额度/健康分开，避免 /admin/providers 故障拖垮既有图表
@@ -1917,9 +1935,36 @@ def get_dashboard_html() -> str:
         });
       // 候选模型同样只读；单独一条链，失败不拖垮额度/健康图
       const modelConfigPromise = loadModelConfig();
+      // 配额与健康来自独立接口；一条链的失败或等待不能阻断另一条。
+      const quotaSeq = ++quotaLoadSeq;
+      const quotaPromise = fetch('/admin/quota').then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(quotaRes => {
+        if (quotaSeq !== quotaLoadSeq) return;
+        renderQuotaProviders(quotaRes && quotaRes.providers);
+        renderAccountPools(quotaRes && quotaRes.account_pools);
+      }).catch(quotaErr => {
+        console.error('额度数据加载失败', quotaErr);
+        if (quotaSeq !== quotaLoadSeq) return;
+        const msg = escapeHtml(quotaErr && quotaErr.message ? quotaErr.message : quotaErr);
+        const quotaCards = document.getElementById('quota-cards');
+        if (quotaCards) quotaCards.innerHTML = `<div class="card" style="color: var(--red);">额度数据读取失败：${msg}</div>`;
+        const accountPoolsBox = document.getElementById('account-pools');
+        if (accountPoolsBox) accountPoolsBox.innerHTML = `<div class="card" style="color: var(--red);">账户池数据读取失败：${msg}</div>`;
+      });
       try {
         const healthSeq = ++healthLoadSeq;
-        const healthRes = await fetch("/admin/health").then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).catch(err => { if (healthSeq === healthLoadSeq) { lastHealthSuccessTime = 0; for (const id of ["current-models", "recent-models", "sys-status-text"]) { const el = document.getElementById(id); if (el) el.innerText = "健康状态读取失败，请等待刷新"; } } throw err; });
+        const healthRes = await fetch('/admin/health').then(r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        }).catch(err => {
+          if (healthSeq === healthLoadSeq) {
+            lastHealthSuccessTime = 0;
+            markHealthUnknown('健康状态读取失败，请等待刷新');
+          }
+          throw err;
+        });
         if (healthSeq !== healthLoadSeq) return;
         lastHealthSuccessTime = Date.now();
 
@@ -1937,7 +1982,10 @@ def get_dashboard_html() -> str:
         // 1. 系统状态
         const sysStatus = document.getElementById('sys-status');
         const sysText = document.getElementById('sys-status-text');
-        if (sysStatus) sysStatus.style.display = 'inline-flex';
+        if (sysStatus) {
+          sysStatus.style.display = 'inline-flex';
+          sysStatus.style.color = '';
+        }
         if (sysText) sysText.innerText = '网关在线';
 
         // 2. 渲染 Sessions
@@ -1955,6 +2003,12 @@ def get_dashboard_html() -> str:
               const model = String(b.model || '-');
               const domain = String(b.cache_domain || '-');
               const age = b.age_s !== undefined ? Math.round(b.age_s) : '-';
+              const state = b.routing_state;
+              const stateLabel = state === 'preferred' ? 'Sticky 保持中'
+                : state === 'degraded' ? '降级粘滞，等待恢复检查'
+                : state === 'reselect' ? '绑定失效，等待重新选路' : '绑定状态未知';
+              const stateClass = state === 'preferred' ? 'is-ok'
+                : state === 'degraded' || state === 'reselect' ? 'is-warn' : 'is-muted';
               sHtml += `
                 <tr>
                   <td><strong>${escapeHtml(sid.slice(0, 16))}...</strong></td>
@@ -1962,7 +2016,7 @@ def get_dashboard_html() -> str:
                   <td>${escapeHtml(model)}</td>
                   <td>${escapeHtml(domain)}</td>
                   <td>${escapeHtml(age)}s 前</td>
-                  <td><span class="status-pill" style="padding: 2px 8px; font-size: 11px;">Sticky 保持中</span></td>
+                  <td><span class="acc-state ${stateClass}">${stateLabel}</span></td>
                 </tr>
               `;
             }
@@ -2000,34 +2054,10 @@ def get_dashboard_html() -> str:
           }
         }
 
-        // 4. 渲染 Quota Cards 与 Account Pools（失败不清除健康/会话/熔断数据）
-        const quotaSeq = ++quotaLoadSeq;
-        try {
-          const quotaRes = await fetch('/admin/quota').then(r => {
-            if (!r.ok) throw new Error('HTTP ' + r.status);
-            return r.json();
-          });
-          if (quotaSeq !== quotaLoadSeq) return;
-          renderQuotaProviders(quotaRes && quotaRes.providers);
-          renderAccountPools(quotaRes && quotaRes.account_pools);
-        } catch (quotaErr) {
-          console.error('额度数据加载失败', quotaErr);
-          if (quotaSeq === quotaLoadSeq) {
-            const msg = escapeHtml(quotaErr && quotaErr.message ? quotaErr.message : quotaErr);
-            const quotaCards = document.getElementById('quota-cards');
-            if (quotaCards) {
-              quotaCards.innerHTML = `<div class="card" style="color: var(--red);">额度数据读取失败：${msg}</div>`;
-            }
-            const accountPoolsBox = document.getElementById('account-pools');
-            if (accountPoolsBox) {
-              accountPoolsBox.innerHTML = `<div class="card" style="color: var(--red);">账户池数据读取失败：${msg}</div>`;
-            }
-          }
-        }
       } catch (err) {
         console.error(err);
       }
-      await Promise.all([providersPromise, modelConfigPromise]);
+      await Promise.all([providersPromise, modelConfigPromise, quotaPromise]);
     }
 
     renderTopModelPools();
@@ -2038,9 +2068,7 @@ def get_dashboard_html() -> str:
       const timeLabel = new Date(lastHealthSuccessTime).toLocaleTimeString();
       const sysText = document.getElementById("sys-status-text");
       if (Date.now() - lastHealthSuccessTime > 15000) {
-        const currentModels = document.getElementById("current-models");
-        if (currentModels) currentModels.innerText = "运行状态已过期，请等待刷新";
-        if (sysText) sysText.innerText = "健康状态已过期（上次读取：" + timeLabel + "）";
+        markHealthUnknown('健康状态已过期（上次读取：' + timeLabel + '）');
       } else if (sysText) {
         sysText.innerText = "网关在线（上次读取：" + timeLabel + "）";
       }

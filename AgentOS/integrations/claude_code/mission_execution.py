@@ -407,6 +407,7 @@ def callbacks(*, root: str, mission_id: str, repo_root: str,
         directory.mkdir(parents=True, exist_ok=False)
         stdout, stderr = directory / "stdout.log", directory / "stderr.log"
         timed_out = False
+        descendants_at_exit = False
         process, capture = None, None
         capture_error, output_capture = "", None
         with stdout.open("xb") as out, stderr.open("xb") as err:
@@ -433,6 +434,8 @@ def callbacks(*, root: str, mission_id: str, repo_root: str,
                 # leader退出不等于管道已EOF；只回收本次owned group，再有界排空尾部。
                 if process is not None:
                     try:
+                        descendants_at_exit = (process.poll() is not None
+                                               and runner._process_group_exists(process.pid))
                         runner._terminate_process_group(process)
                     except (OSError, ValueError, TypeError, RuntimeError) as exc:
                         capture_error = f"{type(exc).__name__}: {exc}"
@@ -467,14 +470,18 @@ def callbacks(*, root: str, mission_id: str, repo_root: str,
             "OUTPUT_LIMIT", "CAPTURE_ERROR") else "CAPTURE_ERROR" if not output_capture["complete"] else "")
         exit_code = process.returncode if process is not None else None
         after = workspace.content_binding(working_root, config["input_paths"])
-        passed = exit_code == 0 and not timed_out and not output_problem and before == after
+        passed = (exit_code == 0 and not timed_out and not output_problem
+                  and not descendants_at_exit and before == after)
         receipt = {"status": "PASS" if passed else "FAIL", "command": shlex.join(argv),
                    "argv": argv, "exit_code": exit_code, "timed_out": timed_out,
+                   "descendants_at_exit": descendants_at_exit,
                    "reading": (f"exit {exit_code}; retained_stdout_sha256={_sha(stdout)}; "
                                f"retained_stderr_sha256={_sha(stderr)}; "
                                f"logs_complete={output_capture['complete']}"),
                    "output_capture": output_capture,
                    "reason": (f"{output_problem}: {output_capture['error']}" if output_problem
+                              else "验收进程退出后仍有同组后代；已尝试回收，不计验收通过"
+                              if descendants_at_exit
                               else "" if passed else "验收失败、超时或验收期间输入发生变化"),
                    "input_fingerprint": bound, "source_binding": after,
                    "producer": execution_result.get("producer", "existing-artifact"),
@@ -484,6 +491,8 @@ def callbacks(*, root: str, mission_id: str, repo_root: str,
                    "artifact": str(directory / "receipt.json")}
         if output_problem:
             receipt["kind"] = output_problem
+        elif descendants_at_exit:
+            receipt["kind"] = "PROCESS_GROUP_REMAINED"
         persistence.atomic_write_json(receipt["artifact"], receipt, exclusive=True)
         return receipt
 

@@ -148,12 +148,18 @@ class ContextEngine:
                        (body, origin, time.time(), record_id))
             db.execute("DELETE FROM context_fts WHERE context_id=?", (record_id,))
             db.execute("INSERT INTO context_fts(context_id,content) VALUES(?,?)", (record_id, body))
+            self.store.emit(db, "memory.updated", workspace_id=scope.workspace_id,
+                            task_id=scope.task_id if current["scope"] in {"task", "session"} else None,
+                            payload={"id": record_id, "scope": current["scope"], "kind": current["kind"]})
         return self.get(scope, record_id)
 
     def invalidate(self, scope: ContextScope, record_id: str) -> dict:
-        self.get(scope, record_id)
+        current = self.get(scope, record_id)
         with self.store.transaction() as db:
             db.execute("UPDATE contexts SET valid=0,updated_at=? WHERE id=?", (time.time(), record_id))
+            self.store.emit(db, "memory.invalidated", workspace_id=scope.workspace_id,
+                            task_id=scope.task_id if current["scope"] in {"task", "session"} else None,
+                            payload={"id": record_id, "scope": current["scope"], "kind": current["kind"]})
         return {"id": record_id, "valid": False}
 
     def search(self, scope: ContextScope, query: str, *, limit=10) -> list[dict]:

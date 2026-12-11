@@ -1,0 +1,24 @@
+.organization-graph { min-width: 0; margin-block: 1.5rem; }
+.organization-graph h3 { margin-bottom: .5rem; }
+.org-graph-legend { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; padding: 0; list-style: none; color: var(--text); font-size: .8rem; }
+.org-graph-legend li { display: flex; align-items: center; gap: .5rem; }
+.org-graph-legend i { width: 28px; flex-shrink: 0; border-top: 2px solid var(--graph-accent); }
+.org-graph-legend .org-line-reserved { border-top-style: dotted; }
+.org-graph-legend .org-line-message { border-top-style: dashed; }
+.org-graph-canvas { width: 100%; height: 440px; min-width: 0; overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
+.organization-graph .react-flow__node.org-flow-node { padding: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--border); box-shadow: none; }
+.organization-graph .org-flow-agent { border-radius: 16px; }
+.organization-graph .org-flow-role { border-radius: 3px; }
+.organization-graph .react-flow__node.org-flow-sender { border-radius: 16px; border-style: dashed; }
+.org-graph-label { display: grid; gap: 5px; text-align: left; overflow-wrap: anywhere; }
+.org-graph-label strong { color: var(--text); font-size: .9rem; }
+.org-graph-label span, .org-graph-label small { color: var(--muted); font-size: .75rem; line-height: 1.4; }
+.organization-graph .react-flow__node:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.organization-graph .react-flow__edge:focus-visible .react-flow__edge-path { stroke-width: 4; }
+.org-graph-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; font-size: .8rem; line-height: 1.6; color: var(--text); }
+@media (max-width: 600px) { .org-graph-canvas { height: 400px; } }
+@media (forced-colors: active) {
+  .org-graph-legend i { border-top-color: CanvasText; }
+  .organization-graph .react-flow__edge-path { stroke: CanvasText !important; }
+  .organization-graph .react-flow__node.org-flow-node { border-color: CanvasText; }
+}

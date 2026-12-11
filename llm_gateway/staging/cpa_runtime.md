@@ -53,12 +53,25 @@ OAuth、不启动 CPA、不修改任何候选。
   `.transaction.lock`（0600）覆盖完整读—校验—加密事务；`adopt` 复用 checkpoint，
   不会用旧 vault 内容覆盖 runtime 中已有账号刚轮换的 refresh。
 * `serve` 全生命周期与离线 `adopt` 共用 runtime 的 `.serve.lock` 非阻塞互斥锁；
-  `adopt` 另检查配置端口仍在监听即拒绝。所有正常启动必须走 `serve`；端口探测
-  不是对绕开 wrapper、在探测后自行启动的同用户进程的安全隔离。
+  `adopt` 另读取生成配置的 `server.port`，仍在监听即拒绝；端口缺失／非法时明确拒绝，
+  不猜用默认端口。所有正常启动必须走 `serve`；端口探测不是对绕开 wrapper、
+  在探测后自行启动的同用户进程的安全隔离。
 * `client.env` 的 client key 变量名**不是本模块自写字面量**：每次
   `materialize` 都从同目录 `cpa_ops.CPA_CLIENT_KEY_ENV` 派生。导入失败或
   常量非法时明确报 `materialize_failed`，绝不静默回退旧变量名；否则网关
   provider 的 `api_key_env` 与 runtime 入站 key 会错位（官方 CPA 回 401）。
+
+### Access-only 快照的有效期
+
+`cpa_auth.codex_access_snapshot` 只接受有限的数值 epoch 或可解析 ISO 有效期；`NaN`、无穷值和溢出整数都按无效快照处理，不能冒充无限有效。`now`／最小有效窗口的转换溢出同样返回不含原值的 `ValueError`。`prepare` 的 Codex 收集器沿用原有跳过规则，坏快照不会中断后继健康文件，且不改源文件、不刷新 token。恰好满足最小窗口仍合法；返回的 access token 仍是敏感数据，白名单不包括 refresh token。
+
+从网关源码目录可离线复验：
+
+```bash
+.venv/bin/python -m pytest tests/test_cpa_auth_numeric.py tests/test_cpa_auth.py -o addopts= -q
+```
+
+该批次使用合成字典与临时 JSON，不调用真实凭据、GPG、OAuth 或运行服务；它不覆盖 full 模式交接或整个 runtime 生命周期。
 
 ## 本机 GPG key：诚实的威胁模型
 
@@ -206,8 +219,13 @@ auth。`handover-codex` 成功后 vault `codex_mode` 变为 `full`：
 
 ```bash
 python -B staging/cpa_runtime.py adopt \
-  --vault-root <private-vault-dir> --runtime-root <private-runtime-dir>
+  --vault-root <private-vault-dir> --runtime-root <private-runtime-dir> \
+  --manifest <public-manifest.json>
 ```
+
+`--manifest` 复用 checkpoint 的公开 manifest 绑定；自定义端口必须提供，默认端口仍兼容省略。
+manifest 的 runtime、config 路径及端口必须匹配，不从当前配置直接放宽后续漂移校验，也不要求手改 manifest。
+隔离复验：`.venv/bin/python -m pytest tests/test_cpa_runtime.py -k adopt -o addopts= -q`；使用假 vault／GPG，不操作真实凭据或服务。
 
 若报运行中：正常 Codex 登录直接等受管 checkpoint；确需离线操作则先停 CPA。
 若报重复/未知 JSON：核对来源并移出重复或外来凭据，不删除合法新账户来绕过门禁。
@@ -246,8 +264,15 @@ python -B staging/cpa_runtime.py adopt \
 * vault 重新加密（`0600`），`codex_mode="full"`；Google 账号、
   `client_key`、`management_key` 原样保留。
 * runtime/auth 目录 `0700`，vault 目录 `0700`。
-* 若 runtime 快照写入失败，vault 不被覆盖；若 vault 加密失败，尽力把
-  runtime 恢复为交接前字节。
+* 若任一 runtime 快照写入失败，不写 vault，并尝试把本次已尝试写入的文件恢复为交接前字节；
+  vault 加密失败也使用同一补偿恢复。恢复完整时仍保留原失败，不把回滚当成交接成功。
+* 任一文件恢复失败时，错误明确提示“恢复未完成、保持停机”，不能静默继续启动或自动重放交接。
+  检查磁盘／权限，并核对旧源、vault 与 runtime 后再恢复；工具没有跨多文件／vault 的原子事务，
+  进程被杀或机器掉电不在这次异常补偿的保证范围内。
+
+离线回归：`.venv/bin/python -m pytest tests/test_cpa_runtime.py -k handover -o addopts= -q`。
+使用假 vault／GPG 及临时合成 auth，覆盖双文件成功、第二文件写失败、加密失败和补偿恢复失败；
+不是实际 refresh writer 交接或服务启停验收。
 
 公开摘要只含：`vault_path`、`codex_files`（vault 中 Codex 文件数）、
 `codex_mode`、`manifest_regeneration_required`、`config_sha256`。交接不改

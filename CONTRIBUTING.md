@@ -1,6 +1,6 @@
 # 贡献指南
 
-AgentOS 是模块化单体。优先复用现有 Agent Runtime 和成熟库，不重新实现推理循环，不把平台管理变成普通任务的强制门禁。
+PraxisMesh 是人类主导型 Agent 组织框架，采用模块化单体。Agent 执行，Role 延续，人类决策。优先复用现有 Agent Runtime 和成熟库，不重新实现推理循环，不把平台管理变成普通任务的强制门禁。
 
 ## 源码归属
 
@@ -41,6 +41,7 @@ npm --prefix apps/web run dev
 - 不向仓库提交账号、token、live/candidate provider 配置、vault、账本、会话、业务数据、下载源码或运行日志。
 - 依赖复用需记录来源与许可证；不把仅研究过的项目列为已集成，不复制许可证不兼容的实现。
 - 说明实际改动、测试命令与未测边界。模型、远程环境或生产加载未验收时明确标为未验收。
+- 公开前执行 `python3 -I tools/check_public_source.py --history`。检查覆盖工作树候选及本地全部可达 Git 历史，只报告命中位置，不上传内容；具体边界见 [公开仓准备](docs/PUBLISHING.md)。
 
 ## 插件与 Runtime
 

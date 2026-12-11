@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+src/agentos/_web/
 .migration/
 .local/
 *.sqlite3*
@@ -30,7 +31,6 @@ node_modules/
 coverage/
 playwright-report/
 test-results/
-llm_gateway/config/providers.live.yaml
 llm_gateway/config/*.bak*
 llm_gateway/staging/providers.*.yaml
 llm_gateway/staging/results/
@@ -39,3 +39,15 @@ llm_gateway/staging/panel/
 llm_gateway/staging/*.settings.json
 llm_gateway/staging/*.manifest.json
 config.local.toml
+# 本机认证、部署候选与编辑器临时文件不进入公开源码
+llm_gateway/config/providers.live.*
+llm_gateway/config/providers.candidate.*
+credentials.json
+client_secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.bak
+*.swp
+.DS_Store

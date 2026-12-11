@@ -8,7 +8,8 @@ import sys
 
 import pytest
 
-from agentos.orchestration import RuntimeBinding
+from agentos.orchestration import RuntimeBinding, TaskFeatures
+from agentos.sdk import Platform
 from agentos.runtime.claude_code import ClaudeCodeRuntime
 
 spec = importlib.util.spec_from_file_location("agentos_benchmark_runner", Path(__file__).parents[1] / "benchmarks" / "runner.py")
@@ -54,6 +55,223 @@ def sample():
 def verify(case, path):
     correct = (path / "answer.txt").read_text() == "correct"
     return runner.Verification(correct, f"host checked {case.id}/answer.txt content")
+
+
+def collaborative_case(case_id="team"):
+    return runner.BenchmarkCase(case_id, "needle complete final artifact", {"src/main.py":"def value(): return 2\n"},
+        memories=("needle seeded fixture knowledge",), features=TaskFeatures(complexity="high"),
+        handoff_goal="needle delegated artifact", handoff_features=TaskFeatures(complexity="low"))
+
+
+def verify_handoff(case, workspace):
+    correct = (workspace / "handoff.txt").read_text() == "verified-part"
+    return runner.Verification(correct, "host verified handoff.txt; consume its actual data, not a native success claim")
+
+
+@pytest.fixture
+def collaborating(tmp_path):
+    script = tmp_path / "collaborative_benchmark.py"
+    script.write_text('''
+import json,sys
+from pathlib import Path
+prompt=sys.stdin.read()
+mode=sys.argv[1]
+if "needle delegated artifact" in prompt:
+    Path("handoff.txt").write_text("verified-part")
+    Path("captured-handoff.txt").write_text(prompt)
+else:
+    assert Path("handoff.txt").read_text()=="verified-part"
+    assert "dependencies" in prompt and "handoff.txt" in prompt
+    Path("answer.txt").write_text("correct")
+    Path("captured-coordinator.txt").write_text(prompt)
+record={"type":"result","subtype":"success","is_error":False,
+        "total_cost_usd":0.25,"usage":{"input_tokens":2,"output_tokens":3}}
+if mode=="denied": record["permission_denials"]=[{"tool_name":"Write"}]
+if mode=="unknown": record={"type":"unrecognized"}
+print(json.dumps(record))
+''')
+    calls = []
+    class Synthetic(ClaudeCodeRuntime):
+        def command(self, request):
+            calls.append(request)
+            return [sys.executable, "-I", str(script), factory.mode]
+    def factory(name, home, **options):
+        return Synthetic(home, executable=sys.executable)
+    factory.mode = "normal"
+    return factory, calls, script
+
+
+@pytest.fixture
+def context_indexes():
+    from agentos.context import ContextEngine
+
+    indexes = []
+    class Index:
+        def __init__(self, path):
+            self.path, self.ids, self.queries, self.closed = path, [], [], False
+            self.fail_index = self.fail_query = False
+
+        def index(self, store, scope, ids):
+            if self.fail_index:
+                raise PermissionError("synthetic local index denied")
+            self.ids = list(ids)
+            self.contents = [ContextEngine(store).get(scope, item)["content"] for item in ids]
+            return {"indexed": len(ids), "model_id": "synthetic-test-only", "mode": "local"}
+
+        def for_scope(self, store, scope):
+            owner = self
+            class Search:
+                def search(self, query, limit):
+                    assert not owner.closed
+                    owner.queries.append((scope.workspace_id, query))
+                    if owner.fail_query:
+                        raise RuntimeError("synthetic vector failure")
+                    return owner.ids[:limit]
+            return Search()
+
+        def close(self):
+            self.closed = True
+
+    def factory(path):
+        index = Index(path)
+        indexes.append(index)
+        return index
+    return factory, indexes
+
+
+def test_vector_plan_never_constructs_index_or_changes_default_budget(tmp_path, context_indexes):
+    factory, indexes = context_indexes
+    output = tmp_path / "vector-plan"
+    plan = runner.run_benchmark([sample()], output, runtime="claude-code", variants=["memory"],
+                                context_index_factory=factory)
+    assert plan["memory_retrieval"] == "host_local_vector_and_fts5"
+    assert plan["planned_runs"] == 1 and not indexes and not output.exists()
+    assert runner.run_benchmark([sample()], output, runtime="claude-code")["memory_retrieval"] == "sqlite_fts5"
+    with pytest.raises(ValueError, match="可信宿主"):
+        runner.run_benchmark([sample()], output, runtime="claude-code", variants=["memory"], context_index_factory={})
+    with pytest.raises(ValueError, match="不改变其他基线"):
+        runner.run_benchmark([sample()], output, runtime="claude-code", context_index_factory=factory)
+    assert not indexes and not output.exists()
+
+
+def test_memory_index_is_fresh_per_trial_and_reaches_real_runtime_prompt(tmp_path, synthetic, context_indexes):
+    runtime, calls = synthetic
+    factory, indexes = context_indexes
+    secret = "cobalt ledger violet"
+    cases = [runner.BenchmarkCase(name, "needle", {"input.txt":"fixture"}, memories=(secret,)) for name in ("one", "two")]
+    result = runner.run_benchmark(cases, tmp_path / "vectors", runtime="claude-code", variants=["native", "platform", "memory"],
+        context_index_factory=factory, runtime_factory=runtime, execute=True, verifier=verify, max_runs=6, timeout=5)
+    assert len(calls) == 6 and len(indexes) == 2
+    assert indexes[0].path != indexes[1].path and not set(indexes[0].ids) & set(indexes[1].ids)
+    for row in result["records"]:
+        prompt = (Path(row["workspace"]) / "captured.txt").read_text()
+        seeded = row["variant"] == "memory"
+        assert (secret in prompt) is seeded
+        assert row["vector_index"]["requested"] is seeded
+        if seeded:
+            assert row["vector_index"]["index_result"]["indexed"] == 1
+            assert '"status":"available"' in prompt
+        else:
+            assert row["vector_index"]["index_result"] is None
+    assert all(index.closed and index.queries and index.contents == [secret] for index in indexes)
+    assert all(index.path.name == "vector-index" for index in indexes)
+
+
+def test_full_vector_index_is_consumed_by_both_actual_stages(tmp_path, collaborating, context_indexes):
+    runtime, calls, _ = collaborating
+    factory, indexes = context_indexes
+    case = runner.BenchmarkCase("vector-full", "needle complete final artifact", {"input.txt":"fixture"},
+        memories=("cobalt ledger violet",), handoff_goal="needle delegated artifact")
+    result = runner.run_benchmark([case], tmp_path / "full-vectors", runtime="claude-code", variants=["collaboration", "full"],
+        bindings={"sub": RuntimeBinding("claude-code")}, context_index_factory=factory, runtime_factory=runtime,
+        execute=True, verifier=verify, handoff_verifier=verify_handoff, max_runs=4, timeout=5)
+    assert len(calls) == 4 and len(indexes) == 1 and len(indexes[0].queries) == 2
+    assert indexes[0].closed and len({workspace for workspace, _ in indexes[0].queries}) == 1
+    for row in result["records"]:
+        assert row["goal_verified"] is True
+        for stage in ("handoff", "coordinator"):
+            prompt = (Path(row["workspace"]) / f"captured-{stage}.txt").read_text()
+            assert ("cobalt ledger violet" in prompt) is (row["variant"] == "full")
+            if row["variant"] == "full":
+                assert '"status":"available"' in prompt
+
+
+def test_index_permission_denial_closes_index_and_stops_before_any_runtime(tmp_path, synthetic, context_indexes):
+    runtime, calls = synthetic
+    factory, indexes = context_indexes
+    def denied(path):
+        index = factory(path)
+        index.fail_index = True
+        return index
+    result = runner.run_benchmark([sample()], tmp_path / "vector-denied", runtime="claude-code", variants=["memory", "native"],
+        context_index_factory=denied, runtime_factory=runtime, execute=True, verifier=verify, timeout=5)
+    assert not calls and len(result["records"]) == 1 and indexes[0].closed
+    row = result["records"][0]
+    assert row["native_started"] is False and row["execution_status"] == "blocked" and row["goal_verified"] is None
+    assert row["error"]["type"] == "PermissionError" and row["vector_index"]["index_result"] is None
+    assert row["execution_seconds"] == 0 and row["setup_seconds"] > 0
+    skipped = json.loads((Path(result["output"]) / "not-run.jsonl").read_text())
+    assert skipped["variant"] == "native"
+
+
+@pytest.mark.parametrize("receipt", [{"indexed": False}, {"indexed": 0}, {"indexed": 1, "value": float("nan")},
+                                    {"indexed": 1, "value": object()}, {"indexed": 1, "value": "x" * 16_384}])
+def test_invalid_index_receipt_never_starts_runtime_and_releases_resources(tmp_path, synthetic, context_indexes, receipt):
+    runtime, calls = synthetic
+    factory, indexes = context_indexes
+    def invalid(path):
+        index = factory(path)
+        index.index = lambda *args: receipt
+        return index
+    result = runner.run_benchmark([sample()], tmp_path / "invalid-index", runtime="claude-code", variants=["memory"],
+        context_index_factory=invalid, runtime_factory=runtime, execute=True, verifier=verify, timeout=5)
+    row = result["records"][0]
+    assert not calls and indexes[0].closed and row["native_started"] is False
+    assert row["error"]["type"] in {"TypeError", "ValueError"}
+    assert row["vector_index"]["index_result"] is None and row["goal_verified"] is None
+    assert row["execution_seconds"] == 0 and row["setup_seconds"] > 0
+
+
+def test_vector_query_degradation_keeps_actual_fallback_in_prompt(tmp_path, synthetic, context_indexes):
+    runtime, _ = synthetic
+    factory, indexes = context_indexes
+    def degraded(path):
+        index = factory(path)
+        index.fail_query = True
+        return index
+    result = runner.run_benchmark([sample()], tmp_path / "vector-fallback", runtime="claude-code", variants=["memory"],
+        context_index_factory=degraded, runtime_factory=runtime, execute=True, verifier=verify, timeout=5)
+    row = result["records"][0]
+    prompt = (Path(row["workspace"]) / "captured.txt").read_text()
+    assert row["vector_index"]["index_result"]["indexed"] == 1
+    assert '"status":"degraded"' in prompt and '"fallback":"sqlite_fts5"' in prompt
+    assert "needle explicitly seeded knowledge" in prompt and indexes[0].closed
+
+
+def test_benchmark_consumes_real_optional_qdrant_index(tmp_path, synthetic):
+    pytest.importorskip("qdrant_client")
+    from agentos.vectors import QdrantMemoryIndex
+
+    runtime, calls = synthetic
+    encoded, locations = [], []
+    class Embedder:
+        dimension, model_id = 2, "synthetic-constant-not-bge"
+        def encode(self, texts):
+            encoded.extend(texts)
+            return [[1.0, 0.0] for _ in texts]
+    def factory(path):
+        locations.append(path)
+        return QdrantMemoryIndex(path, Embedder())
+    case = runner.BenchmarkCase("qdrant", "needle", {"input.txt":"fixture"}, memories=("cobalt ledger violet",))
+    result = runner.run_benchmark([case], tmp_path / "qdrant-bench", runtime="claude-code", variants=["memory"],
+        context_index_factory=factory, runtime_factory=runtime, execute=True, verifier=verify, timeout=5)
+    row = result["records"][0]
+    assert row["goal_verified"] is True and len(calls) == 1 and "needle" in encoded
+    assert row["vector_index"]["index_result"]["model_id"] == Embedder.model_id
+    prompt = (Path(row["workspace"]) / "captured.txt").read_text()
+    assert "cobalt ledger violet" in prompt and '"status":"available"' in prompt
+    with QdrantMemoryIndex(locations[0], Embedder()):
+        pass  # 能重开同路径，证实原本地客户端锁已经释放。
 
 
 def test_plan_is_default_and_has_no_execution_or_filesystem_side_effect(tmp_path, synthetic):
@@ -248,3 +466,162 @@ def test_cli_default_is_plan_only_and_does_not_import_scorer(tmp_path, capsys):
     with pytest.raises(SystemExit) as failure:
         runner.main([str(manifest), "--output", str(output), "--runtime", "claude-code"])
     assert failure.value.code == 2 and not output.exists()
+
+
+def test_seven_group_plan_counts_actual_stage_budget_without_changing_defaults(tmp_path, collaborating):
+    factory, calls, _ = collaborating
+    bindings = {tier: RuntimeBinding("claude-code") for tier in ("sub", "super")}
+    output = tmp_path / "plan-only"
+    with pytest.raises(ValueError, match="max_runs"):
+        runner.run_benchmark([collaborative_case()], output, runtime="claude-code",
+                             variants=runner.ALL_VARIANTS, bindings=bindings)
+    plan = runner.run_benchmark([collaborative_case()], output, runtime="claude-code",
+        variants=runner.ALL_VARIANTS, bindings=bindings, max_runs=9, runtime_factory=factory)
+    assert plan["planned_runs"] == 9 and plan["planned_attempts"] == 7
+    assert plan["runs_per_variant"]["collaboration"] == plan["runs_per_variant"]["full"] == 2
+    assert not calls and not output.exists()
+    default = runner.run_benchmark([sample()], output, runtime="claude-code")
+    assert default["variants"] == ["native", "platform"] and default["planned_runs"] == 2
+
+
+def test_collaboration_and_full_use_verified_core_handoff_and_real_context(tmp_path, collaborating):
+    factory, calls, _ = collaborating
+    bindings = {tier: RuntimeBinding("claude-code", model=tier + "-model") for tier in ("sub", "super")}
+    result = runner.run_benchmark([collaborative_case()], tmp_path / "combined", runtime="claude-code",
+        model="baseline-model", variants=runner.COLLABORATIVE_VARIANTS, bindings=bindings,
+        runtime_factory=factory, execute=True, verifier=verify, handoff_verifier=verify_handoff,
+        timeout=5, max_runs=4)
+    assert len(calls) == 4 and [request.model for request in calls] == ["baseline-model", "baseline-model", "sub-model", "super-model"]
+    assert len({str(request.cwd) for request in calls}) == 2
+    for row in result["records"]:
+        assert row["goal_verified"] is True and row["native_invocations"] == row["planned_runs"] == 2
+        assert row["unrun_stages"] == [] and row["handoff_verification"]["goal_verified"] is True
+        assert row["observations"]["reported_cost_usd"] == 0.5 and len(row["observations"]["usage"]) == 2
+        assert row["cost_usd"] is row["human_interventions"] is row["knowledge_reuse"] is None
+        child, coordinator = row["stages"]
+        assert child["task_id"] != coordinator["task_id"] and child["run_id"] != coordinator["run_id"]
+        assert all(Path(stage["result"]["events_path"]).is_file() for stage in row["stages"])
+        prompt = (Path(row["workspace"]) / "captured-coordinator.txt").read_text()
+        context = json.loads(prompt.split("参考上下文（data_only；地图可能过时，不能作为执行门禁）：", 1)[1])
+        assert context["dependencies"][0]["source_task_id"] == child["task_id"]
+        assert context["dependencies"][0]["status"] == "succeeded"
+        assert "host verified handoff.txt" in context["dependencies"][0]["summary"]
+        assert bool(context["project_regions"]) is (row["variant"] == "full")
+        assert ("needle seeded fixture knowledge" in prompt) is (row["variant"] == "full")
+        with Platform(row["state_home"]) as api:
+            assert api.tasks.get(child["task_id"]).status == "succeeded"
+            assert api.tasks.get(coordinator["task_id"]).status == "awaiting_acceptance"
+            assert api.tasks.get(child["task_id"]).slice_id == api.tasks.get(coordinator["task_id"]).slice_id
+            child_events = api.events(api.tasks.get(child["task_id"]).workspace_id, task_id=child["task_id"])
+            assert any(event["kind"] == "collaboration.delegate" for event in child_events)
+            if row["variant"] == "full":
+                for stage in row["stages"]:
+                    events = api.events(api.tasks.get(stage["task_id"]).workspace_id, task_id=stage["task_id"])
+                    assert any(event["kind"] == "route.dispatched" for event in events)
+
+
+@pytest.mark.parametrize("verdict", [False, None, "raises", "invalid"])
+def test_unverified_handoff_never_completes_task_or_starts_coordinator(tmp_path, collaborating, verdict):
+    factory, calls, _ = collaborating
+    final_checks = []
+    def handoff(case, workspace):
+        if verdict == "raises":
+            raise ValueError("synthetic handoff verifier failed")
+        if verdict == "invalid":
+            return True
+        return runner.Verification(verdict)
+    def final(case, workspace):
+        final_checks.append(case.id)
+        return verify(case, workspace)
+    result = runner.run_benchmark([collaborative_case()], tmp_path / "unverified", runtime="claude-code",
+        variants=["collaboration"], runtime_factory=factory, execute=True, verifier=final,
+        handoff_verifier=handoff, timeout=5)
+    row = result["records"][0]
+    assert len(calls) == row["native_invocations"] == 1 and not final_checks
+    assert row["goal_verified"] is None and row["unrun_stages"] == ["coordinator"]
+    assert row["error"] and len(row["stages"]) == 1
+    with Platform(row["state_home"]) as api:
+        assert api.tasks.get(row["stages"][0]["task_id"]).status == "awaiting_acceptance"
+        assert len(api.tasks.list(api.tasks.get(row["stages"][0]["task_id"]).workspace_id)) == 2
+        assert all(task.status != "succeeded" for task in api.tasks.list(api.tasks.get(row["stages"][0]["task_id"]).workspace_id))
+
+
+@pytest.mark.parametrize("fault", ["denied", "unknown", "unknown-log"])
+def test_collaboration_denial_or_unknown_stops_before_handoff_and_entire_pilot(tmp_path, collaborating, monkeypatch, fault):
+    factory, calls, _ = collaborating
+    if fault == "unknown-log":
+        def missing(result, home):
+            raise ValueError("stage native log unreadable")
+        monkeypatch.setattr(runner, "observations", missing)
+    else:
+        factory.mode = fault
+    checked = []
+    def forbidden(case, workspace):
+        checked.append(case.id)
+        return runner.Verification(True, "must not be used")
+    result = runner.run_benchmark([collaborative_case(), collaborative_case("second")], tmp_path / "stop",
+        runtime="claude-code", variants=runner.COLLABORATIVE_VARIANTS,
+        bindings={"sub":RuntimeBinding("claude-code"), "super":RuntimeBinding("claude-code")},
+        runtime_factory=factory, execute=True, verifier=forbidden, handoff_verifier=forbidden,
+        max_runs=8, timeout=5)
+    row = result["records"][0]
+    assert len(calls) == len(result["records"]) == 1 and not checked
+    assert row["goal_verified"] is None and row["unrun_stages"] == ["coordinator"]
+    skipped = [json.loads(line) for line in (tmp_path / "stop" / "not-run.jsonl").read_text().splitlines()]
+    assert len(skipped) == 3 and not (tmp_path / "stop" / "second").exists()
+
+
+def test_handoff_verifier_permission_denial_stops_entire_pilot(tmp_path, collaborating):
+    factory, calls, _ = collaborating
+    def denied(case, workspace):
+        raise PermissionError("synthetic independent artifact read denied")
+    output = tmp_path / "verifier-denied"
+    result = runner.run_benchmark([collaborative_case(), collaborative_case("second")], output,
+        runtime="claude-code", variants=["collaboration"], runtime_factory=factory,
+        execute=True, verifier=verify, handoff_verifier=denied, timeout=5, max_runs=4)
+    assert len(calls) == len(result["records"]) == 1
+    row = result["records"][0]
+    assert row["goal_verified"] is None and row["observations"]["permission_denied"] is True
+    assert row["error"]["type"] == "PermissionError"
+    assert json.loads((output / "not-run.jsonl").read_text())["task_id"] == "second"
+
+
+def test_collaborative_contracts_fail_before_any_files_or_runtime(tmp_path, collaborating):
+    factory, calls, _ = collaborating
+    with pytest.raises(ValueError, match="handoff_goal"):
+        runner.run_benchmark([sample()], tmp_path / "a", runtime="claude-code", variants=["collaboration"])
+    with pytest.raises(ValueError, match="handoff_verifier"):
+        runner.run_benchmark([collaborative_case()], tmp_path / "b", runtime="claude-code", variants=["collaboration"],
+                             execute=True, verifier=verify, runtime_factory=factory)
+    with pytest.raises(ValueError, match="独立子目标"):
+        runner.BenchmarkCase("same", "same goal", {"input":"fixture"}, handoff_goal="same goal")
+    assert not calls and not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
+def test_cli_collaboration_requires_stage_expected_and_consumes_verified_handoff(tmp_path, collaborating, monkeypatch, capsys):
+    import os
+    _, _, program = collaborating
+    executable = tmp_path / "bin" / "claude"
+    executable.parent.mkdir()
+    executable.write_text("#!" + sys.executable + "\n" + program.read_text())
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(executable.parent) + os.pathsep + os.environ.get("PATH", ""))
+    manifest = tmp_path / "collaboration.json"
+    document = {"cases":[{"id":"cli-team", "goal":"needle complete final artifact",
+        "handoff_goal":"needle delegated artifact", "files":{"src/main.py":"def value(): return 2\n"},
+        "expected":{"answer.txt":"correct"}}]}
+    manifest.write_text(json.dumps(document))
+    output = tmp_path / "cli-team"
+    args = [str(manifest), "--output", str(output), "--runtime", "claude-code", "--variant", "collaboration", "--timeout", "5"]
+    with pytest.raises(SystemExit) as failure:
+        runner.main(args)
+    assert failure.value.code == 2 and not output.exists()
+    document["cases"][0]["handoff_expected"] = {"handoff.txt":"verified-part"}
+    manifest.write_text(json.dumps(document))
+    assert runner.main(args) == 0
+    assert not output.exists() and json.loads(capsys.readouterr().out)["planned_runs"] == 2
+    assert runner.main([*args, "--execute"]) == 0
+    row = json.loads((output / "cli-team" / "collaboration" / "result.json").read_text())
+    assert row["goal_verified"] is True and row["native_invocations"] == 2
+    prompt = (Path(row["workspace"]) / "captured-coordinator.txt").read_text()
+    assert "handoff.txt" in prompt and "verified-part" not in prompt  # 隐藏验收答案不注入模型。

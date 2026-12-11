@@ -24,8 +24,8 @@ def texts(values, field, *, required=False):
 
 
 class TaskManager:
-    def __init__(self, store: Store):
-        self.store = store
+    def __init__(self, store: Store, *, cleanup=None):
+        self.store, self.cleanup = store, cleanup
 
     def get(self, task_id: str) -> Task:
         row = self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
@@ -34,6 +34,11 @@ class TaskManager:
         row = dict(row)
         row["constraints"] = tuple(json.loads(row.pop("constraints_json")))
         row["acceptance"] = tuple(json.loads(row.pop("acceptance_json")))
+        ownership = self.store.connection.execute("SELECT role_id,priority FROM role_tasks WHERE task_id=?", (task_id,)).fetchone()
+        if ownership:
+            row.update(owner_role_id=ownership["role_id"], priority=ownership["priority"])
+            checkpoint = self.store.connection.execute("SELECT checkpoint_json FROM executions WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (task_id,)).fetchone()
+            row["progress"] = json.loads(checkpoint[0]) if checkpoint else {}
         return Task(**row)
 
     def list(self, workspace_id: str) -> list[Task]:
@@ -73,21 +78,31 @@ class TaskManager:
         self.get(task_id)
         return [self.get_run(row[0]) for row in self.store.connection.execute("SELECT id FROM runs WHERE task_id=? ORDER BY created_at,id", (task_id,))]
 
-    def create_run(self, task_id: str, runtime: str, *, resume: bool = False, touch_workspace: bool = True) -> Run:
+    def create_run(self, task_id: str, runtime: str, *, resume: bool = False, touch_workspace: bool = True,
+                   execution_id=None, token=None) -> Run:
         if type(touch_workspace) is not bool:
             raise ValueError("touch_workspace 必须是明确 bool，仅表示本次操作是否属于项目使用")
         runtime, now = text(runtime, "runtime"), time.time()
         run_id = new_id("run")
         with self.store.transaction() as db:
             task = self.get(task_id)
-            if task.status == "succeeded" or (task.status in TERMINAL_TASK and not resume):
+            if task.owner_role_id is not None:
+                from .organization import OrganizationService
+                if execution_id is None:
+                    raise PermissionError("角色任务必须通过有效 Execution 执行，不能绕过任职")
+                execution = OrganizationService(self.store)._execution(execution_id, token)
+                if execution.task_id != task_id or execution.run_id is not None:
+                    raise PermissionError("Execution 不属于此任务或已绑定 Runtime")
+            if task.status in {"succeeded", "done"} or (task.status in TERMINAL_TASK and not resume):
                 raise ValueError("任务已终结；失败或取消只能显式恢复，已验收成功须创建新任务")
             if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
                 raise ValueError("任务已有活跃运行，不能重复启动")
-            unmet = db.execute("SELECT d.source_task_id FROM task_dependencies d JOIN tasks t ON t.id=d.source_task_id WHERE d.task_id=? AND t.status!='succeeded'", (task_id,)).fetchall()
+            unmet = db.execute("SELECT d.source_task_id FROM task_dependencies d JOIN tasks t ON t.id=d.source_task_id WHERE d.task_id=? AND t.status NOT IN ('succeeded','done')", (task_id,)).fetchall()
             if unmet:
                 raise ValueError("显式任务依赖尚未交付：" + ", ".join(row[0] for row in unmet))
             db.execute("INSERT INTO runs(id,task_id,runtime,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)", (run_id, task_id, runtime, now, now))
+            if task.owner_role_id is not None:
+                db.execute("UPDATE executions SET run_id=?,cleanup='active',updated_at=? WHERE id=?", (run_id, now, execution_id))
             db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=?", (now, task_id))
             if touch_workspace:
                 db.execute("UPDATE workspaces SET status='active',touched_at=? WHERE id=?", (now, task.workspace_id))
@@ -106,25 +121,32 @@ class TaskManager:
         return self.get_run(run_id)
 
     def finish_run(self, run_id: str, status: str, result: dict, process_exit_code=None, session_id=None) -> Run:
+        with self.store.transaction() as db:
+            return self._finish_run(db, run_id, status, result, process_exit_code, session_id)
+
+    def _finish_run(self, db, run_id, status, result, process_exit_code=None, session_id=None):
+        """复用终态转换，供宿主在已有 fencing 事务内原子提交；不创建嵌套事务。"""
         if status not in TERMINAL_RUN or not isinstance(result, dict):
             raise ValueError("运行必须以明确终态和结构化事实结束")
-        with self.store.transaction() as db:
-            run = self.get_run(run_id)
-            if run.status not in ("pending", "running"):
-                raise ValueError("运行已终结，不得覆盖收据")
-            now = time.time()
-            db.execute("UPDATE runs SET status=?,result_json=?,process_exit_code=?,session_id=?,updated_at=? WHERE id=?", (status, encode(result), process_exit_code, session_id, now, run_id))
-            task = self.get(run.task_id)
-            # 运行成功只进入 awaiting_acceptance，不能自动把任务标为成功。
-            next_task = {"succeeded": "awaiting_acceptance", "blocked": "blocked", "unknown": "unknown", "failed": "failed", "cancelled": "cancelled"}[status]
+        run = self.get_run(run_id)
+        if run.status not in ("pending", "running"):
+            raise ValueError("运行已终结，不得覆盖收据")
+        now = time.time()
+        db.execute("UPDATE runs SET status=?,result_json=?,process_exit_code=?,session_id=?,updated_at=? WHERE id=?", (status, encode(result), process_exit_code, session_id, now, run_id))
+        task = self.get(run.task_id)
+        # 运行成功只进入 awaiting_acceptance，不能自动把任务标为成功。
+        next_task = {"succeeded": "awaiting_acceptance", "blocked": "blocked", "unknown": "unknown", "failed": "failed", "cancelled": "cancelled"}[status]
+        if task.owner_role_id is None:
             db.execute("UPDATE tasks SET status=?,updated_at=? WHERE id=?", (next_task, now, task.id))
-            Store.emit(db, "run." + status, workspace_id=task.workspace_id, task_id=task.id, run_id=run_id, payload=result)
+        Store.emit(db, "run." + status, workspace_id=task.workspace_id, task_id=task.id, run_id=run_id, payload=result)
         return self.get_run(run_id)
 
     def complete(self, task_id: str, evidence: dict[str, str]) -> Task:
         """调用方对每条验收给出实际证据；平台不冒充领域验收者。"""
         with self.store.transaction() as db:
             task = self.get(task_id)
+            if task.owner_role_id is not None:
+                raise PermissionError("角色任务须由带 fencing token 的 Execution 完成")
             if task.status != "awaiting_acceptance":
                 raise ValueError("仅有原生成功且等待验收的任务可以完成")
             if not isinstance(evidence, dict) or set(evidence) != set(task.acceptance):
@@ -137,6 +159,9 @@ class TaskManager:
         return self.get(task_id)
 
     def cancel(self, task_id: str) -> Task:
+        if self.get(task_id).owner_role_id is not None:
+            from .organization import OrganizationService
+            return OrganizationService(self.store, cleanup=self.cleanup).cancel_task(task_id)
         with self.store.transaction() as db:
             task = self.get(task_id)
             if task.status in TERMINAL_TASK:

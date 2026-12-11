@@ -97,16 +97,22 @@ class AffinityStore:
             if binding.provider_id == provider_id:
                 binding.failed = True
 
+    def _purge_expired(self, now: float) -> None:
+        # 复用择路查询的 TTL 判定；观测不续期，也不丢弃尚未过期的失败链。
+        for key in list(self._binds):
+            self.get(key, now)
+
     def active_domains(self, now: float | None = None) -> dict[str, int]:
         now = time.time() if now is None else now
+        self._purge_expired(now)
         out: dict[str, int] = {}
-        for b in list(self._binds.values()):
-            if now - b.bound_at <= self.ttl_s:
-                out[b.cache_domain] = out.get(b.cache_domain, 0) + 1
+        for b in self._binds.values():
+            out[b.cache_domain] = out.get(b.cache_domain, 0) + 1
         return out
 
     def snapshot(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
+        self._purge_expired(now)
         return [
             {
                 # 键里带着入口别名（`<alias>\x00<session>`）；对外的 session_id

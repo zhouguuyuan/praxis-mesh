@@ -41,6 +41,14 @@ with runtime_for("claude-code", "/path/to/platform-state") as runtime:
 
 Claude Code 适配器不能保证只读执行，收到 `access="read-only"` 会在启动前拒绝。需要只读空间时选择具有原生只读沙箱的适配器。沙箱由官方 CLI 实现，平台适配层本身不是 OS 安全边界。
 
+## SeatMux 原生服务适配
+
+`runtime_for("seatmux", state_home, agent="antigravity")` 直接复用外部 `seatmux run`，不要求启动 llm_gateway。提示通过 stdin 传递，模型与账号仍由显式宿主输入及 SeatMux 原生机制负责；平台不复制认证、查询账号、自动重放或添加 `--allow-tool`。
+
+2026-12-10 已通过本机 `seatmux --help`、`seatmux run --help` 与 `seatmux schema` 核对公开契约（schema_version=1）：支持 `antigravity/agy`、`claude/cc/claude-code`、`codex`。`agy` 自动选号必须显式指定 `RuntimeRequest.model`；原生 CC/Codex `run` 必须通过适配器的 `account` 提供明确账号 ID。缺少这些必需输入时在启动前报错，不为寻找可用输入触发认证或模型请求。
+
+`python3 -m pytest tests/test_integrations.py -q` 通过合成原生进程验证参数、stdin、真实 Task/Run/Execution、有效角色约束加载、原始收据保留及启动前拒绝。公开 CLI 契约核对与这些本机测试本身不等于 SeatMux 源码审查、真实模型任务或生产验收；后续新增原生只读授权下的源码审查与复用边界另见[组织文档](../../../docs/ORGANIZATION.md)。该适配器不保证只读执行或 Session 恢复，不能为满足调用要求伪造这些能力。
+
 ## 公开 Runtime 注册与能力协商
 
 ```python
@@ -131,10 +139,44 @@ runtime = runtime_for(
 
 - `LocalEnvironment()`：保持 argv 与工作目录，不套 Shell。
 - `WorktreeEnvironment(parent, remove_clean=False)`：从当前已提交 HEAD 建立 detached worktree，保留原目录的相对位置。**不复制未提交修改**。默认保留工作树；显式允许清理时也不删除含修改、未跟踪或忽略文件的工作树，不使用 `--force`，不提交或推送代码。Worktree 是写入隔离，不是安全沙箱。
-- `SSHEnvironment(target, remote_cwd)`：明确指定主机与远端绝对路径，使用 BatchMode、已知主机严格检查、不创建转发；所有远端参数逐项 quote。不传本机代理或复制凭据。取消只能保证本机 SSH transport 清理，不能证明远端所有后代已终止，结果明确为 `remote_unknown`。尚无远端只读策略，因此只读请求明确拒绝。
+- `SSHEnvironment(target, remote_cwd, config_file=None)`：明确指定主机与远端绝对路径，使用 BatchMode、已知主机严格检查、不创建端口、认证代理或 X11 转发；所有远端参数逐项 quote。不传本机 HTTP 代理或复制凭据。可选 `config_file` 交给 OpenSSH 原生 `-F` 处理非默认端口、IdentityFile、UserKnownHostsFile 等配置，不修改 `~/.ssh/config` 或 known_hosts；默认不传则保留原生配置发现。选择文件必须是可信宿主的普通文件，**不是不可信项目或 HTTP 参数**：OpenSSH 配置本身可声明 ProxyCommand／Match exec 等本机命令，AgentOS 不将其当作沙箱。命令行固定的 BatchMode／StrictHostKeyChecking／禁止转发和 LocalCommand 不能由文件降低；认证仍由 OpenSSH 负责，不提供密码、主机信任自动接受或审批绕过。取消只能保证本机 SSH transport 清理，不能证明远端所有后代已终止，结果明确为 `remote_unknown`。尚无远端只读策略，因此只读请求明确拒绝。
 - `ContainerEnvironment(image, daemon_socket="/var/run/docker.sock")`：仅连接明确的本机 Unix socket，不继承可能指向生产的 Docker context。只用已有镜像（`--pull=never`），默认无网络、非 root UID、只读根文件系统、去除 capabilities、禁止提权并限制 CPU／RAM／进程数；只绑定当前工作目录，不挂载宿主凭据或 Docker socket。只清理本次唯一名称且归属标签匹配的容器。镜像中必须已有所需程序；不会自动安装或联网。
 
 `ProcessResult.environment` 保存实际环境和清理结果。清理失败是错误，不会静默记为资源已释放。ACP SDK worker 支持 Local/Worktree；以环境准备后的真实 cwd 建立 session，不把原始宿主 cwd 覆盖回隔离工作树。远端／容器仍明确拒绝，避免错误映射宿主 helper 路径。
+
+### SSH 独立宿主配置
+
+配置由宿主保管，密钥、known_hosts 与远端程序必须事先准备；平台不会复制、下载或自动信任它们：
+
+```sshconfig
+Host analysis-host
+  HostName host.example.invalid
+  Port 2222
+  User worker
+  IdentityFile /private/ssh/worker-key
+  IdentitiesOnly yes
+  UserKnownHostsFile /private/ssh/known_hosts
+```
+
+```bash
+./agentos run TASK_ID --runtime claude-code --environment ssh \
+  --ssh-target analysis-host --remote-cwd /srv/project \
+  --ssh-config /private/ssh/analysis.conf
+```
+
+远端必须已有所选原生 CLI；本机平台的 `--data-home` 仍留在本机。错误的配置文件在传输前拒绝，未知或不匹配的主机密钥由 OpenSSH 拒绝，不自动重试。去掉 `--ssh-config` 即恢复原生默认配置选择；不需要回滚任何全局文件。
+
+新增入口复用 [OpenSSH `-F/-G/-a/-x` 手册](https://man.openbsd.org/ssh.1)；独立端口、配置及自有 host/user key 夹具参考 [OpenSSH 回归测试契约](https://github.com/openssh/openssh-portable/blob/268bdcb0/regress/README.regress)，没有复制其脚本或引入第二种 SSH 客户端。
+
+```bash
+# 纯配置／CLI 与已有 SSH 参数边界，不连接远端：
+python -m pytest tests/test_ssh_transport.py tests/test_runtime_extensions.py -k ssh -q
+# Linux 本机显式 loopback 集成；只生成测试密钥、启动自有 sshd，不接触现有服务：
+AGENTOS_TEST_SSHD=1 python -m pytest tests/test_ssh_transport.py -q \
+  --basetemp "$(mktemp -d "$HOME/.cache/agentos-ssh-test.XXXXXXXX")"
+```
+
+loopback 测试验证实际 SSH 传输、远端引号目录、Platform 上下文与合成工件，以及主机密钥不匹配时的拒绝。它不证明生产远端、真实模型或取消后的远端后代清理。未显式开启时两项 loopback 例明确跳过；显式开启但缺依赖、认证失败或服务无法启动时测试失败，不把不可用环境记为通过。
 
 ## 状态与隐私
 

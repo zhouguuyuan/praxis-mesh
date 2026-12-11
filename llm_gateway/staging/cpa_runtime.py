@@ -1478,24 +1478,39 @@ def handover_codex(*, vault_root=None, runtime_root=None, source_auth_dir=None,
     except OSError:
         raise HandoverError("runtime directory unusable") from None
 
+    attempted: list[str] = []
+
+    def restore_runtime() -> bool:
+        # 两个失败出口共用交接前字节；恢复失败仍继续尝试其他本次文件。
+        complete = True
+        for name in reversed(attempted):
+            try:
+                _atomic_write(auth_dir / name, previous[name], 0o600)
+            except OSError:
+                complete = False
+        return complete
+
     try:
         for name in sorted(replacements):
+            attempted.append(name)
             _atomic_write(auth_dir / name, _json_bytes(replacements[name]), 0o600)
     except OSError:
+        restored = restore_runtime()
         raise HandoverError(
             "runtime auth write failed",
-            next_step="检查 runtime 权限与磁盘；vault 未改动",
+            next_step=("runtime 已恢复交接前快照，vault 未改动；检查权限与磁盘后再操作"
+                       if restored else
+                       "runtime 恢复未完成，vault 未改动；保持停机，检查磁盘并从旧源恢复后再操作"),
         ) from None
 
     try:
         vault.encrypt(new_payload)
     except CpaRuntimeError:
-        # vault 未变；尽力把 runtime 恢复成 access-only，避免半交接。
-        for name, data in previous.items():
-            try:
-                _atomic_write(auth_dir / name, data, 0o600)
-            except OSError:
-                pass
+        if not restore_runtime():
+            raise HandoverError(
+                "runtime auth restore failed",
+                next_step="vault 写入失败且 runtime 恢复未完成；保持停机，核对 vault 与旧源并恢复后再操作",
+            ) from None
         raise
 
     codex_count = sum(1 for item in new_auth.values()
@@ -1548,7 +1563,7 @@ def _adopt_google_payload(raw: dict) -> dict:
 
 
 def adopt(*, vault_root=None, runtime_root=None, output=None,
-          vault=None, now=None) -> dict:
+          vault=None, now=None, manifest=None) -> dict:
     """把 CPA 自己在 runtime/auth 中新登录的凭据收编进 vault。
 
     旧实现不接纳官方登录新增 JSON，导致 checkpoint 停服务；现在受管 full-mode
@@ -1567,14 +1582,21 @@ def adopt(*, vault_root=None, runtime_root=None, output=None,
         config_path = runtime / "config.yaml"
         if config_path.is_file():
             config = _parse_yaml_mapping(config_path.read_text(encoding="utf-8"), AdoptError)
-            port = config.get("port", DEFAULT_PORT)
+            server = config.get("server")
+            port = server.get("port") if isinstance(server, dict) else None
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise AdoptError(
+                    "runtime port invalid",
+                    next_step="确认 config.yaml 的 server.port 为有效整数；未知监听状态不收编",
+                )
             if _runtime_is_listening(port):
                 raise AdoptError("runtime port is serving",
                                  next_step="先停止 CPA；正常受管 Codex 登录无需离线 adopt")
         try:
             summary = checkpoint(
                 vault=vault, vault_root=vault_root, runtime_root=runtime,
-                now=now, adopt_new=True, _adopt_google=True, _require_new=True,
+                now=now, manifest=manifest,
+                adopt_new=True, _adopt_google=True, _require_new=True,
             )
         except CheckpointError as exc:
             raise AdoptError(str(exc), next_step=exc.next_step) from None
@@ -1753,6 +1775,8 @@ def _parser():
     adp = sub.add_parser("adopt", help="把 CPA 新登录的 runtime auth 收编进 vault")
     _add_common(adp)
     adp.add_argument("--output", default=None)
+    adp.add_argument("--manifest", default=None,
+                     help="复用 checkpoint 的公开 manifest 绑定；自定义端口须提供")
     return parser
 
 
@@ -1809,6 +1833,7 @@ def main(argv=None) -> int:
                 vault=_new_vault(args.vault_root),
                 runtime_root=args.runtime_root,
                 output=Path(args.output) if args.output else None,
+                manifest=Path(args.manifest) if args.manifest else None,
             )
             # 只给数量与文件名，不打印任何凭据值。
             print(f"vault={summary['vault_path']} "

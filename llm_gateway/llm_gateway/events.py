@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -139,7 +140,7 @@ class DesktopNotifier:
     def send(self, ev: Event) -> None:
         if not self._exe:
             return
-        subprocess.run(
+        result = subprocess.run(
             [
                 self._exe,
                 "-a", "llm_gateway",
@@ -153,6 +154,8 @@ class DesktopNotifier:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        if result.returncode != 0:
+            raise RuntimeError(f"notify-send 退出码 {result.returncode}")
 
 
 class TelegramNotifier:
@@ -183,16 +186,21 @@ class TelegramNotifier:
         payload = json.dumps(
             {"chat_id": self._chat_id, "text": ev.render(), "disable_notification": False}
         ).encode()
-        req = urllib.request.Request(
-            url, data=payload, headers={"Content-Type": "application/json"}
-        )
-        handlers: list[urllib.request.BaseHandler] = []
-        if self._proxy:
-            handlers.append(urllib.request.ProxyHandler({"http": self._proxy, "https": self._proxy}))
-        opener = urllib.request.build_opener(*handlers)
-        with opener.open(req, timeout=10) as resp:
-            resp.read()
-        # ⛔ 不打印 url：它内嵌了 token。
+        try:
+            req = urllib.request.Request(
+                url, data=payload, headers={"Content-Type": "application/json"}
+            )
+            handlers: list[urllib.request.BaseHandler] = []
+            if self._proxy:
+                handlers.append(urllib.request.ProxyHandler({"http": self._proxy, "https": self._proxy}))
+            opener = urllib.request.build_opener(*handlers)
+            with opener.open(req, timeout=10) as resp:
+                resp.read()
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Telegram HTTPError: HTTP {exc.code}") from None
+        except Exception as exc:  # noqa: BLE001 —— 原异常文本可能包含 token／代理凭据
+            raise RuntimeError(f"Telegram {type(exc).__name__}") from None
+        # ⛔ 不打印 url 或原异常文本：它们可能内嵌 token。
 
 
 def build_notifiers(control: ControlConfig, proxy: str | None = None) -> list[Notifier]:

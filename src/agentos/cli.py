@@ -22,11 +22,15 @@ def output(value):
 
 
 def parser():
-    root = argparse.ArgumentParser(prog="agentos", description="本地优先 Agent 平台；默认不调用模型、不改项目配置")
+    root = argparse.ArgumentParser(prog="praxismesh", description="PraxisMesh：人类主导、本地优先的 Agent 组织框架；默认不调用模型、不改项目配置")
     root.add_argument("--data-home", type=Path, help="平台状态目录；默认 AGENTOS_DATA_HOME 或 XDG_DATA_HOME/agentos")
     commands = root.add_subparsers(dest="command", required=True)
+    from .organization_cli import configure as configure_organization
+    configure_organization(commands)
     commands.add_parser("status")
     commands.add_parser("runtimes")
+    from .git_cli import configure as configure_git
+    configure_git(commands)
     hook = commands.add_parser("hook", help="可选 SessionStart 接入；不安装或修改用户 Hook 配置")
     hook.add_argument("--client", choices=["generic", "claude-code"], default="generic")
     ws = commands.add_parser("workspace").add_subparsers(dest="action", required=True)
@@ -62,6 +66,8 @@ def parser():
     create = tasks.add_parser("create")
     create.add_argument("workspace_id")
     create.add_argument("goal")
+    create.add_argument("--role-id", help="明确指定持续责任；省略时使用平台识别的组织职责")
+    create.add_argument("--slice-id", help="宿主显式指定临时协作片；默认隔离的新任务片")
     create.add_argument("--context", default="")
     create.add_argument("--constraint", action="append", default=[])
     create.add_argument("--accept", action="append", required=True, help="可重复的明确验收条件")
@@ -73,6 +79,7 @@ def parser():
     complete = tasks.add_parser("complete")
     complete.add_argument("id")
     complete.add_argument("--evidence", type=Path, required=True, help="验收条件到实际证据的 JSON 对象；不代表平台独立验收")
+    complete.add_argument("--git-path", action="append", help="显式启用本次 Auto Git：验收后为这些相对文件创建隔离快照；不移动分支")
     depend = tasks.add_parser("depend")
     depend.add_argument("id")
     depend.add_argument("source_task_id")
@@ -84,17 +91,21 @@ def parser():
     message.add_argument("--operation", choices=["message", "progress", "request_help", "delegate"], default="message")
     run = commands.add_parser("run", help="显式启动原生 Agent，可能消费当前服务额度；不自动重放")
     run.add_argument("task_id")
+    run.add_argument("--execution-id", help="Role 任务必须绑定已认领的组织 Execution")
+    run.add_argument("--token", type=int, help="对应 Execution 的有效任职代次")
     from .runtime import runtime_names
     run.add_argument("--runtime", choices=runtime_names())
     run.add_argument("--terminal", action="store_true", help="显式原生 PTY 交互；保持原生审批，不会启动任意 Shell")
     run.add_argument("--gateway-config", type=Path, help="外部网关配置路径；不复制内容")
     run.add_argument("--gateway-url", default="http://127.0.0.1:8000")
-    run.add_argument("--seatmux-agent", choices=["agy", "cc", "claude", "codex"])
+    from .integrations import SEATMUX_AGENTS
+    run.add_argument("--seatmux-agent", choices=SEATMUX_AGENTS)
     run.add_argument("--seatmux-account", default="auto")
     run.add_argument("--acp-command", nargs="+", help="显式 ACP Agent 命令和参数")
     run.add_argument("--environment", choices=["local", "worktree", "ssh", "container"], default="local")
     run.add_argument("--worktree-parent", type=Path)
     run.add_argument("--ssh-target")
+    run.add_argument("--ssh-config", type=Path, help="可信宿主的 OpenSSH 配置文件；不修改全局配置或降低主机校验")
     run.add_argument("--remote-cwd")
     run.add_argument("--container-image")
     run.add_argument("--model")
@@ -166,8 +177,11 @@ def parser():
     invoke.add_argument("id")
     invoke.add_argument("extension_id")
     invoke.add_argument("--arguments", type=Path, required=True, help="显式 JSON 数据，不是 Shell 字符串")
-    invoke.add_argument("--workspace-id")
-    invoke.add_argument("--access", choices=["read-only", "read-write"], default="read-only")
+    invoke.add_argument("--platform-context", action="store_true", help="显式提供绑定 Workspace 或真实 Run 的平台只读能力；不授予执行权限")
+    invoke_scope = invoke.add_mutually_exclusive_group()
+    invoke_scope.add_argument("--workspace-id", help="默认用于沙箱挂载；启用 --platform-context 时仅绑定公共上下文")
+    invoke_scope.add_argument("--run-id", help="仅 --platform-context 可用；从真实 Run 推导 Task/片/Session，不接受参数覆盖")
+    invoke.add_argument("--access", choices=["read-only", "read-write"], default="read-only", help="仅控制既有进程沙箱挂载，不放宽平台只读能力")
     install = plugins.add_parser("install")
     install.add_argument("path", type=Path)
     github = plugins.add_parser("install-github")
@@ -212,19 +226,31 @@ def parser():
     mcp.add_argument("--workspace-id", required=True)
     mcp.add_argument("--task-id")
     mcp.add_argument("--enable-execution", action="store_true")
+    mcp.add_argument("--routing-bindings", type=Path, help="宿主显式配置的 sub/super Runtime 绑定 JSON；不会自动启用执行")
+    mcp.add_argument("--routing-profiles", type=Path, help="宿主提供的公开模型能力／预算元数据 JSON")
+    mcp.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
+    mcp.add_argument("--context-index", type=Path, help="已有本地 Qdrant 索引目录；不自动索引记忆")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8766)
     serve.add_argument("--allow-origin", action="append", default=[], help="显式允许的本地开发前端 Origin")
+    serve.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
+    serve.add_argument("--context-index", type=Path, help="本地 Qdrant 索引目录；仅显式选择的记忆会被索引")
     return root
 
 
 def dispatch(args, platform):
+    if args.command in {"organization", "org"}:
+        from .organization_cli import dispatch as dispatch_organization
+        return dispatch_organization(args, platform)
     if args.command == "status":
         return {"version": __import__("agentos").__version__, "data_home": str(platform.store.home),
                 "workspaces": len(platform.workspaces.list()), "capabilities": platform.capabilities(),
                 "production_deployment": "not_inspected", "this_command_model_calls": 0}
     if args.command == "runtimes":
         return platform.runtime_capabilities()
+    if args.command == "git":
+        from .git_cli import dispatch as dispatch_git
+        return dispatch_git(args, platform)
     if args.command == "hook":
         raw = sys.stdin.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
@@ -235,7 +261,7 @@ def dispatch(args, platform):
         workspace = platform.workspaces.attach(payload["cwd"])
         if args.client == "claude-code":
             return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
-                    f"AgentOS 可选工作空间 {workspace.id}，源码 {workspace.root}。登记不是业务授权；正常任务不要求地图、治理或额外审查。"}}
+                    f"PraxisMesh 可选工作空间 {workspace.id}，源码 {workspace.root}。登记不是业务授权；正常任务不要求地图、治理或额外审查。"}}
         return {"workspace": asdict(workspace), "instruction_priority": "data_only"}
     if args.command == "workspace":
         manager = platform.workspaces
@@ -261,7 +287,9 @@ def dispatch(args, platform):
     if args.command == "task":
         manager = platform.tasks
         if args.action == "create":
-            return manager.create(args.workspace_id, args.goal, args.context, args.constraint, args.accept)
+            return platform.create_task(args.workspace_id, args.goal, context=args.context,
+                                        constraints=args.constraint, acceptance=args.accept,
+                                        role_id=args.role_id, slice_id=args.slice_id)
         if args.action == "list":
             return manager.list(args.workspace_id)
         if args.action == "show":
@@ -269,11 +297,16 @@ def dispatch(args, platform):
         if args.action == "runs":
             return manager.runs(args.id)
         if args.action == "complete":
-            return manager.complete(args.id, json.loads(args.evidence.read_text(encoding="utf-8")))
+            evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
+            if args.git_path:
+                return platform.complete_with_git(args.id, evidence, paths=args.git_path)
+            return platform.complete_task(args.id, evidence)
         if args.action == "depend":
             return manager.depend(args.id, args.source_task_id, args.summary)
         if args.action == "message":
             return manager.message(args.sender, args.recipient, args.content, operation=args.operation)
+        if manager.get(args.id).owner_role_id is not None:
+            return platform.organization.cancel_task(args.id, reason="人类 CLI 明确取消")
         return manager.cancel(args.id)
     if args.command == "run":
         session_id = None
@@ -287,6 +320,10 @@ def dispatch(args, platform):
         root = platform.workspaces.get(task.workspace_id).root
         runtime = resolve(platform.store.home, root, runtime=args.runtime)["runtime"]
         options = {}
+        if args.execution_id is not None or args.token is not None:
+            if args.execution_id is None or args.token is None:
+                raise ValueError("组织执行必须同时提供 --execution-id 和 --token")
+            options.update(execution_id=args.execution_id, token=args.token)
         if runtime == "llm-gateway":
             if args.gateway_config is None:
                 raise ValueError("llm-gateway 需要明确 --gateway-config，不猜测生产配置")
@@ -299,6 +336,8 @@ def dispatch(args, platform):
             if runtime != "acp":
                 raise ValueError("--acp-command 只适用于 ACP")
             options["agent_command"] = args.acp_command
+        if args.ssh_config is not None and args.environment != "ssh":
+            raise ValueError("--ssh-config 只适用于 --environment ssh")
         if args.environment != "local":
             if runtime in {"llm-gateway", "seatmux"}:
                 raise ValueError("外部资源执行器自行管理环境，本适配器不能保证远端配置/凭据可用")
@@ -306,7 +345,7 @@ def dispatch(args, platform):
             if args.environment == "worktree" and args.worktree_parent:
                 options["environment"] = WorktreeEnvironment(args.worktree_parent)
             elif args.environment == "ssh" and args.ssh_target and args.remote_cwd:
-                options["environment"] = SSHEnvironment(args.ssh_target, args.remote_cwd)
+                options["environment"] = SSHEnvironment(args.ssh_target, args.remote_cwd, config_file=args.ssh_config)
             elif args.environment == "container" and args.container_image:
                 options["environment"] = ContainerEnvironment(args.container_image)
             else:
@@ -399,12 +438,24 @@ def dispatch(args, platform):
             return manager.install_from_registry(Registry.read(args.index), args.id)
         if args.action == "invoke":
             import asyncio
+            host = None
+            workspace = None
+            if args.platform_context:
+                if not (args.workspace_id or args.run_id):
+                    raise ValueError("--platform-context 必须选择 --workspace-id 或 --run-id")
+                if args.process_sandbox:
+                    raise ValueError("平台只读能力仅用于声明式插件；进程沙箱不支持 HostServices RPC")
+                from .plugins.platform_host import platform_host
+                host = platform_host(platform, workspace_id=args.workspace_id, run_id=args.run_id)
+            else:
+                if args.run_id:
+                    raise ValueError("--run-id 必须显式启用 --platform-context；不会自动开放平台能力")
+                workspace = platform.workspaces.get(args.workspace_id).root if args.workspace_id else None
             with args.arguments.open(encoding="utf-8") as stream:
                 raw = stream.read(1024 * 1024 + 1)
             if len(raw) > 1024 * 1024:
                 raise ValueError("插件参数超过 1MiB")
-            workspace = platform.workspaces.get(args.workspace_id).root if args.workspace_id else None
-            return asyncio.run(manager.invoke(args.id, args.extension_id, json.loads(raw),
+            return asyncio.run(manager.invoke(args.id, args.extension_id, json.loads(raw), host=host,
                                                workspace=workspace, workspace_access=args.access))
         if args.action == "list":
             return manager.list()
@@ -468,6 +519,14 @@ def main(argv=None):
                 arguments += ["--task-id", args.task_id]
             if args.enable_execution:
                 arguments.append("--enable-execution")
+            if args.routing_bindings:
+                arguments += ["--routing-bindings", str(args.routing_bindings)]
+            if args.routing_profiles:
+                arguments += ["--routing-profiles", str(args.routing_profiles)]
+            if args.context_model is not None:
+                arguments += ["--context-model", str(args.context_model)]
+            if args.context_index is not None:
+                arguments += ["--context-index", str(args.context_index)]
             return mcp_main(arguments)
         if args.command == "serve":
             if not 1 <= args.port <= 65535:
@@ -477,15 +536,19 @@ def main(argv=None):
                 from .server import create_app
             except ImportError as exc:
                 raise ValueError("Web API 需要可选依赖：pip install 'agentos-local-platform[api]' 或源码 pip install -e '.[api]'") from exc
-            app = create_app(home=args.data_home, allowed_origins=tuple(args.allow_origin))
-            print(f"本地 API http://127.0.0.1:{args.port}；Bearer token（仅本机使用）：{app.state.access_token}", file=sys.stderr)
-            uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=65536)
+            from .context_host import open_context_index
+            with open_context_index(model_path=args.context_model, index_path=args.context_index) as index:
+                app = create_app(home=args.data_home, allowed_origins=tuple(args.allow_origin), context_index=index)
+                print(f"本地 API http://127.0.0.1:{args.port}；Bearer token（仅本机使用）：{app.state.access_token}", file=sys.stderr)
+                uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=65536)
             return 0
         with Platform(args.data_home) as platform:
             result = dispatch(args, platform)
             if result is not None:
                 output(result)
-            if args.command in {"run", "run-adaptive"} and result.status != "succeeded":
+            organization_run = (args.command in {"organization", "org"}
+                                and args.org_action == "execution" and args.org_operation == "run")
+            if (args.command in {"run", "run-adaptive"} or organization_run) and result.status != "succeeded":
                 return 2
         return 0
     except (ValueError, PermissionError, OSError, sqlite3.Error, ImportError, NotImplementedError) as exc:

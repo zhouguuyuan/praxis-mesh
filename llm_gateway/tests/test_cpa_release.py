@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from test_staging_promote import stage_code_sha
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "staging"))
 
@@ -636,8 +638,7 @@ def arm_gate(staging: dict, body: str) -> None:
 
     candidate = staging["candidate"]
     candidate.write_text(body, encoding="utf-8")
-    code_line = f"{sha_file(staging['code'])}  llm_gateway/stub.py\n"
-    code_sha = sha_bytes(code_line.encode())
+    code_sha = stage_code_sha(staging["script"])
     candidate_sha = sha_file(candidate)
     for kind in ("accept", "verify"):
         (staging["results"] / f"{kind}-20261107-000000.txt").write_text(

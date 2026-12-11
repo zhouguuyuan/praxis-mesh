@@ -48,9 +48,14 @@ class SubResult:
 
 
 def _failure(target: ExecutionTarget, code: str, message: str, exit_code: int = 1,
-             diagnostic: str = "") -> SubResult:
-    return SubResult(target, {"status": "error", "error": {"code": code, "message": message}},
-                     exit_code, diagnostic)
+             diagnostic: str = "", *, native_exit_code: int | None = None,
+             descendants_at_exit: bool | None = None) -> SubResult:
+    payload = {"status": "error", "error": {"code": code, "message": message}}
+    if native_exit_code is not None:
+        payload.update(native_exit_code=native_exit_code, exit_code=native_exit_code)
+    if descendants_at_exit is not None:
+        payload["descendants_at_exit"] = descendants_at_exit
+    return SubResult(target, payload, exit_code, diagnostic)
 
 
 def _invalid_cwd(cwd: str, state_home: Path | None = None) -> bool:
@@ -140,16 +145,30 @@ class NativeAgentExecutor(SubExecutor):
             cancelled = isinstance(exc, KeyboardInterrupt)
             return _failure(target, "cancelled" if cancelled else "timeout",
                             "任务已停止；不会自动重放", 130 if cancelled else 124,
-                            stderr.decode(errors="replace"))
+                            stderr.decode(errors="replace"), native_exit_code=proc.returncode)
         diagnostic = stderr.decode(errors="replace")
+        descendants_at_exit = _group_exists(proc.pid)
+        if descendants_at_exit:
+            # EOF 只证明输出已关闭；正常退出也必须回收本次自有组，不算任务成功。
+            _signal_group(proc.pid, signal.SIGTERM)
+            deadline = time.monotonic() + 0.3
+            while _group_exists(proc.pid) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            if _group_exists(proc.pid):
+                _signal_group(proc.pid, signal.SIGKILL)
         try:
             payload = json.loads(stdout)
             if not isinstance(payload, dict):
                 raise ValueError("结果不是 JSON 对象")
         except (ValueError, UnicodeDecodeError):
-            return _failure(target, "invalid_result", "官方 CLI 未返回有效 JSON 终态", 1, diagnostic)
+            return _failure(
+                target, "process_group_remained" if descendants_at_exit else "invalid_result",
+                "CLI 退出后仍有本次同组后代；已尝试回收，不计成功" if descendants_at_exit
+                else "官方 CLI 未返回有效 JSON 终态", 1, diagnostic,
+                native_exit_code=proc.returncode, descendants_at_exit=descendants_at_exit,
+            )
         response = payload.get("result")
-        valid = (proc.returncode == 0 and payload.get("is_error") is False
+        valid = (not descendants_at_exit and proc.returncode == 0 and payload.get("is_error") is False
                  and payload.get("subtype") == "success" and isinstance(response, str)
                  and bool(response.strip()) and not payload.get("permission_denials"))
         result = {
@@ -160,11 +179,29 @@ class NativeAgentExecutor(SubExecutor):
             "session_id": payload.get("session_id"), "permission_denials": payload.get("permission_denials"),
             "usage": payload.get("usage"), "served_model": None, "selected_account": None,
             "duration_seconds": round(time.monotonic() - started, 4),
+            "descendants_at_exit": descendants_at_exit,
         }
         if not valid:
-            result["error"] = {"code": "permission_denied" if payload.get("permission_denials") else "native_agent_failed",
-                               "message": "官方 CLI 退出状态、权限或终态未满足成功契约"}
+            error_code = ("permission_denied" if payload.get("permission_denials")
+                          else "process_group_remained" if descendants_at_exit
+                          else "native_agent_failed")
+            result["error"] = {
+                "code": error_code,
+                "message": "CLI 退出后仍有本次同组后代；已尝试回收，不计成功" if descendants_at_exit
+                else "官方 CLI 退出状态、权限或终态未满足成功契约",
+            }
         return SubResult(target, result, 0 if valid else 1, diagnostic)
+
+
+def _group_exists(pid: int) -> bool:
+    """只探测本次 start_new_session 创建的组；无法确认时不声称已清理。"""
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OSError):
+        return True
+    return True
 
 
 def _signal_group(pid: int, sig: int) -> None:

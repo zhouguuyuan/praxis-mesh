@@ -735,7 +735,7 @@ def parse_anthropic_sse(lines: list[str]) -> dict:
         if not isinstance(item, dict):
             continue
         item_type = item.get("type")
-        if item_type == "error":
+        if item_type == "error" or item.get("error") is not None:
             saw_error = True
             error_payload = item
         elif item_type == "message_start":
@@ -766,7 +766,8 @@ def parse_anthropic_sse(lines: list[str]) -> dict:
         elif item_type == "message_delta":
             stop_reason = (item.get("delta") or {}).get("stop_reason")
             if item.get("usage"):
-                usage = item["usage"]
+                # delta 是累计字段更新；缺省的输入计数沿用 message_start，不累加。
+                usage.update(item["usage"])
         elif item_type == "message_stop":
             saw_message_stop = True
     if "error" in events:
@@ -1017,11 +1018,12 @@ def native_stack(*, binary: str | os.PathLike[str] = cpa.DEFAULT_BINARY,
             _readers=tuple(readers),
         )
     finally:
-        cpa._stop(cpa_proc, "CPA")  # noqa: SLF001
-        if mock is not None:
-            mock.stop()
-        for reader in readers:
-            reader.join()
+        with contextlib.ExitStack() as cleanup:
+            for reader in readers:
+                cleanup.callback(reader.join)
+            if mock is not None:
+                cleanup.callback(mock.stop)
+            cleanup.callback(cpa._stop, cpa_proc, "CPA")  # noqa: SLF001
         if runtime is not None and not keep_runtime:
             shutil.rmtree(runtime, ignore_errors=True)
 
@@ -1146,6 +1148,8 @@ def case_text_sse(stack: NativeStack, timeout: float) -> dict:
             result.get("status") == 200
             and "hello native stream" in str(result.get("text", ""))
             and result.get("saw_message_stop") is True
+            and result.get("stop_reason") == "end_turn"
+            and result.get("saw_error") is False
             and result.get("truncated") is False
             and recorded is not None
             and "alt=sse" in str(recorded.get("query", ""))
@@ -1701,6 +1705,8 @@ def run_matrix(output: Path | None = None, *,
             if not evidence["ok"]:
                 evidence["cpa_log_tail"] = stack.log_tail()
     except Exception as exc:
+        # 用例通过后清理仍可能失败；保留逐项结果，但整轮不能继续宣称成功。
+        evidence["ok"] = False
         evidence["error"] = f"{type(exc).__name__}: {exc}"
         stack = stack_holder.get("stack")
         if stack is not None:

@@ -1,4 +1,4 @@
-name: Build distributions
+name: Build PraxisMesh distributions
 
 on:
   workflow_dispatch:
@@ -22,10 +22,11 @@ jobs:
       - run: python -m build
       - name: Install wheel outside checkout
         run: |
-          python -m venv /tmp/agentos-wheel-check
-          /tmp/agentos-wheel-check/bin/python -m pip install dist/*.whl
+          python -m venv /tmp/praxismesh-wheel-check
+          /tmp/praxismesh-wheel-check/bin/python -m pip install dist/*.whl
           cd /tmp
-          /tmp/agentos-wheel-check/bin/agentos --help
+          /tmp/praxismesh-wheel-check/bin/praxismesh --help
+          /tmp/praxismesh-wheel-check/bin/agentos --help
       - uses: actions/upload-artifact@v4
         with:
           name: python-distributions

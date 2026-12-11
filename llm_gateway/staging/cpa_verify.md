@@ -77,11 +77,22 @@ cd AgentOS/llm_gateway
 - Anthropic SSE：必须出现 `message_stop` 且累计到可见 text；
 - OpenAI SSE：必须出现 `data: [DONE]` 且累计到可见 text；
 - 截断、无终止标记、错身份、只有 thinking、坏 JSON 一律 FAIL；
+- SSE 的 `event: error`、`type: error` 或非 `null` 的 `error` 字段一律为 `upstream_sse_error`，
+  即使已有可见文本并出现终止帧也不能 PASS；错误正文不进入结果，不按 HTTP 降级处理；
 - 只允许 `POST` 指定的两个协议面；不把 `GET /v1/models`、健康检查或 fallback
   当作 PASS。
 
 体积与时间有界：单次响应 ≤ 2 MiB、单行 SSE ≤ 256 KiB、全部用例共享总 deadline
 （默认 240 s）。deadline 到期时**未跑项保留为 `not_run` 失败**，不会静默省略。
+
+从网关源码目录离线复验错误帧、既有传输与发布绑定（不发真实推理）：
+
+```bash
+.venv/bin/python -m pytest tests/test_cpa_verify_sse_error.py tests/test_cpa_verify.py tests/test_cpa_release.py -o addopts= -q
+```
+
+新增反例只使用 MockTransport；HTTP 200、文本与终止帧均存在但带错误时，持久结果必须为 FAIL。
+候选不改、响应与客户端关闭、错误正文不落盘也有断言。这不是实际渠道或业务任务验收。
 
 ## 付费腿策略
 

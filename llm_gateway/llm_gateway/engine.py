@@ -216,6 +216,7 @@ class RequestRecord:
     run_id: str | None = None
     role: str | None = None
     account: str | None = None
+    usage_known: bool = True
 
 
 class Gateway:
@@ -1511,7 +1512,12 @@ class Gateway:
                     ) from exc
             else:
                 thinking_only = _thinking_only_truncation(payload)
-                reply_usage = adapter.parse_usage(payload)
+                try:
+                    reply_usage = adapter.parse_usage(payload)
+                except (TypeError, ValueError, OverflowError):
+                    # 用量未知不等于正文失败；沿用估计结算，不重放有效生成。
+                    log.warning("上游用量无法解析 provider=%s；保留 unknown 并按估计结算", spec.id)
+                    reply_usage = None
                 body_out = (
                     payload if isinstance(payload, dict) else {"raw": resp.text}
                 )
@@ -1525,6 +1531,11 @@ class Gateway:
                           latency, reply_usage, amount,
                           decision.reason)
                 if isinstance(base_max, int) and base_max > 0 and bump < 2:
+                    if not spec.is_plan and not spec.is_free:
+                        # 上一发已结算；内部预算重试同样不能越过显式钱闸或换目标重放。
+                        allowed, why = self.lifecycle.can_accept_new_session(spec)
+                        if not allowed:
+                            raise _Fatal(429, "payg_hard_limit", why)
                     bumped = (max(base_max * 4, 1024) if bump == 0
                               else max(base_max * 16, 4096))
                     if translating:
@@ -1887,6 +1898,7 @@ class Gateway:
                 run_id=ctx.get("run_id"),
                 role=ctx.get("role"),
                 account=ctx.get("_cpa_account"),
+                usage_known=usage_known,
             )
         )
         # 持久流水与内存 deque 是**两套**读取面：前者供 /admin/requests 追溯，
@@ -1924,20 +1936,26 @@ class Gateway:
             d = by_provider.setdefault(
                 r.provider,
                 {"requests": 0, "errors": 0, "cache_read_tokens": 0,
-                 "input_tokens": 0, "output_tokens": 0, "amount": 0.0},
+                 "input_tokens": 0, "output_tokens": 0, "amount": 0.0,
+                 "usage_known_requests": 0, "usage_unknown_requests": 0},
             )
             d["requests"] += 1
             if r.error_class != "ok":
                 d["errors"] += 1
-            d["cache_read_tokens"] += r.usage["cache_read_tokens"]
-            d["input_tokens"] += r.usage["input_tokens"]
-            d["output_tokens"] += r.usage["output_tokens"]
+            if r.usage_known:
+                d["usage_known_requests"] += 1
+                d["cache_read_tokens"] += r.usage["cache_read_tokens"]
+                d["input_tokens"] += r.usage["input_tokens"]
+                d["output_tokens"] += r.usage["output_tokens"]
+            else:
+                d["usage_unknown_requests"] += 1
             d["amount"] += r.amount
         for d in by_provider.values():
+            d["usage_complete"] = d["usage_unknown_requests"] == 0
             denom = d["input_tokens"] + d["cache_read_tokens"]
             d["cache_hit_ratio"] = round(
                 d["cache_read_tokens"] / denom, 4
-            ) if denom else 0.0
+            ) if denom else None
         now_mono = time.monotonic()
         active = [
             {
@@ -1981,6 +1999,7 @@ class Gateway:
                     "task_id": r.task_id,
                     "run_id": r.run_id,
                     "role": r.role,
+                    "usage_known": r.usage_known,
                 }
                 for r in recs[-50:]
             ],

@@ -2,7 +2,8 @@
 
 Agent → 本网关（一个稳定地址） → 路由/额度/缓存亲和 → 多个上游渠道。
 
-关键边界：**不再有任何代码去改 Agent 的 settings.json**。
+转发路径不修改 Agent 的 settings.json；显式 CLI 切换由 switcher 独立处理，
+源码开发不代表获得修改宿主设置或切换运行服务的授权。
 """
 from .config import GatewayConfig
 from .engine import Gateway, GatewayError

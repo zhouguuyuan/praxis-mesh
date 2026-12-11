@@ -491,6 +491,8 @@ def _sse_result(lines: Iterable[bytes], protocol: str) -> tuple[str, bool]:
     parts: list[str] = []
     terminated = False
     for event, data in _iter_sse_events(lines):
+        if event == "error":
+            raise _ProbeError("upstream_sse_error")
         if protocol == "openai" and data.strip() == "[DONE]":
             terminated = True
             continue
@@ -503,6 +505,9 @@ def _sse_result(lines: Iterable[bytes], protocol: str) -> tuple[str, bool]:
             continue
         if not isinstance(payload, dict):
             continue
+        if payload.get("type") == "error" or payload.get("error") is not None:
+            # 已有文本和终止帧也不能抵消显式错误；不把上游错误正文落盘。
+            raise _ProbeError("upstream_sse_error")
         kind = payload.get("type") or event
         if kind == "message_stop":
             terminated = True

@@ -156,7 +156,10 @@ def _checked_fraction(value: Any) -> tuple[float | None, str | None]:
         return None, "remainingFraction 非法（bool 不是数字）"
     if not isinstance(value, (int, float)):
         return None, f"remainingFraction 非法（类型 {type(value).__name__}）"
-    fraction = float(value)
+    try:
+        fraction = float(value)
+    except OverflowError:
+        return None, "remainingFraction 非法（数值超出有限浮点范围）"
     if not math.isfinite(fraction):
         return None, "remainingFraction 非法（非有限数：NaN/inf）"
     if fraction < 0.0 or fraction > 1.0:

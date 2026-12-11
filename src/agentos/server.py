@@ -54,6 +54,7 @@ class CleanupScheduleInput(MapScheduleInput):
 class TaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workspace_id: str = Field(min_length=1, max_length=200)
+    role_id: str | None = Field(default=None, min_length=1, max_length=200)
     goal: str = Field(min_length=1, max_length=64_000)
     context: str = Field(default="", max_length=64_000)
     constraints: list[str] = Field(default_factory=list, max_length=100)
@@ -113,6 +114,37 @@ class AutomationInput(BaseModel):
     risk: Literal["normal", "high"] = "normal"
 
 
+class SemanticAnalysisInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sub_runtime: str = Field(min_length=1, max_length=100)
+    super_runtime: str = Field(min_length=1, max_length=100)
+    sub_model: str | None = Field(default=None, min_length=1, max_length=200)
+    super_model: str | None = Field(default=None, min_length=1, max_length=200)
+    execute: StrictBool = False
+    refresh: StrictBool = False
+    max_sub_calls: int = Field(default=2, ge=1, le=8, strict=True)
+    timeout: float = Field(default=60, gt=0, le=300, allow_inf_nan=False)
+    access: Literal["read-only", "read-write"] = "read-only"
+
+
+class MemoryWriteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=64000)
+    source: str = Field(min_length=1, max_length=2000)
+    kind: Literal["knowledge", "decision", "experience", "procedure"] = "knowledge"
+
+
+class MemoryIndexInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record_ids: list[str] = Field(min_length=1, max_length=100)
+
+
+class MemoryUpdateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str | None = Field(default=None, min_length=1, max_length=64000)
+    source: str | None = Field(default=None, min_length=1, max_length=2000)
+
+
 class ModelSuggestionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     complexity: Literal["low", "medium", "high"] = "medium"
@@ -152,7 +184,8 @@ def _data(value):
 
 
 def create_app(home: str | Path | None = None, *, token: str | None = None,
-               allowed_origins: tuple[str, ...] = ()) -> FastAPI:
+               allowed_origins: tuple[str, ...] = (), organization_resolver=None,
+               organization_services=None, context_index=None, organization_index=None) -> FastAPI:
     access_token = token if token is not None else secrets.token_urlsafe(32)
     if not access_token or access_token.strip() != access_token:
         raise ValueError("API Bearer token 不能为空或包含首尾空白")
@@ -164,7 +197,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     # 每个同步调用在同一线程内构造、消费、关闭 Platform，避免跨线程共享 SQLite。
     def platform():
         from .sdk import Platform
-        return Platform(home)
+        return Platform(home, context_index=context_index, organization_index=organization_index)
+
+    from .organization_api import install_organization_api
+    install_organization_api(app, platform, resolver=organization_resolver, services=organization_services)
 
     def plugins():
         try:
@@ -254,6 +290,35 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             return service.workspaces.recycle(workspace_id, dry_run=body.dry_run)
 
+    @app.get("/api/workspaces/{workspace_id}/changes")
+    def workspace_changes(workspace_id: str):
+        with platform() as service:
+            result = service.git(workspace_id).status()
+        if not result["available"]:
+            code = result["error"]["code"]
+            return {"status": "not_repository" if code == "not_repository" else "unavailable",
+                    "files": [], "truncated": False, "untracked": "not_enumerated",
+                    "reason": f"Git 状态不可用（{code}）"}
+        rows = result["tracked_changes"]
+        files = [{"path": row["path"], "index_status": row["status"][0], "worktree_status": row["status"][1],
+                  **({"previous_path": row["original_path"]} if "original_path" in row else {})}
+                 for row in rows[:500]]
+        return {"status": "available", "files": files, "head": result["head"], "branch": result["branch"],
+                "truncated": result["truncated"] or len(rows) > 500, "untracked": result["untracked"]}
+
+    @app.get("/api/workspaces/{workspace_id}/changes/diff")
+    def workspace_diff(workspace_id: str, path: str = Query(min_length=1, max_length=4096)):
+        from .git_integration import GitError
+        with platform() as service:
+            try:
+                result = service.git(workspace_id).diff(path)
+            except GitError as exc:
+                raise HTTPException(400, {"message": "只读差异不可读取；请检查所选相对路径、文件类型与预算", "code": exc.code}) from exc
+        return {"status": "binary" if result["binary"] else "available", "path": result["path"],
+                "text": result["patch"] or "", "truncated": result["truncated"],
+                "basis": result["comparison"], "reason": result.get("reason"),
+                "instruction_priority": result["instruction_priority"]}
+
     @app.get("/api/workspaces/{workspace_id}/cleanup")
     def cleanup_status(workspace_id: str):
         with platform() as service:
@@ -283,8 +348,9 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/tasks", status_code=201)
     def create_task(body: TaskInput):
         with platform() as service:
-            return _data(service.tasks.create(body.workspace_id, body.goal, context=body.context,
-                                             constraints=body.constraints, acceptance=body.acceptance))
+            return _data(service.create_task(body.workspace_id, body.goal, context=body.context,
+                                             constraints=body.constraints, acceptance=body.acceptance,
+                                             role_id=body.role_id))
 
     @app.get("/api/tasks/{task_id}/runs")
     def runs(task_id: str):
@@ -301,7 +367,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/tasks/{task_id}/complete")
     def complete(task_id: str, body: CompletionInput):
         with platform() as service:
-            return _data(service.tasks.complete(task_id, body.evidence))
+            return _data(service.complete_task(task_id, body.evidence))
 
     @app.post("/api/runs/{run_id}/cancel")
     def cancel(run_id: str):
@@ -319,6 +385,24 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                                   "reason": row.get("detail"),
                                   "capabilities": {key: value for key, value in row.items() if key not in {"runtime", "installed", "detail"}}}
                                  for row in discovered]}
+
+    @app.post("/api/workspaces/{workspace_id}/map/understand")
+    def understand_map(workspace_id: str, body: SemanticAnalysisInput):
+        from .intelligence_models import SemanticBudget
+        from .intelligence_service import SemanticMapConflict, semantic_service
+
+        budget = SemanticBudget(max_sub_calls=body.max_sub_calls, max_request_bytes=8000,
+                                max_response_bytes=16000, call_timeout_seconds=body.timeout)
+        # 与 CLI 相同：整个同步消费留在此请求线程，不把 SQLite 连接交给其他线程。
+        with platform() as service:
+            try:
+                return asyncio.run(semantic_service(
+                    service, workspace_id, body.sub_runtime, body.super_runtime,
+                    body.sub_model, body.super_model, execute=body.execute, refresh=body.refresh,
+                    timeout=body.timeout, access=body.access, budget=budget))
+            except SemanticMapConflict as exc:
+                return JSONResponse({"detail": str(exc), "code": "semantic_conflict",
+                                     "automatic_retry": False, "document": exc.document}, status_code=409)
 
     @app.get("/api/workspaces/{workspace_id}/map")
     def project_map(workspace_id: str):
@@ -374,10 +458,61 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.get("/api/memory/search")
     def memory_search(workspace_id: str, q: str = Query(min_length=1, max_length=400),
                       limit: int = Query(10, ge=1, le=100)):
+        with platform() as service:
+            engine = service.context(workspace_id=workspace_id)
+            records = engine.search(engine.workspace_scope(workspace_id), q, limit=limit)
+            return {"records": records, "retrieval": {"vector": engine.vector_status}}
+
+    def workspace_memory(service, workspace_id, memory_id):
+        from .context import ContextEngine
+        engine = ContextEngine(service.store)
+        scope = engine.workspace_scope(workspace_id)
+        try:
+            record = engine.get(scope, memory_id)
+        except ValueError as exc:
+            raise HTTPException(404, "工作空间记忆不存在、已失效或不可编辑") from exc
+        if record["scope"] != "workspace" or record["owner_id"] != workspace_id:
+            raise HTTPException(404, "工作空间记忆不存在、已失效或不可编辑")
+        return engine, scope
+
+    @app.post("/api/workspaces/{workspace_id}/memory/index")
+    def memory_index(workspace_id: str, body: MemoryIndexInput):
+        if context_index is None:
+            raise HTTPException(409, "宿主未配置本地向量索引；默认 SQLite FTS5 仍可使用")
+        if len(set(body.record_ids)) != len(body.record_ids):
+            raise ValueError("记忆 ID 不能重复")
+        with platform() as service:
+            # 先验证整批当前空间记录，再调用模型；不索引全局或私有任务记忆。
+            for record_id in body.record_ids:
+                workspace_memory(service, workspace_id, record_id)
+            engine = service.context(workspace_id=workspace_id)
+            try:
+                return context_index.index(service.store, engine.workspace_scope(workspace_id), body.record_ids)
+            except Exception as exc:
+                # 保留 SQLite 正文与 FTS；不把模型／索引错误中的本机路径暴露给客户端。
+                raise HTTPException(503, "本地向量索引失败；SQLite 记忆与 FTS5 保留，请检查宿主模型和索引配置") from exc
+
+    @app.post("/api/workspaces/{workspace_id}/memory", status_code=201)
+    def memory_write(workspace_id: str, body: MemoryWriteInput):
         from .context import ContextEngine
         with platform() as service:
             engine = ContextEngine(service.store)
-            return {"records": engine.search(engine.workspace_scope(workspace_id), q, limit=limit)}
+            return engine.write(engine.workspace_scope(workspace_id), **body.model_dump())
+
+    @app.patch("/api/workspaces/{workspace_id}/memory/{memory_id}")
+    def memory_update(workspace_id: str, memory_id: str, body: MemoryUpdateInput):
+        values = body.model_dump(exclude_unset=True, exclude_none=True)
+        if not values:
+            raise ValueError("须明确提供更新的 content 或 source")
+        with platform() as service:
+            engine, scope = workspace_memory(service, workspace_id, memory_id)
+            return engine.update(scope, memory_id, **values)
+
+    @app.post("/api/workspaces/{workspace_id}/memory/{memory_id}/invalidate")
+    def memory_invalidate(workspace_id: str, memory_id: str):
+        with platform() as service:
+            engine, scope = workspace_memory(service, workspace_id, memory_id)
+            return engine.invalidate(scope, memory_id)
 
     @app.post("/api/models/suggest")
     def model_suggest(body: ModelSuggestionInput):
@@ -395,7 +530,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             if body.run.session_id is not None or body.run.terminal:
                 raise HTTPException(422, "自动化创建新 Task，不恢复其他任务 Session，也不自动打开交互终端")
-            config = {**body.task.model_dump(exclude={"workspace_id"}), **body.run.model_dump(exclude={"session_id", "terminal"})}
+            config = {**body.task.model_dump(exclude={"workspace_id"}, exclude_none=True), **body.run.model_dump(exclude={"session_id", "terminal"})}
             return automation(service).create_job(body.id, workspace_id=body.task.workspace_id,
                 callback="agent_task", trigger=body.trigger, config=config,
                 interval_seconds=body.interval_seconds, risk=body.risk)
@@ -586,10 +721,15 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         declared.update({
             "model_management": {"enabled": False, "reason": "不读取或修改生产模型配置；公开模型目录尚未接入此 API"},
             "model_requirements": {"enabled": True, "reason": "纯能力需求建议，不选择账号、调用模型或启动重放"},
+            "semantic_analysis": {"enabled": True, "reason": "显式选择 Sub/Super Runtime 和有界预算；默认不执行、不选择账号、不自动重放"},
+            "memory_management": {"enabled": True, "reason": "仅当前 Workspace 显式写入、更新或失效；不永久删除、不扩大指令优先级"},
+            "web_workbench": app.state.web_workbench,
             "automation_management": {"enabled": True, "reason": "持久队列与显式 tick；默认 disabled，没有后台守护进程"},
             "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "声明式插件管理；第三方进程没有 OS 沙箱时仍 Unsupported"},
             "interactive_terminal": {"enabled": True, "reason": "显式选择支持 PTY 的 Runtime；按 Task/Run 鉴权的 WebSocket，不创建任意 Shell；断连不取消或重放"},
         })
         return {"capabilities": declared}
 
+    from .web_assets import install_workbench
+    app.state.web_workbench = install_workbench(app)
     return app

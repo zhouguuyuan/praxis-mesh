@@ -22,6 +22,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 import os
 import re
@@ -622,20 +623,40 @@ def _signal_owned_child(child: subprocess.Popen, sig: int) -> None:
             child.kill() if sig == signal.SIGKILL else child.terminate()
 
 
+def _owned_group_exists(pid: int) -> bool:
+    """仅探测本次 start_new_session 的进程组；未知不能冒充回收完成。"""
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        raise OpsError("无法确认受管自有进程组状态；保持停用并检查进程权限") from None
+    return True
+
+
+def _wait_owned_group(child: subprocess.Popen, timeout: float) -> bool:
+    started = time.monotonic()
+    while True:
+        # poll 同时回收组长；组长退出不等于同组后代退出。
+        if child.poll() is not None and not _owned_group_exists(child.pid):
+            return True
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.02, remaining))
+
+
 def _terminate_child(child: subprocess.Popen, timeout: float) -> None:
-    if child.poll() is not None:
-        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-            child.wait(timeout=0)
+    if not math.isfinite(timeout) or timeout < 0:
+        raise OpsError("受管进程停止期限必须为有限非负秒数")
+    if child.poll() is not None and not _owned_group_exists(child.pid):
         return
     _signal_owned_child(child, signal.SIGTERM)
-    try:
-        child.wait(timeout=timeout)
+    if _wait_owned_group(child, timeout):
         return
-    except subprocess.TimeoutExpired:
-        pass
     _signal_owned_child(child, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired, OSError):
-        child.wait(timeout=5.0)
+    if not _wait_owned_group(child, 2.0):
+        raise OpsError("受管自有进程组回收未完成；保持停用，核对进程后再启动")
 
 
 def _install_stop_handlers(stop: threading.Event) -> dict[int, object]:
@@ -692,34 +713,33 @@ def _serve_locked(manifest_path, vault_root, runtime_root, *,
 
     stop = threading.Event()
     previous = _install_stop_handlers(stop)
-    child = _spawn(binary, config, env)
-    last_checkpoint = time.monotonic()
+    child: subprocess.Popen | None = None
     stopped = False
     returncode: int | None = None
     try:
+        child = _spawn(binary, config, env)
+        last_checkpoint = time.monotonic()
         while True:
             returncode = child.poll()
             if returncode is not None:
+                if _owned_group_exists(child.pid):
+                    raise OpsTransientError("CPA 组长退出后仍有同组后代；尝试回收，不计成功")
                 break
             if stop.is_set():
                 stopped = True
-                _terminate_child(child, terminate_timeout)
-                returncode = child.poll()
                 break
             if time.monotonic() - last_checkpoint >= interval:
                 last_checkpoint = time.monotonic()
-                try:
-                    _checkpoint_once(manifest_path, vault, runtime)
-                except OpsError:
-                    # 不允许丢掉 OAuth 刷新状态或带着损坏 manifest 继续跑：
-                    # 先停 CPA，再非零退出。
-                    _terminate_child(child, terminate_timeout)
-                    raise
+                # checkpoint 异常与受控停止共用 finally，确保只执行一轮回收。
+                _checkpoint_once(manifest_path, vault, runtime)
             stop.wait(min(0.5, interval))
     finally:
-        if child.poll() is None:
-            _terminate_child(child, terminate_timeout)
-        _restore_handlers(previous)
+        try:
+            if child is not None and (child.poll() is None or _owned_group_exists(child.pid)):
+                _terminate_child(child, terminate_timeout)
+        finally:
+            # 启动、轮询或终止异常都不能泄漏 wrapper 的宿主信号处理器。
+            _restore_handlers(previous)
 
     # 正常退出（含 SIGTERM 受控停止）也必须落一次 checkpoint，并再次确认
     # public manifest 没有被摘要覆盖。

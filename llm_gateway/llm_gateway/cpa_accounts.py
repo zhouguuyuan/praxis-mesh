@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -321,19 +322,26 @@ def save_cache(
         "groups": {group: dict(mapping) for group, mapping in groups.items()},
         "usable": {group: sorted(names) for group, names in usable.items()},
     }
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".cpa-accounts-", dir=str(p.parent))
+    temp_name: str | None = None
     try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=".cpa-accounts-", dir=str(p.parent))
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(doc, handle, ensure_ascii=False, sort_keys=True)
             handle.write("\n")
         os.chmod(temp_name, 0o600)
         os.replace(temp_name, p)
-    except OSError:
-        try:
-            os.unlink(temp_name)
-        except OSError:
-            pass
+    except OSError as exc:
+        if temp_name is not None:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+        logging.getLogger(__name__).warning(
+            "CPA 账号镜像缓存写入失败（%s）；本轮内存镜像仍生效，"
+            "重启后可能使用旧缓存或无缓存，请检查缓存目录权限与可用空间",
+            type(exc).__name__,
+        )
 
 
 # --------------------------------------------------------------------------- 手工层

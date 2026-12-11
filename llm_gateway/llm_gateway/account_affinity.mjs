@@ -21,7 +21,9 @@ function remainingFraction(account, model) {
     const entry = account?.limits?.[model] || account?.quota?.models?.[model];
     if (!entry) return null;
     if (typeof entry.remainingFraction === 'number') {
-        return Math.max(0, Math.min(1, entry.remainingFraction));
+        // 非有限读数是未知，不夹成满额／零，也不让 NaN 进入额度分桶。
+        return Number.isFinite(entry.remainingFraction)
+            ? Math.max(0, Math.min(1, entry.remainingFraction)) : null;
     }
     if (typeof entry.remaining === 'string') {
         const pct = Number.parseFloat(entry.remaining);

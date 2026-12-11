@@ -148,6 +148,7 @@ class Event:
     # -1 = 不带 index（Anthropic 的单块流、或非工具事件）。
     index: int = -1
     stop: str = ""
+    # usage 事件的 None 明确表示读数无效；start 的 None 只表示未提供读数。
     usage: Usage | None = None
     status: int = 0
     code: str = ""
@@ -194,6 +195,7 @@ class Collector:
         self.model = ""
         self.error: Event | None = None
         self.saw_usage = False
+        self._invalid_usage = False
         self._open: Part | None = None
         self._args_buf: str = ""
         # 带 index 的并行工具调用：index → Part / 参数缓冲。
@@ -210,7 +212,7 @@ class Collector:
         if ev.kind == "start":
             self.id = ev.id or self.id
             self.model = ev.model or self.model
-            if ev.usage is not None:
+            if ev.usage is not None and not self._invalid_usage:
                 self.saw_usage = True
                 self._merge_usage(ev.usage)
         elif ev.kind == "provider_block":
@@ -265,7 +267,12 @@ class Collector:
             if ev.text:
                 self.stop_raw = ev.text
         elif ev.kind == "usage":
-            if ev.usage is not None:
+            if ev.usage is None:
+                # 一帧坏读数就无法证明完整用量；之后的合法片段也不能补成实测。
+                self._invalid_usage = True
+                self.saw_usage = False
+                self.usage = Usage()
+            elif not self._invalid_usage:
                 self.saw_usage = True
                 self._merge_usage(ev.usage)
         elif ev.kind == "error":

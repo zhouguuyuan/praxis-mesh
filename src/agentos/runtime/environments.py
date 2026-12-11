@@ -76,8 +76,9 @@ class WorktreeEnvironment:
         self.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # 只消费当前 HEAD，不复制未提交修改，也不提交／推送用户代码。
         checked(["git", "-C", str(root), "worktree", "add", "--detach", str(target), "HEAD"])
+        initial_head = checked(["git", "-C", str(target), "rev-parse", "--verify", "HEAD"]).stdout.strip()
         metadata = {"kind": self.name, "source_root": str(root), "root": str(target),
-                    "includes_uncommitted_changes": False}
+                    "initial_head": initial_head, "includes_uncommitted_changes": False}
 
         def cleanup():
             if not self.remove_clean:
@@ -86,6 +87,9 @@ class WorktreeEnvironment:
                               "--untracked-files=all", "--ignored=matching"]).stdout
             if status:
                 return {"status": "retained", "reason": "存在修改、未跟踪或忽略文件"}
+            head = checked(["git", "-C", str(target), "rev-parse", "--verify", "HEAD"]).stdout.strip()
+            if head != initial_head:
+                return {"status": "retained", "reason": "工作树 HEAD 已变化，保留未交付提交成果", "head": head}
             checked(["git", "-C", str(root), "worktree", "remove", str(target)])
             return {"status": "removed_clean_worktree"}
 
@@ -99,13 +103,23 @@ class WorktreeEnvironment:
 class SSHEnvironment:
     name = "ssh"
 
-    def __init__(self, target, remote_cwd, *, executable="ssh"):
+    def __init__(self, target, remote_cwd, *, executable="ssh", config_file=None):
         if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@:\[\]-]*", target):
             raise ValueError("SSH target 必须是明确主机或 user@host，不能包含选项或控制字符")
         remote = PurePosixPath(remote_cwd)
         if not remote.is_absolute() or any(ord(char) < 32 for char in str(remote_cwd)):
             raise ValueError("SSH 工作目录必须是无控制字符的远端绝对路径")
         self.target, self.remote_cwd, self.executable = target, str(remote), executable
+        self.config_file = None
+        if config_file is not None:
+            if not isinstance(config_file, (str, Path)) or not str(config_file).strip() or any(
+                ord(char) < 32 or ord(char) == 127 for char in str(config_file)
+            ):
+                raise ValueError("SSH 配置必须是明确的本机文件路径")
+            selected = Path(config_file).expanduser().resolve(strict=True)
+            if not selected.is_file():
+                raise ValueError("SSH 配置必须是普通文件")
+            self.config_file = selected
 
     def prepare(self, argv, cwd, access="read-write"):
         valid_argv(argv)
@@ -113,9 +127,11 @@ class SSHEnvironment:
             raise NotImplementedError("SSH 传输层不能保证远端只读；需要明确的远端隔离策略")
         # OpenSSH 将远端命令交给 Shell，所有数据必须在这里逐项 quote。
         remote_command = f"cd -- {shlex.quote(self.remote_cwd)} && exec {shlex.join(argv)}"
-        command = [self.executable, "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-                   "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
-                   "--", self.target, remote_command]
+        command = [self.executable, "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                   "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no"]
+        if self.config_file is not None:
+            command.extend(["-F", str(self.config_file)])
+        command.extend(["--", self.target, remote_command])
         return ExecutionPlan(command, Path(cwd).resolve(strict=True), {
             "kind": self.name, "target": self.target, "remote_cwd": self.remote_cwd,
             "cancel_scope": "local_transport_only", "remote_exit_verified": False,

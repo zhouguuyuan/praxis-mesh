@@ -90,6 +90,58 @@ host.register("project.summary", project_summary,
 
 `PluginSDK.register_handler(point, name, callback, required_permissions=...)` 供 Core 或可信官方模块接入其他扩展点。它不是第三方进程导入接口。所有参数和结果有 JSON/体积校验。
 
+### 直接绑定平台只读能力
+
+`agentos.plugins.platform_host.platform_host(platform, workspace_id=... | run_id=...)` 是现成的可信宿主绑定器，复用同一个 Platform 的公开服务。两个身份必须且只能选一个；Run 必须真实存在，其 Task、Workspace、任务片和 Session 由平台推导。插件参数不能覆盖这些身份，绑定器不读取内部 SQL、不创建任务或 Run、不扫描、不执行模型、不写记忆。宿主负责选择允许该插件读取的范围，并在 SQLite 所属线程内使用；不要把绑定器缓存为不同请求共享的权限上下文。
+
+| 能力 | 参数 | 所需插件权限 | 结果与边界 |
+| --- | --- | --- | --- |
+| `project.map` | 可选 `offset`（非负整数）、`limit`（1–10，默认 10） | `workspace.read` | 已保存地图的状态、生成时间、模型理解状态及区域摘要；未扫描返回 `status=missing`，不自动扫描。区域返回稳定 ID、路径、职责和理解状态，`next_offset` 用于分页 |
+| `context.search` | 必填 `query`（1–400 字符），可选 `limit`（1–10，默认 10） | `context.read` | 直接复用 ContextEngine 检索与可选索引，保留来源、作用域、有效性、排序和向量降级状态；不导出 owner 身份或完整历史 |
+| `task.get` | 不接受参数；仅 Run 绑定提供 | `context.read` | 当前 Run 所属 Task 的目标摘要和真实状态；不接受任意 Task ID，不推进验收、不导出私有进度或整段任务 Context |
+
+输出始终是 `data_only`。记忆正文/来源分别至多 3072/1024 UTF-8 字节，区域职责/路径分别至多 2048/1024 字节，任务目标至多 4096 字节；截断均带独立 `*_truncated` 标记，不回写原始内容。静态观察、模型推断及运行验证状态原样区分；地图缺少运行验证字段时返回 `null`，不推断成功。读取不刷新地图或修改 Task 状态；要停止读取，宿主丢弃绑定器即可，停用或卸载插件仍走同一 Manager。
+
+下面从仓库根直接使用源码运行完整示例，仅使用新建临时工程和临时状态，不联网、不启动 Runtime；已安装开发版时可省略 `PYTHONPATH=src`：
+
+```bash
+PYTHONPATH=src python - <<'PY'
+import asyncio
+import tempfile
+from pathlib import Path
+from agentos.sdk import Platform
+from agentos.plugins import PluginManager
+from agentos.plugins.platform_host import platform_host
+
+with tempfile.TemporaryDirectory(prefix="agentos-platform-plugin-") as temporary:
+    home = Path(temporary)
+    project = home / "project"
+    project.mkdir()
+    (project / "main.py").write_text("def hello():\n    return 1\n")
+    with Platform(home / "state") as platform:
+        workspace = platform.workspaces.attach(project)
+        platform.scan(workspace.id)
+        engine = platform.context(workspace_id=workspace.id)
+        engine.write(engine.workspace_scope(workspace.id),
+                     "示例知识：地图是静态观察", source="example")
+        manager = PluginManager(home / "state")
+        manager.install_directory(Path("examples/platform-plugin"))
+        manager.enable("example.platform",
+                       granted_permissions=["workspace.read", "context.read"])
+        result = asyncio.run(manager.invoke(
+            "example.platform", "overview",
+            host=platform_host(platform, workspace_id=workspace.id),
+        ))
+        assert result["result"]["steps"][0]["status"] == "complete"
+        assert result["result"]["steps"][1]["records"][0]["source"] == "example"
+        print("地图与记忆通过同一平台服务读取；未启动 Runtime")
+PY
+```
+
+复现测试：`python -m pytest tests/test_plugin_platform_host.py -o addopts= -q`。这条接线解决了能力声明没有平台生产者的问题；不使第三方进程获得 HostServices RPC，也不开放数据库、Shell、网络、资金或任务执行权限。其他扩展仍须由可信宿主显式接入。
+
+实现参考：[Pluggy 官方显式注册 API](https://pluggy.readthedocs.io/en/latest/api_reference.html)、[官方最小示例](https://github.com/pytest-dev/pluggy/blob/master/docs/examples/toy-example.py)。这里适配其显式宿主注册方式，直接复用已有 HostServices，不新增 Pluggy 依赖或自动导入插件模块。
+
 Workflow 不承诺事务回滚：如果某步骤在原生服务中产生效果，后续失败不能抹去该效果。步骤的 Task/Run/Events 与取消属于宿主服务，插件模块只负责声明消费，既不伪造任务成功，也不重放失败操作。
 
 ## 隔离进程扩展
@@ -203,7 +255,44 @@ result = await manager.invoke(
 manager.install_github(repository, revision, subdirectory="examples/plugin")
 ```
 
-进程插件需要宿主额外明确提供沙箱；CLI 使用 `./agentos plugin --process-sandbox enable PLUGIN_ID --grant process.execute`，执行也必须带 `--process-sandbox invoke ...`。Workspace 挂载通过实际登记的 `--workspace-id` 选择，权限和只读/写策略仍校验。该开关不是网络请求或 Manifest 可以自动设置的批准。
+CLI 的声明式平台能力必须显式加 `plugin invoke ... --platform-context`，并在 `--workspace-id` 与 `--run-id` 中恰选一个。前者仅公共 Global/Workspace 上下文，后者从真实 Run 推导 Task/任务片/Session。不开该开关时不提供 HostServices；单独传 `--run-id` 会拒绝，JSON 参数不能覆盖绑定身份。`--access read-write` 仍不使这三个只读能力可写。
+
+下面从仓库根通过实际 `./agentos` 进程运行临时示例；Workspace ID 从 CLI 返回值取得，不要求复制身份或修改用户全局配置：
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+with tempfile.TemporaryDirectory(prefix="agentos-plugin-cli-") as temporary:
+    home = Path(temporary)
+    project = home / "project"
+    project.mkdir()
+    (project / "main.py").write_text("def hello():\n    return 1\n")
+    def cli(*arguments):
+        result = subprocess.run(["./agentos", "--data-home", str(home / "state"), *arguments],
+                                check=True, capture_output=True, text=True)
+        return json.loads(result.stdout)
+    workspace = cli("workspace", "attach", str(project))
+    cli("map", "scan", workspace["id"])
+    cli("memory", "write", workspace["id"], "示例知识：地图是静态观察", "--source", "example")
+    cli("plugin", "install", "examples/platform-plugin")
+    cli("plugin", "enable", "example.platform", "--grant", "workspace.read", "--grant", "context.read")
+    arguments = home / "arguments.json"
+    arguments.write_text("{}")
+    result = cli("plugin", "invoke", "example.platform", "overview", "--arguments", str(arguments),
+                 "--platform-context", "--workspace-id", workspace["id"])
+    assert result["result"]["steps"][0]["status"] == "complete"
+    assert result["result"]["steps"][1]["records"][0]["source"] == "example"
+    print("根 CLI 已通过同一平台服务消费地图与记忆；未启动 Runtime")
+PY
+```
+
+Run 绑定只改变宿主能力读取范围，不挂载 Workspace，也不创建或启动 Run；例如对已有、明确选定的 Run 使用 `--platform-context --run-id "$RUN_ID"`。该方式支持 `task.get`，但仍不接受任意 Task ID。
+
+进程插件需要宿主额外明确提供沙箱；CLI 使用 `./agentos plugin --process-sandbox enable PLUGIN_ID --grant process.execute`，执行也必须带 `--process-sandbox invoke ...`。Workspace 挂载通过实际登记的 `--workspace-id` 选择，权限和只读/写策略仍校验。该开关不是网络请求或 Manifest 可以自动设置的批准。当前进程不支持 HostServices RPC，CLI 拒绝将 `--platform-context` 与 `--process-sandbox` 混用，避免默默忽略平台能力或把公共上下文绑定误当文件挂载。
 
 本模块提供索引读取和固定来源安装，**未创建官方 GitHub 索引仓库，也未完成社区 PR 发布流程**。
 

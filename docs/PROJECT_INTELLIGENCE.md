@@ -40,6 +40,8 @@ JS/TS 依赖支持静态 import、re-export、字面量 `require()` 和字面量
 
 最新 partial 地图可以展示，但不会把未观测旧文件当已删除；SDK 单独保存 last-complete 基线。扫描路径继续拒绝秘密文件名、符号链接、FIFO 与非普通文件。文件名过滤不等于秘密内容审计，用户仍须控制显式传给模型的摘要或源码片段。
 
+SDK 的增量、周期及手动全量静态扫描不会清空仍有效的模型认知。它按原分析预算比较区域的文件版本与请求投影，保留输入未变的局部摘要、真实 Task／Run 引用及原预算；变化、删除或未观测区域的认知失效，同时撤销受影响的全局区划。静态扫描不调用模型，也不重新读取或保存显式源码片段。后续显式语义分析继续使用同一 latest 地图中的有效缓存；`refresh=True` 仍表示显式重新分析。last-complete 基线始终只含确定性扫描结果，模型推断继续标为 `runtime_verified=false`。
+
 ## 验证
 
 ```bash
@@ -48,6 +50,9 @@ python -m pytest tests/test_intelligence_parsers.py tests/test_intelligence.py -
 
 # Core 环境仍可运行：缺少语法包的原生 parser 用例明确 skip，不能算原生解析通过。
 python -m pytest tests/test_intelligence.py -o addopts= -q
+
+# 合成 Runtime 验证语义认知→静态扫描→再次显式分析的缓存／失效链，不调用模型。
+python -m pytest tests/test_map_semantic_cache.py tests/test_intelligence_service.py -o addopts= -q
 ```
 
 测试覆盖公开 `analyze()` 到物理文件、符号、文件依赖和区域依赖的消费链、增量缓存、依赖变化失效、语法错误、敏感路径与源代码不执行。没有真实模型调用，也不证明 Sub/Super 成本或任务成功率收益。
