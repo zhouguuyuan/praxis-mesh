@@ -23,6 +23,7 @@ test('显式 PTY、双向输入、断连后同进程回放与正常退出',async
     const workspace=await (await page.request.post('/api/workspaces',{headers,data:{path:root,kind:'temporary'}})).json();
     const task=await (await page.request.post('/api/tasks',{headers,data:{workspace_id:workspace.id,goal:'检查原生终端双向回显',acceptance:['回显正确且由调用方单独验收']}})).json();
     await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+    await page.getByLabel('选择工作空间').selectOption(workspace.id);
     await page.getByRole('button',{name:'任务',exact:true}).click();
     await page.getByRole('button',{name:/检查原生终端双向回显/}).click();
     await page.getByLabel('选择 Runtime').selectOption('browser-pty');
