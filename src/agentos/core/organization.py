@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS directives (
  request_id TEXT NOT NULL, source TEXT NOT NULL, content TEXT NOT NULL,
  intent TEXT NOT NULL, role_id TEXT REFERENCES roles(id), task_id TEXT REFERENCES tasks(id),
  status TEXT NOT NULL, supersedes TEXT REFERENCES directives(id), created_at REAL NOT NULL,
- received_by TEXT REFERENCES agents(id),
+ received_by TEXT REFERENCES agents(id), workspace_id TEXT REFERENCES workspaces(id),
  UNIQUE(organization_id,source,request_id)
 );
 CREATE TABLE IF NOT EXISTS directive_records (

@@ -230,7 +230,7 @@ def test_v3_migration_does_not_assign_old_tasks_or_import_deployment(tmp_path):
     db.commit()
     db.close()
     with Platform(home) as p:
-        assert p.store.connection.execute('PRAGMA user_version').fetchone()[0] == 6
+        assert p.store.connection.execute('PRAGMA user_version').fetchone()[0] == 7
         assert p.tasks.get('old-t').owner_role_id is None
         assert p.organization.list() == []
         assert len(p.store.connection.execute('PRAGMA table_info(tasks)').fetchall()) == 10

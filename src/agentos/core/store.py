@@ -92,7 +92,7 @@ class Store:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4, 5, 6):
+            if version not in (0, 1, 2, 3, 4, 5, 6, 7):
                 raise ValueError(f"不支持数据库版本 {version}；请使用匹配版本，不能自动降级")
             mode = self.connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode.lower() != "wal":
@@ -105,7 +105,7 @@ class Store:
                         db.execute("CREATE TABLE IF NOT EXISTS map_baselines(workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id), payload_json TEXT NOT NULL)")
                     db.execute("CREATE TABLE IF NOT EXISTS task_dependencies(task_id TEXT NOT NULL REFERENCES tasks(id), source_task_id TEXT NOT NULL REFERENCES tasks(id), summary TEXT NOT NULL, PRIMARY KEY(task_id,source_task_id), CHECK(task_id != source_task_id))")
                     db.execute("PRAGMA user_version=3")
-            if version < 6:
+            if version < 7:
                 from .organization_schema import migrate
                 with self.transaction() as db:
                     migrate(db, version)

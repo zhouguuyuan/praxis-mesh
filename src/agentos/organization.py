@@ -743,7 +743,8 @@ class OrganizationService:
                                 and target['workspace_id'] in (None, task.workspace_id)):
                             directives.append({**record, 'content': target['content'], 'role_id': target['role_id'],
                                                'task_id': target['task_id'], 'target_id': target['id']})
-                elif record['role_id'] in (None, role.id) and record['task_id'] in (None, task.id):
+                elif (record['role_id'] in (None, role.id) and record['task_id'] in (None, task.id)
+                      and record['workspace_id'] in (None, task.workspace_id)):
                     directives.append(record)
             return {'organization': asdict(self.get(role.organization_id)), 'role': asdict(role), 'agent': asdict(agent), 'appointment': asdict(appointment), 'task': asdict(task), 'execution': asdict(execution), 'instructions': instructions, 'directives': directives, 'recovery': {'checkpoint': execution.checkpoint, 'effects': [dict(row) for row in self.store.connection.execute('SELECT * FROM execution_effects WHERE task_id=?', (task.id,))]}, 'inbox': [asdict(message) for message in self.inbox(role.id, task.slice_id)]}
 
@@ -767,11 +768,8 @@ class OrganizationService:
                 agent = self.get_agent(received_by)
                 if agent.organization_id != org_id:
                     raise ValueError('接收 Agent 不属于此组织')
-                if role_id is None and intent is not None:
-                    appointment = db.execute("SELECT role_id FROM appointments WHERE agent_id=? AND status='active' AND expires_at>?", (received_by, self.clock())).fetchone()
-                    if appointment:
-                        role_id = appointment[0]
-                if workspace_id is None:
+                # 接收者提供入口，不替代人类明确选择的职责或长期指令范围。
+                if workspace_id is None and intent == 'task':
                     workspace_id = agent.workspace_id
             previous = db.execute('SELECT * FROM directives WHERE organization_id=? AND source=? AND request_id=?', (org_id, source, request_id)).fetchone()
             if previous:
@@ -785,6 +783,8 @@ class OrganizationService:
                 if previous['content'] != content or conflict:
                     raise ValueError('相同来源/指令 ID 的内容冲突，不得覆盖原始指令')
                 return dict(previous)
+            if workspace_id is not None:
+                self._workspace(org_id, workspace_id)
             if role_id is not None and self.get_role(role_id).organization_id != org_id:
                 raise ValueError('目标角色不属于此组织')
             identity, task_id = new_id('directive'), None
@@ -795,7 +795,7 @@ class OrganizationService:
                 else:
                     task_id = self._create_task(db, role_id, workspace_id, content, ('人类确认目标已交付',), '', (), 0, True, ()).id
             status = 'active' if resolved else 'unresolved'
-            db.execute('INSERT INTO directives(id,organization_id,request_id,source,content,intent,role_id,task_id,status,supersedes,created_at,received_by) VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?)', (identity, org_id, request_id, source, content, intent or 'unresolved', role_id, task_id, status, self.clock(), received_by))
+            db.execute('INSERT INTO directives(id,organization_id,request_id,source,content,intent,role_id,task_id,status,supersedes,created_at,received_by,workspace_id) VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?,?)', (identity, org_id, request_id, source, content, intent or 'unresolved', role_id, task_id, status, self.clock(), received_by, workspace_id))
             if resolved:
                 self._intake_message(db, identity, org_id, role_id, task_id, source, content, intent)
             db.execute('INSERT INTO directive_records(directive_id,action,detail_json,created_at) VALUES(?,\'received\',?,?)', (identity, encode({'status': status, 'request': original_request}), self.clock()))
@@ -864,6 +864,12 @@ class OrganizationService:
                 parent = self._appointment(parent_appointment_id, parent_token)
                 if self.get_role(parent.role_id).organization_id != record['organization_id']:
                     raise PermissionError('父任职不属于输入组织')
+            if workspace_id is None:
+                workspace_id = record['workspace_id']
+            elif record['workspace_id'] not in (None, workspace_id):
+                raise ValueError('不能覆盖输入已有的工作空间范围')
+            if workspace_id is not None:
+                self._workspace(record['organization_id'], workspace_id)
             if targets is not None or record['targets']:
                 return self._resolve_directive_targets(db, record, intent, targets, role_id, workspace_id, task_id, notify)
             if role_id is None and task_id is not None:
@@ -877,9 +883,11 @@ class OrganizationService:
                 if role.organization_id != record['organization_id'] or role.status != 'active':
                     raise ValueError('目标角色无效')
             if record['status'] != 'unresolved':
-                if record['status'] == 'active' and (record['intent'], record['role_id']) == (intent, role_id) and (task_id is None or task_id == record['task_id']):
+                if (record['status'] == 'active' and (record['intent'], record['role_id']) == (intent, role_id)
+                        and (task_id is None or task_id == record['task_id'])
+                        and workspace_id == record['workspace_id']):
                     return record
-                raise ValueError('已处理/撤销指令不能重新解析或覆盖')
+                raise ValueError('已处理/撤销指令不能重新解析、改变范围或覆盖')
             if task_id is not None:
                 owner = db.execute('SELECT role_id FROM role_tasks WHERE task_id=?', (task_id,)).fetchone()
                 if owner is None or owner[0] != role_id:
@@ -887,11 +895,12 @@ class OrganizationService:
                 task = self.tasks.get(task_id)
                 if workspace_id is not None and workspace_id != task.workspace_id:
                     raise ValueError('Task 不属于目标 Workspace')
+                workspace_id = task.workspace_id
             elif intent == 'task':
                 if workspace_id is None:
                     raise ValueError('正式任务须明确工作空间')
                 task_id = self._create_task(db, role_id, workspace_id, record['content'], ('人类确认目标已交付',), '', (), 0, True, ()).id
-            db.execute("UPDATE directives SET intent=?,role_id=?,task_id=?,status='active' WHERE id=?", (intent, role_id, task_id, identity))
+            db.execute("UPDATE directives SET intent=?,role_id=?,task_id=?,workspace_id=?,status='active' WHERE id=?", (intent, role_id, task_id, workspace_id, identity))
             if notify:
                 self._intake_message(db, identity, record['organization_id'], role_id, task_id, record['source'], record['content'], intent)
             else:
@@ -905,7 +914,15 @@ class OrganizationService:
                 replacement = self._row('directives', replacement_id)
                 if replacement['organization_id'] != previous['organization_id'] or replacement_id == identity:
                     raise ValueError('替代指令必须属于同组织且不同于旧指令')
+                if replacement['intent'] != 'directive' or replacement['status'] != 'active':
+                    raise ValueError('替代记录必须是当前有效的正式指令')
+                if replacement['supersedes'] not in (None, identity):
+                    raise ValueError('替代指令已有其他前序记录，不能覆盖历史关系')
+                if previous['status'] == 'revoked' and replacement['supersedes'] == identity:
+                    return previous
                 db.execute('UPDATE directives SET supersedes=? WHERE id=?', (identity, replacement_id))
+            elif previous['status'] == 'revoked':
+                return previous
             db.execute("UPDATE directives SET status='revoked' WHERE id=?", (identity,))
             db.execute('INSERT INTO directive_records(directive_id,action,detail_json,created_at) VALUES(?,\'revoked\',?,?)', (identity, encode({'replacement_id': replacement_id}), self.clock()))
         return self._row('directives', identity)

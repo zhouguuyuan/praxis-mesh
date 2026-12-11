@@ -125,6 +125,12 @@ result = router.receive(
 assert result['input']['content'] == '今后研究必须处理数据泄漏'
 ```
 
+需要限定当前项目时，在 `receive()`、`intake()` 或 `resolve_intake()` 中明确提供 `workspace_id=workspace.id`。单角色／组织级 Directive 的范围保存在规范 `directives.workspace_id` 中；`build_context()` 确定性匹配 Organization、Workspace、Role 和可选 Task，不依赖语义检索。未限定 Workspace 的正式指令仍可覆盖同组织的多个工作环境；接收 Agent 的当前任职不会自动成为目标 Role，也不会隐式限制长期指令到接收者的工作环境。Task／Question 缺少目标 Role 时保留待定，不因接收者恰有任职而自动分配。
+
+待定输入的明确 Workspace 在解析时保留，不能改投其他环境；已激活指令也不能通过再次解析改变范围。需要修改时保存新指令并使用 `override_directive()` 显式替代旧记录。替代者必须是当前有效的正式 Directive，不能用讨论、问题、任务或已撤销记录冒充；已有的 `supersedes` 前序不能被另一条指令覆盖，相同撤销／替代请求重复提交不重复产生历史。CLI 的 `org intake --workspace-id` 与 HTTP intake/resolve 使用相同入口，跨组织或已回收环境会拒绝。此处约束的是有效指令加载；角色收件箱通知仍是消息数据，不因通知出现而取得指令权威或原生权限。
+
+范围与替代关系可通过 `python3 -m pytest tests/test_organization_directive_scope.py tests/test_organization_directive_scope_api.py tests/test_organization_directive_override.py -q` 复现；HTTP 用例需要 `.[api,dev]` 可选依赖，测试只操作临时状态。
+
 `received_by` 记录实际接收的顶层 Agent，不把该 Agent 当前角色当成唯一目标。没有显式意图也没有解析器时，原话持久保留为 `unresolved`，不假装自动理解。相同来源和 `request_id` 重发不会再次调用模型、服务或创建任务；不同原话或路由提示复用同 ID 会被拒绝。解析失败、权限拒绝及启动状态不明不自动重试，实际引用与错误保持可查。
 
 返回结构包含 `input`、`status`、`response`、`error`、`runtime` 和 `native_permissions_changed=False`。后者强调语义分类不会授予原生权限。问题可返回：
@@ -255,6 +261,7 @@ agentos --data-home STATE org mcp --workspace-id W --role-id R \
 
 - 源码开发只操作显式指定的 `AGENTOS_DATA_HOME`，不从 `~/.claude/AgentOS` 等部署实例导入凭据、会话、账本或业务数据。
 - 数据库存储仍由 `Store` 统一拥有，迁移在初始化锁与事务下执行。已有任务与 Run 不通过复制形成第二份事实来源。
+- 开发数据库 v6→v7 增加可空的 `directives.workspace_id` 外键，使用 [SQLite 原生 ADD COLUMN](https://sqlite.org/lang_altertable.html#alter_table_add_column)，不复制 Task、Message 或指令原文。旧版没有保存该规范范围的记录保留原有效含义，不能从接收者、讨论或旧路由提示猜测范围；如需补限，明确建立替代指令。初始化锁保护并发升级，旧程序须拒绝 v7；回退仍需恢复升级前的完整备份。本轮只在临时 SQLite 验证升级，未迁移生产数据。
 - **兼容边界**：底层 `TaskManager.create()` 保留历史兼容与 operational 跟踪，不代表组织正式工作入口。新工作应使用 `platform.create_task()` 或明确角色的 `organization.create_task()`；前者使用关联组织的持续 Generalist 职责，多组织归属不明确时拒绝猜测。CLI/API 的新用户任务消费同一正式入口；这不代表历史记录已经全量迁移。
 - 人类显式发起普通 `platform.run()` 时，正式任务通过实际顶层 Agent 与任职执行；该短生命周期宿主执行结束后关闭 Agent 并撤销任职。原生 Run 成功只把 Task 置为 `awaiting_acceptance`，人类之后调用 `platform.complete_task()` 提供真实证据，即使全部 Agent 已退出也能完成验收。
 - 显式 `platform.run_execution()` 不改变上述宿主便捷入口的含义：它保留当前执行与任职，Task 仍为 `running`，直到经过代次保护的 `finish()`。不能从人类入口推导 Agent 绕过 token 的权限，也不把收据或退出码当作人类验收。

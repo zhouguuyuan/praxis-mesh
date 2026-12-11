@@ -108,6 +108,8 @@ jobs:
         run: python -m pytest tests/test_organization_message_scope.py tests/test_organization_message_scope_api.py tests/test_organization_cancellation.py -q
       - name: Check intent routing and deterministic human directives
         run: python -m pytest tests/test_organization_routing.py tests/test_organization_directive_targets.py tests/test_organization_directive_targets_api.py -q
+      - name: Check persisted directive scope, migration and replacement history
+        run: python -m pytest tests/test_organization_directive_scope.py tests/test_organization_directive_scope_api.py tests/test_organization_directive_override.py -q
       - name: Check role evolution, inherited clauses and effective seat capacity
         run: python -m pytest tests/test_organization_evolution.py tests/test_organization_directive_evolution.py tests/test_organization_resize.py -q
       - name: Check durable cross-role requests through SDK, HTTP and MCP

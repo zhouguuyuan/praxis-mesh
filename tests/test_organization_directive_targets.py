@@ -32,7 +32,7 @@ def test_v5_upgrade_preserves_original_directive_and_does_not_guess_targets(tmp_
         platform.store.connection.execute('DROP TABLE directive_targets')
         platform.store.connection.execute('PRAGMA user_version=5')
     with Platform(home) as upgraded:
-        assert upgraded.store.connection.execute('PRAGMA user_version').fetchone()[0] == 6
+        assert upgraded.store.connection.execute('PRAGMA user_version').fetchone()[0] == 7
         restored = upgraded.organization.get_directive(record['id'])
         assert restored['content'] == original
         assert restored['role_id'] == role.id and restored['status'] == 'active'

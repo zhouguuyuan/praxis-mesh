@@ -18,4 +18,8 @@ def migrate(db, version=3):
     for statement in DIRECTIVE_TARGET_SCHEMA.split(';'):
         if statement.strip():
             db.execute(statement)
-    db.execute('PRAGMA user_version=6')
+    columns = {row[1] for row in db.execute('PRAGMA table_info(directives)')}
+    if 'workspace_id' not in columns:
+        # 旧记录保留原有效范围，不从接收者或历史讨论猜测工作环境。
+        db.execute('ALTER TABLE directives ADD COLUMN workspace_id TEXT REFERENCES workspaces(id)')
+    db.execute('PRAGMA user_version=7')
