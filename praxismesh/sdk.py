@@ -58,6 +58,13 @@ class Platform:
             from .organization_retrieval import OrganizationRetrieval
             self.organization.memory_retrieval = OrganizationRetrieval(self.organization, organization_index)
 
+    def onboard_workspace(self, workspace_id, *, apply=False, agent_task=False,
+                         runtime=None, model=None, timeout=600):
+        """显式写入持久项目使用说明；仅指定 Runtime 时执行一次项目说明任务。"""
+        from .project_onboarding import onboard
+        return onboard(self, workspace_id, apply=apply, agent_task=agent_task,
+                       runtime=runtime, model=model, timeout=timeout)
+
     def _execution_heartbeat(self, execution_id, token, adapter, run_id, stop):
         appointment = self.organization.get_appointment(self.organization.get_execution(execution_id).appointment_id)
         ttl = max(0.03, appointment.expires_at - time.time())

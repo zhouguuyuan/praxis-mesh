@@ -138,3 +138,46 @@ test('手机布局无页面水平溢出且弹窗可用键盘关闭',async({page}
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+test('接入表单保留失败草稿，提交期间禁止重复操作',async({page})=>{
+  await fixture(page);
+  const added={...workspace,id:'fixture-added',root:'/fixture/added'};
+  let attached=false;
+  let attempts=0;
+  let finish=()=>{};
+  const pending=new Promise<void>(resolve=>{finish=resolve;});
+  await page.route('**/api/workspaces',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{workspaces:attached?[workspace,added]:[workspace]}});
+    attempts++;
+    if(attempts===1)return route.fulfill({status:400,json:{detail:'测试：目录暂时不可用'}});
+    await pending;
+    attached=true;
+    return route.fulfill({status:201,json:added});
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button',{name:'接入目录',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'接入工作空间',exact:true});
+    const path=dialog.getByLabel('本机绝对路径');
+    await path.fill('   ');
+    await expect(dialog.getByRole('button',{name:'登记持久工作空间',exact:true})).toBeDisabled();
+    await path.fill(added.root);
+    await dialog.getByRole('button',{name:'登记持久工作空间',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toContainText('测试：目录暂时不可用');
+    await expect(path).toHaveValue(added.root);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'接入目录',exact:true}).click();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await expect(path).toHaveValue(added.root);
+    await dialog.getByRole('button',{name:'登记持久工作空间',exact:true}).click();
+    await expect(dialog.getByRole('button',{name:'登记中…',exact:true})).toBeDisabled();
+    await expect(path).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect.poll(()=>attempts).toBe(2);
+    finish();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByLabel('选择工作空间')).toHaveValue(added.id);
+    expect(attempts).toBe(2);
+  } finally {finish();}
+});

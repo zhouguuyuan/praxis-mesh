@@ -21,6 +21,13 @@ def output(value):
     print(json.dumps(value, default=_json, ensure_ascii=False, indent=2))
 
 
+def _onboarding_options(command):
+    command.add_argument("--agent-task", action="store_true", help="创建或复用一次项目专属说明任务；不自动调用模型")
+    command.add_argument("--runtime", help="显式执行一次项目说明任务，可能消费所选 Runtime 的额度；不自动重试")
+    command.add_argument("--model", help="本次显式项目说明执行使用的模型；不修改路由配置")
+    command.add_argument("--timeout", type=float, default=600, help="本次显式执行的超时秒数，默认 600")
+
+
 def parser():
     root = argparse.ArgumentParser(prog="praxismesh", description="PraxisMesh：人类主导、本地优先的 Agent 组织框架；默认不调用模型、不改项目配置")
     root.add_argument("--data-home", type=Path, help="平台状态目录；默认 PRAXISMESH_DATA_HOME 或 XDG_DATA_HOME/praxismesh")
@@ -40,6 +47,12 @@ def parser():
     attach.add_argument("path", nargs="?", default=".")
     attach.add_argument("--kind", choices=["temporary", "persistent", "external"], default="temporary")
     attach.add_argument("--external-policy", choices=["deny", "read-only", "allow"], default="deny")
+    attach.add_argument("--onboard", action="store_true", help="为持久项目写入使用说明及 AGENTS.md 引用；不覆盖已有文档")
+    _onboarding_options(attach)
+    onboard = ws.add_parser("onboard", help="持久项目使用说明；默认预览，--apply 才写入，--runtime 才调用一次 Agent")
+    onboard.add_argument("id", help="已登记的持久工作空间 ID")
+    onboard.add_argument("--apply", action="store_true", help="显式向此项目写入使用说明和入口引用")
+    _onboarding_options(onboard)
     ws.add_parser("list")
     get = ws.add_parser("show")
     get.add_argument("id")
@@ -232,10 +245,15 @@ def parser():
     mcp.add_argument("--routing-profiles", type=Path, help="宿主提供的公开模型能力／预算元数据 JSON")
     mcp.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
     mcp.add_argument("--context-index", type=Path, help="已有本地 Qdrant 索引目录；不自动索引记忆")
+    workbench = commands.add_parser("open", help="通过本机私有凭据自动打开已登录工作台，无需手填 Bearer")
+    workbench.add_argument("--url", help="当前本机服务地址；默认从同一 data-home 的连接文件读取")
+    workbench.add_argument("--token-file", type=Path, help="已有私有 Bearer 文件，仅由本机启动器读取，不交给页面")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8766)
     serve.add_argument("--token-file", type=Path, help="读取或创建当前用户的 0600 Bearer 文件；不向日志输出 token")
+    serve.add_argument("--open-browser", action="store_true", help="就绪后自动打开已登录浏览器；不把长期 Bearer 放入页面或 URL")
     serve.add_argument("--allow-origin", action="append", default=[], help="显式允许的本地开发前端 Origin")
+    serve.add_argument("--gateway-url", help="工作台只读连接的本机 llm_gateway 根地址；默认不连接，不读取其配置或凭据")
     serve.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
     serve.add_argument("--context-index", type=Path, help="本地 Qdrant 索引目录；仅显式选择的记忆会被索引")
     return root
@@ -261,7 +279,14 @@ def dispatch(args, platform):
         payload = json.loads(raw)
         if not isinstance(payload, dict) or not isinstance(payload.get("cwd"), str):
             raise ValueError("Hook 输入必须包含明确 cwd；不从 transcript 猜工作目录")
-        workspace = platform.workspaces.attach(payload["cwd"])
+        from .workspaces import WorkspaceBoundaryError
+        try:
+            workspace = platform.workspaces.attach(payload["cwd"])
+        except WorkspaceBoundaryError as exc:
+            if args.client == "claude-code":
+                return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
+                        f"PraxisMesh 已跳过当前目录的自动登记：{exc}。正常会话可继续；需要项目工作空间时从项目目录启动。"}}
+            return {"workspace": None, "skipped": True, "reason": str(exc), "instruction_priority": "data_only"}
         if args.client == "claude-code":
             return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
                     f"PraxisMesh 可选工作空间 {workspace.id}，源码 {workspace.root}。登记不是业务授权；正常任务不要求地图、治理或额外审查。"}}
@@ -269,7 +294,18 @@ def dispatch(args, platform):
     if args.command == "workspace":
         manager = platform.workspaces
         if args.action == "attach":
-            return manager.attach(args.path, args.kind, external_policy=args.external_policy)
+            if args.onboard and args.kind != "persistent":
+                raise ValueError("--onboard 只适用于 --kind persistent；普通接入不会写项目文档")
+            if not args.onboard and (args.agent_task or args.runtime or args.model or args.timeout != 600):
+                raise ValueError("项目说明任务参数需要显式 --onboard，不会在普通登记时调用 Agent")
+            workspace = manager.attach(args.path, args.kind, external_policy=args.external_policy)
+            if args.onboard:
+                return platform.onboard_workspace(workspace.id, apply=True, agent_task=args.agent_task,
+                    runtime=args.runtime, model=args.model, timeout=args.timeout)
+            return workspace
+        if args.action == "onboard":
+            return platform.onboard_workspace(args.id, apply=args.apply, agent_task=args.agent_task,
+                runtime=args.runtime, model=args.model, timeout=args.timeout)
         if args.action == "list":
             return manager.list()
         if args.action == "show":
@@ -513,6 +549,11 @@ def dispatch(args, platform):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == "open":
+            from .core.store import data_home
+            from .workbench_open import open_workbench
+            output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file))
+            return 0
         if args.command == "integration":
             from .client_install import manage
             from .core.store import data_home
@@ -550,14 +591,21 @@ def main(argv=None):
             with open_context_index(model_path=args.context_model, index_path=args.context_index) as index:
                 from .core.store import data_home
                 from .serve_credentials import load_or_create_token
+                home = data_home(args.data_home)
+                home.mkdir(parents=True, exist_ok=True, mode=0o700)
                 token_file = args.token_file
                 if token_file is None:
-                    home = data_home(args.data_home)
-                    home.mkdir(parents=True, exist_ok=True, mode=0o700)
                     token_file = home / "api-token"
                 app = create_app(home=args.data_home, allowed_origins=tuple(args.allow_origin), context_index=index,
-                                 token=load_or_create_token(token_file))
-                print(f"本地 API http://127.0.0.1:{args.port}；Bearer 文件：{token_file}", file=sys.stderr)
+                                 token=load_or_create_token(token_file), gateway_url=args.gateway_url)
+                from .workbench_open import open_after_start, record_workbench
+                url = f"http://127.0.0.1:{args.port}"
+                record_workbench(home, url, token_file)
+                if args.open_browser:
+                    open_after_start(home, url=url, token_file=token_file)
+                import shlex
+                opener = shlex.join(["praxismesh", "--data-home", str(home), "open"])
+                print(f"本地 API {url}；可运行 {opener} 自动登录，无需复制 Bearer。", file=sys.stderr)
                 uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=65536)
             return 0
         with Platform(args.data_home) as platform:
@@ -568,6 +616,13 @@ def main(argv=None):
                                 and args.org_action == "execution" and args.org_operation == "run")
             if (args.command in {"run", "run-adaptive"} or organization_run) and result.status != "succeeded":
                 return 2
+            onboarding = (args.command == "workspace" and
+                          (args.action == "onboard" or (args.action == "attach" and args.onboard)))
+            if onboarding and args.runtime:
+                if result["run"] is not None and result["run"].status != "succeeded":
+                    return 2
+                if not result.get("agent_document_nonempty", False):
+                    return 2
             organization_work = (args.command in {"organization", "org"}
                                  and args.org_action == "lifecycle" and args.org_operation == "work")
             if organization_work and result["run"] is not None and result["run"].status != "succeeded":

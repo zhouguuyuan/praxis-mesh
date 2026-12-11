@@ -85,6 +85,20 @@ python3 scripts/bootstrap.py --with-gateway
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data --help
 ```
 
+## 无需手填凭据地打开工作台
+
+本机桌面首次部署可加 `python3 scripts/bootstrap.py --open-browser`：就绪检查通过后，调用已安装的 `praxismesh open`，不要求用户读取或粘贴 Bearer。该参数不能与 `--no-serve`／`--api-only` 同用；无桌面的 Agent 部署不加此参数。
+
+已运行的实例在桌面终端执行：
+
+```bash
+/path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data open
+```
+
+`serve` 会保存私有连接描述，`open` 读取同一实例的凭据，拒绝非回环地址及重定向。一次性 fragment 链接 60 秒过期，兑换前即从地址栏清除；长期 Bearer 不交给前端。浏览器使用 HttpOnly／SameSite=Strict cookie 与独立的标签页短会话 nonce，两者缺一不可（本机 cookie 本身不按端口隔离）。nonce 只保存在 sessionStorage，刷新可继续使用，最长 8 小时；长期 Bearer 和一次性 ticket 不进入 Web Storage。设置中可退出当前页，手填 Bearer 只作高级备用。禁用 sessionStorage 时仅当前页面内存有效，刷新需重新打开。
+
+`opened=true` 仅说明系统接受了打开浏览器的请求，不代替真实页面加载或业务验收；无桌面时启动器失败不会关闭认证，也不会把 ticket 打进日志。直接在新标签页输入基础 URL 不会自动公开本机凭据。
+
 手动重启而不重新安装时，可复用已有 token 文件：
 
 ```bash

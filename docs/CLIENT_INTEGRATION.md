@@ -2,6 +2,8 @@
 
 PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本地配置动作。它把内置 `praxismesh` skill 和一个受限的 Claude Code SessionStart hook 接到指定客户端；不会替换客户端的原生审批、权限、模型或环境，也不会上传项目内容。
 
+项目内的使用说明与客户端配置是两件事：持久项目可以显式使用 `workspace attach ... --kind persistent --onboard` 写入说明及 `AGENTS.md` 引用，也可选择一次 Agent 项目说明任务；该操作不安装 skill／Hook。预览、文件保护、参数及验收边界见[持久项目接入](PROJECT_ONBOARDING.md)。
+
 ## 适用范围
 
 只有明确选择客户端和实例才会触碰客户端文件。平台默认安装、普通 `praxismesh` 使用和未指定 `integration` 的命令都不安装客户端接入。客户端接入不要求普通任务启用组织治理。
@@ -56,7 +58,7 @@ praxismesh --data-home /instance/data integration install \
 
 写入时保留其他 settings、权限、model、env 和 hooks。只读计划不创建数据库；实际修改前检查所有权与内容漂移，并用客户端目录中的专用锁协调本安装器。替换设置前保留权限为 `0600` 的原字节备份，路径出现在 `settings_backups`；中途失败只对仍等于本次写入的文件作条件补偿，外部新增修改不会被旧备份覆盖。该补偿不是跨文件事务，也不声称能隔离任意同 UID 外部写者。JSON 重复键、格式错误和符号链接不会被静默规范化或覆盖。
 
-SessionStart 注册 Workspace 不代表 Agent 已任职、任务已完成、真实客户端已加载或某个事件已发生。Hook 不读取 transcript，不复制凭据。
+SessionStart 注册 Workspace 不代表 Agent 已任职、任务已完成、真实客户端已加载或某个事件已发生。Hook 不读取 transcript，不复制凭据。在 HOME、文件系统根或与平台数据目录重叠的位置启动会话时，自动 Hook 正常跳过登记，不阻断普通会话；进入项目后照常登记。显式 `workspace attach` 仍拒绝这些目录，其他真实输入或登记错误不会被跳过处理掩盖。
 
 ## 验证、升级与卸载
 

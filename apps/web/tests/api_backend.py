@@ -67,5 +67,6 @@ if __name__ == "__main__":
                     return [[1.0, 0.0] for _ in texts]
             index = resources.enter_context(QdrantMemoryIndex(Path(home) / "vectors", BrowserEncoder()))
         app = create_app(home, token="browser-integration-test-only",
-                         allowed_origins=("http://127.0.0.1:4173",), context_index=index)
+                         allowed_origins=("http://127.0.0.1:4173",), context_index=index,
+                         gateway_url="http://127.0.0.1:58766")
         uvicorn.run(app, host="127.0.0.1", port=58765, log_level="warning", access_log=False)

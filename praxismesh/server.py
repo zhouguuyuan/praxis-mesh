@@ -185,7 +185,8 @@ def _data(value):
 
 def create_app(home: str | Path | None = None, *, token: str | None = None,
                allowed_origins: tuple[str, ...] = (), organization_resolver=None,
-               organization_services=None, context_index=None, organization_index=None) -> FastAPI:
+               organization_services=None, context_index=None, organization_index=None,
+               gateway_url: str | None = None) -> FastAPI:
     access_token = token if token is not None else secrets.token_urlsafe(32)
     if not access_token or access_token.strip() != access_token:
         raise ValueError("API Bearer token 不能为空或包含首尾空白")
@@ -193,6 +194,17 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     app = FastAPI(title="PraxisMesh Local API", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.access_token = access_token
     app.state.data_home = home
+    from .gateway_view import snapshot as gateway_snapshot, validate_gateway_url
+    app.state.gateway_url = validate_gateway_url(gateway_url)
+
+    @app.get("/api/gateway")
+    def gateway_view():
+        return gateway_snapshot(app.state.gateway_url)
+
+    from .browser_auth import BrowserSessions
+    browser_sessions = BrowserSessions(access_token, _origin)
+    app.state.browser_sessions = browser_sessions
+    browser_sessions.install(app)
 
     # 每个同步调用在同一线程内构造、消费、关闭 Platform，避免跨线程共享 SQLite。
     def platform():
@@ -232,9 +244,13 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         if request.url.path.startswith("/api/"):
             authorization = request.headers.get("authorization", "")
             scheme, _, supplied_token = authorization.partition(" ")
-            if scheme.lower() != "bearer" or not hmac.compare_digest(supplied_token.encode(), access_token.encode()):
-                return JSONResponse({"detail": "需要本地服务的 Bearer token；请在工作台设置中输入"},
-                                    status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            bearer_ok = scheme.lower() == "bearer" and hmac.compare_digest(supplied_token.encode(), access_token.encode())
+            exchange = request.url.path == "/api/auth/exchange"
+            session_ok = not authorization and browser_sessions.authenticated(request)
+            if not exchange and not bearer_ok and not session_ok:
+                return JSONResponse({"detail": "请通过本机 praxismesh open 打开工作台自动登录；无需手填 Bearer"},
+                                    status_code=401, headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+            request.state.auth_kind = "bearer" if bearer_ok else "session" if session_ok else "exchange"
             body = bytearray()
             async for chunk in request.stream():
                 body.extend(chunk)
@@ -577,7 +593,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
     @app.websocket("/api/tasks/{task_id}/runs/{run_id}/terminal")
     async def terminal_socket(socket: WebSocket, task_id: str, run_id: str):
-        # 浏览器 WebSocket 不能设置 Authorization：token 只通过首认证帧发送，不进入 URL。
+        # 浏览器会话使用 HttpOnly cookie 与首帧独立 nonce；旧 Bearer 首帧仍兼容，均不进入 URL。
         try:
             if socket.url.hostname not in _LOCAL or socket.url.query:
                 raise ValueError("终端只接受明确本机 Host，不接受 URL 参数")
@@ -612,9 +628,13 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         try:
             auth = await asyncio.wait_for(receive(), timeout=5)
             provided = auth.get("token")
-            if (auth.get("type") != "auth" or auth.keys() - {"type", "token", "offset"}
-                    or not isinstance(provided, str)
-                    or not hmac.compare_digest(provided.encode(), access_token.encode())):
+            if isinstance(provided, str) and provided:
+                authenticated = hmac.compare_digest(provided.encode(), access_token.encode())
+            else:
+                authenticated = provided in (None, "") and browser_sessions.authenticated(
+                    socket, session=auth.get("session"), websocket=True)
+            if (auth.get("type") != "auth" or auth.keys() - {"type", "token", "session", "offset"}
+                    or not authenticated):
                 await socket.close(code=1008)
                 return
             cursor = auth.get("offset", 0)

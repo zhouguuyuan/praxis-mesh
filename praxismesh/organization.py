@@ -438,7 +438,7 @@ class OrganizationService:
             status = {'succeeded': 'done', 'awaiting_acceptance': 'interrupted', 'unknown': 'interrupted'}.get(task.status, task.status)
             db.execute('INSERT INTO role_tasks VALUES(?,?,0,1)', (task_id, role_id))
             db.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=?', (status, self.clock(), task_id))
-            self._refresh(db)
+            self._refresh(db, role_id, workspace_id=task.workspace_id)
             Store.emit(db, 'task.adopted', workspace_id=task.workspace_id, task_id=task_id, payload={'role_id': role_id, 'previous_status': task.status, 'historical_agent': None, 'authority': 'explicit_host_operation'})
         return self.tasks.get(task_id)
 
@@ -469,11 +469,17 @@ class OrganizationService:
         Store.emit(db, 'task.created', workspace_id=workspace_id, task_id=identity, payload={'role_id': role_id, 'goal': goal})
         return self.tasks.get(identity)
 
-    def _refresh(self, db):
-        db.execute("""UPDATE tasks SET status='ready',updated_at=? WHERE status='pending'
-          AND id IN (SELECT task_id FROM role_tasks)
+    def _refresh(self, db, role_id, *, workspace_id=None):
+        """只刷新本次操作拥有的队列，不顺带推进其他角色或项目。"""
+        query = """UPDATE tasks SET status='ready',updated_at=? WHERE status='pending'
+          AND id IN (SELECT task_id FROM role_tasks WHERE role_id=?)
           AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks s ON s.id=d.source_task_id
-                          WHERE d.task_id=tasks.id AND s.status NOT IN ('done','succeeded'))""", (self.clock(),))
+                          WHERE d.task_id=tasks.id AND s.status NOT IN ('done','succeeded'))"""
+        params = [self.clock(), role_id]
+        if workspace_id is not None:
+            query += ' AND workspace_id=?'
+            params.append(workspace_id)
+        db.execute(query, params)
 
     def queue(self, role_id, *, refresh=True):
         from contextlib import nullcontext
@@ -482,16 +488,15 @@ class OrganizationService:
         self.get_role(role_id)
         with (self.store.transaction() if refresh else nullcontext(self.store.connection)) as db:
             if refresh:
-                self._refresh(db)
-            rows = db.execute('SELECT t.id,rt.role_id,rt.priority,rt.human FROM tasks t JOIN role_tasks rt ON rt.task_id=t.id WHERE rt.role_id=? ORDER BY rt.human DESC,rt.priority DESC,t.created_at,t.id', (role_id,)).fetchall()
-            return [dict(asdict(self.tasks.get(row['id'])), role_id=row['role_id'], priority=row['priority'], human=bool(row['human'])) for row in rows]
+                self._refresh(db, role_id)
+            return self.tasks.role_queue(role_id)
 
     def claim(self, appointment_id, token, task_id=None):
         self.reap()
         with self.store.transaction() as db:
             appointment = self._appointment(appointment_id, token)
             agent = self.get_agent(appointment.agent_id)
-            self._refresh(db)
+            self._refresh(db, appointment.role_id, workspace_id=agent.workspace_id)
             params = [appointment.role_id, agent.workspace_id]
             query = "SELECT t.id FROM tasks t JOIN role_tasks rt ON rt.task_id=t.id WHERE rt.role_id=? AND t.workspace_id=? AND t.status IN ('ready','interrupted')"
             if task_id is not None:
@@ -1085,7 +1090,7 @@ class OrganizationService:
             else:
                 next_status = 'pending'
             db.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=?', (next_status, self.clock(), task_id))
-            self._refresh(db)
+            self._refresh(db, task.owner_role_id, workspace_id=task.workspace_id)
             Store.emit(db, 'task.requeued', workspace_id=task.workspace_id, task_id=task_id, payload={'reason': reason, 'automatic_replay': False})
         return self.tasks.get(task_id)
 
@@ -1158,7 +1163,30 @@ class OrganizationService:
         return {'path': resource, 'version': version + 1, 'content': content}
 
     def snapshot(self, org_id):
-        organization = self.get(org_id)
-        roles, agents = self.roles(org_id), self.agents(org_id)
-        appointments = [asdict(self.get_appointment(row[0])) for row in self.store.connection.execute('SELECT a.id FROM appointments a JOIN roles r ON r.id=a.role_id WHERE r.organization_id=? ORDER BY a.id', (org_id,))]
-        return {'organization': asdict(organization), 'roles': [asdict(role) for role in roles], 'agents': [asdict(agent) for agent in agents], 'appointments': appointments, 'tasks': [task for role in roles for task in self.queue(role.id)], 'messages': [asdict(message) for role in roles for message in self.inbox(role.id)], 'memories': [dict(row) for row in self.store.connection.execute("SELECT * FROM organization_memories WHERE organization_id=? AND scope IN ('organization','role') AND valid=1 ORDER BY created_at,id", (org_id,))], 'directives': [self.get_directive(row[0]) for row in self.store.connection.execute('SELECT id FROM directives WHERE organization_id=? ORDER BY created_at,id', (org_id,))]}
+        """在同一读视图组装组织事实；不刷新队列、不提交调用方已有事务。"""
+        from contextlib import nullcontext
+
+        transaction = (nullcontext(self.store.connection) if self.store.connection.in_transaction
+                       else self.store.transaction(immediate=False))
+        with transaction:
+            organization = self.get(org_id)
+            roles, agents = self.roles(org_id), self.agents(org_id)
+            appointments = [asdict(self.get_appointment(row[0])) for row in self.store.connection.execute(
+                'SELECT a.id FROM appointments a JOIN roles r ON r.id=a.role_id WHERE r.organization_id=? ORDER BY a.id',
+                (org_id,),
+            )]
+            return {
+                'organization': asdict(organization),
+                'roles': [asdict(role) for role in roles],
+                'agents': [asdict(agent) for agent in agents],
+                'appointments': appointments,
+                'tasks': [task for role in roles for task in self.queue(role.id, refresh=False)],
+                'messages': [asdict(message) for role in roles for message in self.inbox(role.id)],
+                'memories': [dict(row) for row in self.store.connection.execute(
+                    "SELECT * FROM organization_memories WHERE organization_id=? AND scope IN ('organization','role') AND valid=1 ORDER BY created_at,id",
+                    (org_id,),
+                )],
+                'directives': [self.get_directive(row[0]) for row in self.store.connection.execute(
+                    'SELECT id FROM directives WHERE organization_id=? ORDER BY created_at,id', (org_id,),
+                )],
+            }

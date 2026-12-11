@@ -32,8 +32,8 @@ PraxisMesh/
 拿到源码后，Agent 或人都可以运行：
 
 ```bash
-# 平台和工作台；不改客户端配置
-python3 scripts/bootstrap.py
+# 平台和工作台；本机桌面自动登录，不改客户端配置
+python3 scripts/bootstrap.py --open-browser
 # 同时部署配套网关包、Claude Code skill 和受支持 hooks
 python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
 ```
@@ -74,6 +74,17 @@ praxismesh events wsp_ID --task-id task_ID
 ```
 
 `Run succeeded` 只表示已识别原生成功收据，Task 进入 `awaiting_acceptance`。调用方提供每条验收条件的实际证据后，才能使用 `task complete --evidence evidence.json`；平台将其明确记录为调用方验收声明，不冒充独立验证或实盘授权。退出码 0、正文非空、`end_turn` 不能单独证明用户任务完成。
+
+## 持久项目：接入后知道怎么用
+
+```bash
+# 登记持久空间，并在项目内写入可发现的使用说明；不调用模型
+praxismesh workspace attach /path/to/project --kind persistent --onboard
+# 已获授权时，可显式调用一次 Agent 补充项目专属说明
+praxismesh workspace attach /path/to/project --kind persistent --onboard --runtime codex
+```
+
+基础接入创建缺失的 `docs/PRAXISMESH.md`，并向 `AGENTS.md` 追加链接，保留已有文档与配置。可选 Agent 任务只负责新增 `docs/PRAXISMESH_PROJECT.md`，通过现有 Task／Run 跟踪实际结果；重复接入不自动重放，文件存在或模型结束都不等于目标验收。已登记项目可先用 `workspace onboard wsp_ID` 预览，`--apply` 才写项目。参数、边界、失败恢复和 SDK 见[持久项目接入](docs/PROJECT_ONBOARDING.md)。
 
 ## SDK：不复制 ID
 
@@ -130,12 +141,15 @@ praxismesh run task_ID --runtime claude-code --environment worktree --worktree-p
 
 ```bash
 python -m pip install './praxismesh-2.0.0a1-py3-none-any.whl[api]'
-praxismesh serve --port 8766
-# 浏览器打开 http://127.0.0.1:8766，从终端提示的私有 token 文件读取后输入工作台
-# token 只交给本机工作台，不放 URL、日志或仓库
+praxismesh serve --port 8766 --open-browser
+# 已启动的服务：另开本机桌面终端执行，无需手填 Bearer
+praxismesh open
+# 自定义实例使用与 serve 相同的 --data-home；也可显式指定 open --url / --token-file
 ```
 
-源码开发仍可使用独立 Vite 服务：
+本机启动器读取私有凭据，通过 60 秒内有效、仅可兑换一次的链接建立 8 小时浏览器会话；链接兑换前即清除 fragment，长期 Bearer 不进入 URL、日志或浏览器存储。刷新沿用当前标签页会话，关闭标签页／会话到期后重新运行 `praxismesh open`。工作台设置中的手填 Bearer 仅保留为高级备用。无桌面环境时不加 `--open-browser`，不会因此关闭认证；直接访问未登录的首页也不会公开本机凭据。
+
+源码开发仍可使用独立 Vite 服务（跨端口开发使用设置中的备用 Bearer，自动登录仅面向同源工作台）：
 
 ```bash
 python -m pip install -e '.[api]'
@@ -146,7 +160,17 @@ PRAXISMESH_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --h
 
 构建带工作台的发行包时，在选定的独立源码候选中执行 `npm --prefix apps/web ci`、`npm --prefix apps/web run build`，再执行 `python3 -I tools/prepare_web.py --dist apps/web/dist --package-root praxismesh`，之后按正常流程构建 wheel／sdist。准备工具只读取显式 dist 及其父工程的 package-lock／已安装运行时依赖 LICENSE 文本，不运行 Node 或输入目录中的脚本；生成的 `praxismesh/_web/` 不提交 Git。未标记的同名目标保留不覆盖，输入校验失败在替换目标前给出原因。发布资产保留第三方许可证，不由项目 MIT 许可证重新授权。若未准备 bundle，根页面明确返回 `workbench_not_bundled`，API 仍可正常使用；不从当前目录猜测或暴露任意项目文件。
 
-工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
+在工作台点击“接入目录”，登记成功会自动关闭弹窗并选中新空间；点击“新任务”填写目标和逐行验收条件，创建成功后直接查看该任务，不会自动调用模型。提交失败保留已填内容，可修正后重试；任务与执行记录的读取失败分别显示错误和重试入口，不会伪装成空列表。
+
+任务列表支持按目标、ID、验收条件搜索，按实际状态筛选，并按创建时间排序；无匹配时可清除筛选，不会取消当前任务选择。执行、取消和验收请求按任务分别显示状态与错误，切换任务不会把原操作的返回写到新任务上。
+
+页面、工作空间和选中任务保存在 URL 的 `page`／`workspace`／`task` 参数中，刷新、浏览器前进／后退均恢复当前位置；链接不包含目录路径、任务正文或凭据，也不提供登录授权。失效空间或不匹配的任务链接会明确提示，不会静默切到其他任务。浅色／深色主题仅将偏好保存在本机浏览器中；禁用浏览器存储时仍可在当前页面切换。
+
+工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer 或短会话、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
+
+### 简洁网关视图
+
+工作台新增“网关”页，只读展示已有 `llm_gateway` 的运行模型池、额度来源、当前／最近调用和已报告用量，不复制原控制台的路由、账号与配额写操作。启动所选平台服务时，显式加 `--gateway-url http://127.0.0.1:8000` 才连接网关；默认不请求、不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[网关工作台](docs/GATEWAY_WORKBENCH.md)。
 
 ## 安全回收
 

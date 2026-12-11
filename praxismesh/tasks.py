@@ -3,9 +3,19 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import asdict
 
-from .core.models import Task, Run, TERMINAL_RUN, TERMINAL_TASK
+from .core.models import TERMINAL_RUN, TERMINAL_TASK, Run, Task
 from .core.store import Store, encode, new_id
+
+_TASK_SELECT = """
+SELECT t.*, rt.role_id AS owner_role_id, COALESCE(rt.priority, 0) AS priority, rt.human,
+       CASE WHEN rt.task_id IS NOT NULL THEN (
+           SELECT e.checkpoint_json FROM executions e WHERE e.task_id = t.id
+           ORDER BY e.created_at DESC, e.rowid DESC LIMIT 1
+       ) END AS checkpoint_json
+FROM tasks t LEFT JOIN role_tasks rt ON rt.task_id = t.id
+"""
 
 
 def text(value, field):
@@ -27,22 +37,35 @@ class TaskManager:
     def __init__(self, store: Store, *, cleanup=None):
         self.store, self.cleanup = store, cleanup
 
-    def get(self, task_id: str) -> Task:
-        row = self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
-        if row is None:
-            raise ValueError(f"任务不存在：{task_id}")
+    @staticmethod
+    def _from_row(row) -> Task:
         row = dict(row)
         row["constraints"] = tuple(json.loads(row.pop("constraints_json")))
         row["acceptance"] = tuple(json.loads(row.pop("acceptance_json")))
-        ownership = self.store.connection.execute("SELECT role_id,priority FROM role_tasks WHERE task_id=?", (task_id,)).fetchone()
-        if ownership:
-            row.update(owner_role_id=ownership["role_id"], priority=ownership["priority"])
-            checkpoint = self.store.connection.execute("SELECT checkpoint_json FROM executions WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1", (task_id,)).fetchone()
-            row["progress"] = json.loads(checkpoint[0]) if checkpoint else {}
+        row.pop("human")
+        checkpoint = row.pop("checkpoint_json")
+        row["progress"] = json.loads(checkpoint) if checkpoint is not None else {}
         return Task(**row)
 
+    def get(self, task_id: str) -> Task:
+        row = self.store.connection.execute(_TASK_SELECT + " WHERE t.id=?", (task_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"任务不存在：{task_id}")
+        return self._from_row(row)
+
     def list(self, workspace_id: str) -> list[Task]:
-        return [self.get(row[0]) for row in self.store.connection.execute("SELECT id FROM tasks WHERE workspace_id=? ORDER BY created_at,id", (workspace_id,))]
+        rows = self.store.connection.execute(
+            _TASK_SELECT + " WHERE t.workspace_id=? ORDER BY t.created_at,t.id", (workspace_id,))
+        return [self._from_row(row) for row in rows]
+
+    def role_queue(self, role_id: str) -> list[dict]:
+        """只读队列投影；角色校验与依赖刷新仍由 OrganizationService 控制。"""
+        rows = self.store.connection.execute(
+            _TASK_SELECT + " WHERE rt.role_id=? ORDER BY rt.human DESC,rt.priority DESC,t.created_at,t.id",
+            (role_id,),
+        )
+        return [dict(asdict(self._from_row(row)), role_id=row["owner_role_id"], human=bool(row["human"]))
+                for row in rows]
 
     def create(self, workspace_id: str, goal: str, context: str = "", constraints=(), acceptance=(), slice_id: str | None = None,
                *, touch_workspace: bool = True) -> Task:

@@ -220,7 +220,25 @@ def await_ready(child, url, token_file, *, require_web, timeout=30):
     raise BootstrapError("服务 30 秒内未通过认证就绪检查；检查 stderr，不会接管已有服务")
 
 
-def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user"):
+def open_browser(prefix, url):
+    command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
+               "--data-home", str(prefix / "data"), "open", "--url", url,
+               "--token-file", str(prefix / "api-token")]
+    result = subprocess.run(command, check=False, cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
+                            text=True, timeout=15)
+    if result.returncode:
+        raise BootstrapError("无法打开本机浏览器；请在桌面终端使用实例的 praxismesh open，认证不会关闭")
+    try:
+        metadata = json.loads(result.stdout)
+    except ValueError as exc:
+        raise BootstrapError("浏览器启动器未返回有效结果") from exc
+    if not isinstance(metadata, dict) or metadata.get("opened") is not True:
+        raise BootstrapError("浏览器启动器未确认打开；不会输出自动登录成功")
+    return metadata
+
+
+def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user",
+          open_workbench=False):
     port = choose_port(port)
     url = f"http://127.0.0.1:{port}"
     token_file = prefix / "api-token"
@@ -234,6 +252,8 @@ def serve(prefix, port, *, api_only, installed, client=None, client_home=None, c
             raise BootstrapError("服务版本与独立安装检查不一致；未记为部署成功")
         if client:
             installed["client"] = install_client(prefix, client=client, client_home=client_home, scope=client_scope)
+        if open_workbench:
+            installed["browser"] = open_browser(prefix, url)
         emit(status="ready", url=url, prefix=str(prefix), data_home=str(prefix / "data"),
              token_file=str(token_file), pid=child.pid, **installed)
         code = child.wait()
@@ -259,6 +279,7 @@ def main(argv=None):
     parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
     parser.add_argument("--with-gateway", action="store_true", help="同时安装 checkout 内独立网关包；不读取配置、导入凭据或自动启用模型")
     parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
+    parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
     parser.add_argument("--client", choices=["claude-code", "codex"], help="同时部署所选客户端的 skill/受支持 hooks；不指定则不修改客户端")
     parser.add_argument("--client-home", type=Path, help="显式用户 HOME 或项目根；producer 自动加 .claude/.agents，--client 必填")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
@@ -267,6 +288,8 @@ def main(argv=None):
     try:
         if sys.version_info < (3, 11) or sys.platform != "linux":
             raise BootstrapError("当前 bootstrap 支持 Linux / Python >=3.11；其他系统请按 README 手动安装")
+        if args.open_browser and (args.no_serve or args.api_only):
+            raise BootstrapError("--open-browser 需要启动包含工作台的服务，不能与 --no-serve 或 --api-only 一起使用")
         if not 0 <= args.port <= 65535:
             raise BootstrapError("端口须在 0–65535")
         if bool(args.client) != bool(args.client_home) or (not args.client and args.client_scope != "user"):
@@ -291,7 +314,7 @@ def main(argv=None):
                 emit(status="installed", prefix=str(prefix), data_home=str(prefix / "data"), **installed)
                 return 0
             return serve(prefix, args.port, api_only=args.api_only, installed=installed, client=args.client,
-                         client_home=client_home, client_scope=args.client_scope)
+                         client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser)
     except KeyboardInterrupt:
         emit(status="stopped")
         return 130

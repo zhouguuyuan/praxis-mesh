@@ -111,9 +111,11 @@ class OrganizationLifecycle:
 
     def _role_full(self, role):
         now = self.organization.clock()
-        appointments = self.organization.snapshot(role.organization_id)["appointments"]
-        return sum(item["role_id"] == role.id and item["status"] in {"active", "switching"} and item["expires_at"] > now
-                   for item in appointments) >= role.capacity
+        occupied = self.platform.store.connection.execute(
+            "SELECT COUNT(*) FROM appointments WHERE role_id=? AND status IN (?,?) AND expires_at>?",
+            (role.id, "active", "switching", now),
+        ).fetchone()[0]
+        return occupied >= role.capacity
 
     def _select(self, agent, candidates, *, human_role_id=None, human_task_id=None):
         if human_role_id is not None:

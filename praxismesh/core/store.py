@@ -1,13 +1,13 @@
 """SQLite 是状态和事件的唯一真源；领域更新与事件在同一事务提交。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path
 import sqlite3
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 
 
@@ -97,17 +97,19 @@ class Store:
             mode = self.connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode.lower() != "wal":
                 self.connection.execute("PRAGMA journal_mode=WAL")
-            if version == 0:
-                self.connection.executescript(_SCHEMA)
-            elif version < 3:
-                with self.transaction() as db:
-                    if version == 1:
-                        db.execute("CREATE TABLE IF NOT EXISTS map_baselines(workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id), payload_json TEXT NOT NULL)")
-                    db.execute("CREATE TABLE IF NOT EXISTS task_dependencies(task_id TEXT NOT NULL REFERENCES tasks(id), source_task_id TEXT NOT NULL REFERENCES tasks(id), summary TEXT NOT NULL, PRIMARY KEY(task_id,source_task_id), CHECK(task_id != source_task_id))")
-                    db.execute("PRAGMA user_version=3")
             if version < 7:
                 from .organization_schema import migrate
+                # 初建、历史升级与组织迁移是同一次提交；executescript 会隐式提交，
+                # 因此与组织迁移一样逐条执行受控 DDL，不在失败时留下中间版本。
                 with self.transaction() as db:
+                    if version == 0:
+                        for statement in _SCHEMA.split(';'):
+                            if statement.strip():
+                                db.execute(statement)
+                    elif version < 3:
+                        if version == 1:
+                            db.execute("CREATE TABLE IF NOT EXISTS map_baselines(workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id), payload_json TEXT NOT NULL)")
+                        db.execute("CREATE TABLE IF NOT EXISTS task_dependencies(task_id TEXT NOT NULL REFERENCES tasks(id), source_task_id TEXT NOT NULL REFERENCES tasks(id), summary TEXT NOT NULL, PRIMARY KEY(task_id,source_task_id), CHECK(task_id != source_task_id))")
                     migrate(db, version)
         except BaseException:
             self.close()
@@ -125,13 +127,35 @@ class Store:
         self.close()
 
     @contextmanager
-    def transaction(self):
-        self.connection.execute("BEGIN IMMEDIATE")
+    def transaction(self, *, immediate=True):
+        """写路径默认先取得写锁；多查询快照可显式选择 deferred 事务。"""
+        self.connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             yield self.connection
             self.connection.execute("COMMIT")
         except BaseException:
-            self.connection.execute("ROLLBACK")
+            # SQLite 的冲突策略或错误可能已回滚；不能用清理错误掩盖原始失败。
+            if self.connection.in_transaction:
+                self.connection.execute("ROLLBACK")
+            raise
+
+    @contextmanager
+    def schema_transaction(self):
+        """扩展初始化独立提交或使用 savepoint；不取得调用方事务的提交权。"""
+        if not self.connection.in_transaction:
+            with self.transaction() as db:
+                yield db
+            return
+        name = new_id("schema")
+        self.connection.execute(f"SAVEPOINT {name}")
+        try:
+            yield self.connection
+            self.connection.execute(f"RELEASE SAVEPOINT {name}")
+        except BaseException:
+            # 原生错误可能已经撤销整个事务与 savepoint，不能掩盖原始失败。
+            if self.connection.in_transaction:
+                self.connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
+                self.connection.execute(f"RELEASE SAVEPOINT {name}")
             raise
 
     @staticmethod

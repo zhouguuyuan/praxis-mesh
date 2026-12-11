@@ -37,8 +37,16 @@ jobs:
         run: python -m pytest tests/test_public_source.py tests/test_praxismesh_naming.py -q
       - name: Check core and actual process connection
         run: python -m pytest tests/test_core.py tests/test_receipts.py tests/test_platform.py -q
+      - name: Check atomic extension initialization and fixed-query task views
+        run: python -m pytest tests/test_store_transactions.py tests/test_task_queries.py tests/test_automation_initialization.py -q
+      - name: Check read-only context initialization and gateway projection
+        run: python -m pytest tests/test_context_initialization.py tests/test_gateway_view.py -q
+      - name: Check persistent project onboarding and explicit runtime consumption
+        run: python -m pytest tests/test_project_onboarding.py tests/test_project_onboarding_cli.py tests/test_project_onboarding_runtime.py -q
       - name: Check offline Core overhead plans, actual role tasks and failure evidence
         run: python -m pytest tests/test_core_overhead.py -q
+      - name: Check one-time browser login and native opener
+        run: python -m pytest tests/test_browser_auth.py tests/test_workbench_open.py -q
       - name: Check bootstrap, private credentials and authenticated readiness
         run: python -m pytest tests/test_bootstrap.py tests/test_serve_credentials.py tests/test_health_api.py -q
       - name: Check API and context
@@ -50,7 +58,7 @@ jobs:
       - name: Check actual terminal and workspace API consumption
         run: python -m pytest tests/test_terminal_api.py tests/test_workspace_api.py tests/test_semantic_api.py -q
       - name: Check client integration lifecycle and wheel/sdist resources
-        run: python -m pytest tests/test_client_install.py tests/test_web_assets_package.py -q
+        run: python -m pytest tests/test_client_install.py tests/test_web_assets_package.py tests/test_hook_startup.py -q
       - run: python -m praxismesh --help
       - name: Measure final resources
         if: always()
@@ -102,6 +110,8 @@ jobs:
       - run: python -m pip install -e '.[dev,api,mcp]'
       - name: Check role ownership, appointment competition and queue availability
         run: python -m pytest tests/test_organization.py tests/test_organization_concurrency.py tests/test_organization_queue_availability.py -q
+      - name: Check consistent read snapshots, scoped queues and seat capacity
+        run: python -m pytest tests/test_organization_snapshot.py tests/test_organization_queue_queries.py tests/test_organization_capacity.py -q
       - name: Check lifecycle, human recovery and native process ownership
         run: python -m pytest tests/test_organization_lifecycle.py tests/test_organization_human_recovery.py tests/test_organization_runtime.py -q
       - name: Check explicit role start, collaboration CLI and runtime prompt authority
@@ -202,6 +212,12 @@ jobs:
       - name: Check fixtures and actual local API connection
         working-directory: apps/web
         run: npx playwright test tests/workbench.spec.ts tests/platform.spec.ts --reporter=line
+      - name: Check navigation, onboarding and task actions
+        working-directory: apps/web
+        run: npx playwright test tests/navigation.spec.ts tests/onboarding.spec.ts tests/task-actions.spec.ts --reporter=line
+      - name: Check task lists and the read-only gateway UI
+        working-directory: apps/web
+        run: npx playwright test tests/task-list.spec.ts tests/gateway.spec.ts --reporter=line
       - name: Check real PTY and workspace maintenance UI
         working-directory: apps/web
         run: npx playwright test tests/terminal.spec.ts tests/workspace.spec.ts tests/semantic.spec.ts --reporter=line
@@ -238,6 +254,7 @@ jobs:
           .migration/workbench-install/bin/python -I -m pip install --no-index --no-deps .migration/workbench-wheels/*.whl
           export PRAXISMESH_INSTALLED_SITE="$(.migration/workbench-install/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
           npm --prefix apps/web exec -- playwright test --config apps/web/playwright.installed.config.ts --reporter=line
+          npm --prefix apps/web exec -- playwright test --config apps/web/playwright.auth.config.ts --reporter=line
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

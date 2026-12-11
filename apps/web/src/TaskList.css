@@ -1,0 +1,28 @@
+.task-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+
+.task-filter {
+  display: flex;
+  flex: 1 1 145px;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.task-filter-search { flex-basis: 220px; }
+.task-filter input, .task-filter select { width: 100%; max-width: none; }
+.task-list-summary { color: var(--muted); font-size: 11px; margin: 8px 0 2px; }
+.task-filter-empty { padding: 30px 10px; text-align: center; color: var(--muted); }
+.task-filter-empty p { margin-bottom: 12px; font-size: 12px; }
+
+@media (max-width: 420px) {
+  .task-filter { flex-basis: 100%; }
+  .task-filter-search { flex-basis: 100%; }
+}

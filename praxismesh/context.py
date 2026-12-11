@@ -43,10 +43,12 @@ class ContextEngine:
         self.vector = vector
         self.vector_status = {"status": "not_configured"}
         # 能力自有的兼容迁移；不要求 Core 加载记忆插件才可工作。
-        with store.transaction() as db:
-            columns = {row[1] for row in db.execute("PRAGMA table_info(contexts)")}
-            if "updated_at" not in columns:
-                db.execute("ALTER TABLE contexts ADD COLUMN updated_at REAL")
+        columns = {row[1] for row in store.connection.execute("PRAGMA table_info(contexts)")}
+        if "updated_at" not in columns:
+            with store.schema_transaction() as db:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(contexts)")}
+                if "updated_at" not in columns:
+                    db.execute("ALTER TABLE contexts ADD COLUMN updated_at REAL")
 
     def workspace_scope(self, workspace_id: str) -> ContextScope:
         if not self.store.connection.execute("SELECT 1 FROM workspaces WHERE id=?", (workspace_id,)).fetchone():

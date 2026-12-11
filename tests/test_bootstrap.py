@@ -258,3 +258,40 @@ def test_client_conflict_never_emits_ready_and_stops_owned_server(tmp_path, monk
                         client="claude-code", client_home=tmp_path / "client")
     assert child.poll() == 0
     assert "ready" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("arguments", [["--api-only"], ["--no-serve"]])
+def test_open_browser_requires_running_workbench(tmp_path, monkeypatch, capsys, arguments):
+    monkeypatch.setattr(bootstrap, "install", lambda *a, **kw: pytest.fail("must not install"))
+    prefix = tmp_path / "instance"
+    assert bootstrap.main(["--prefix", str(prefix), "--open-browser", *arguments]) == 2
+    assert not prefix.exists()
+    assert "--open-browser" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_open_browser_uses_installed_opener_without_secret_argument(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+    expected = {"opened": True, "url": "http://127.0.0.1:1234"}
+    def run(command, **kwargs):
+        seen.append((command, kwargs))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(expected))
+    monkeypatch.setattr(bootstrap.subprocess, "run", run)
+    assert bootstrap.open_browser(tmp_path, expected["url"]) == expected
+    command, options = seen[0]
+    assert command[:4] == [str(tmp_path / "venv/bin/python"), "-I", "-m", "praxismesh"]
+    assert command[6:9] == ["open", "--url", expected["url"]]
+    assert command[-2:] == ["--token-file", str(tmp_path / "api-token")]
+    assert options["stdout"] is subprocess.PIPE
+
+
+@pytest.mark.parametrize("result", [(2, ""), (0, "not json"), (0, "{}")])
+def test_open_browser_failure_is_not_success(tmp_path, monkeypatch, result):
+    from types import SimpleNamespace
+
+    code, output = result
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **kw:
+                        SimpleNamespace(returncode=code, stdout=output))
+    with pytest.raises(bootstrap.BootstrapError):
+        bootstrap.open_browser(tmp_path, "http://127.0.0.1:1234")

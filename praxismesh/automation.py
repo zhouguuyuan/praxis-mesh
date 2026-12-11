@@ -92,8 +92,19 @@ class AutomationService:
         self.authorize_high_risk = authorize_high_risk
         self.owner_id = new_id("automation")
         self.callbacks: dict[str, Callable] = {}
-        # 自有扩展表，不改变 Core schema、版本或 Task/Run 生命周期。
-        self.store.connection.executescript(SCHEMA)
+        # 已有完整 schema 时构造服务只读；外层回滚后按数据库事实重新检查。
+        required = {"automation_jobs": "table", "automation_triggers": "table",
+                    "automation_due": "index", "automation_queue": "index"}
+        existing = dict(self.store.connection.execute(
+            "SELECT name,type FROM sqlite_master WHERE type IN ('table','index') AND name IN (?,?,?,?)",
+            tuple(required),
+        ))
+        if existing != required:
+            # 自有扩展表，不改变 Core 版本；逐条执行避免 executescript 提交外层事务。
+            with self.store.schema_transaction() as db:
+                for statement in SCHEMA.split(';'):
+                    if statement.strip():
+                        db.execute(statement)
 
     @staticmethod
     def disable_workspace_jobs(db, workspace_id, *, now) -> list[str]:

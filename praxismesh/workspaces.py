@@ -14,6 +14,10 @@ POLICIES = {"deny", "read-only", "allow"}
 MARKERS = (".praxismesh.toml", "pyproject.toml", "package.json", "Cargo.toml", "go.mod")
 
 
+class WorkspaceBoundaryError(ValueError):
+    """目录触及工作区安全边界；自动接入可跳过，显式登记仍须拒绝。"""
+
+
 def discover_root(path: str | Path) -> Path:
     """优先最近独立 Git 根；非 Git 项目取最近项目标记，否则保持传入目录。"""
     current = Path(path).expanduser().resolve(strict=True)
@@ -59,9 +63,9 @@ class WorkspaceManager:
             if parents:
                 root = max(parents, key=lambda item: len(item.parts))
         if root in (Path.home(), Path(root.anchor)):
-            raise ValueError("不能把 HOME 或文件系统根作为工作空间")
+            raise WorkspaceBoundaryError("不能把 HOME 或文件系统根作为工作空间")
         if root.is_relative_to(self.store.home) or self.store.home.is_relative_to(root):
-            raise ValueError("工作空间与平台数据目录不能重叠")
+            raise WorkspaceBoundaryError("工作空间与平台数据目录不能重叠")
         now = time.time()
         with self.store.transaction() as db:
             existing = db.execute("SELECT id,kind FROM workspaces WHERE root=?", (str(root),)).fetchone()
