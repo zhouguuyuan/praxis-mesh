@@ -82,6 +82,17 @@ agentos org task requeue TASK --reason '已核实原执行停止，继续原任�
 
 CLI 使用 `agentos organization`（别名 `org`），按需查看 `role`、`agent`、`appointment`、`task`、`execution`、`message`、`memory`、`intake` 和 `effect` 的 `--help`。其中租约和执行的受控操作要求明确代次，不根据“当前角色”隐式补权。真实模型执行需另选已安装且获授权的 Runtime，不能把本示例替换成模型调用后仍宣称无需额度。
 
+### 启动时明确指定 Role
+
+`platform.organization_lifecycle.start(project, runtime, org_id=org.id, human_role_id=role.id, capabilities=...)` 可以只指定职责，不要求先创建任务。CLI 对应 `org lifecycle start CWD RUNTIME --organization-id ORG --role-id ROLE`；HTTP `POST /api/organization-lifecycle/start` 接受同名 `human_role_id`。启动本身不调用模型，实际执行仍须显式授权。
+
+- 空队列也可以获得有效 Appointment；返回 `execution=None`、`reason='no_ready_work'`，没有为了保持忙碌而制造任务。
+- 指定 Role 有可领工作时只在该职责内按现有优先级选择；同时指定 Task 时必须属于该 Role 和工作环境。角色席位已满时返回 `roles_unavailable`，不悄悄转岗。
+- 不存在、跨组织、归档或能力不足的 Role 会在注册 Agent 前拒绝。角色指定不是能力升级或工具授权。
+- 选择候选前消费既有租约回收入口，使旧 `running` 工作在真实租约失效后可作为 `interrupted` 接管；不把读取旧输出当作存活心跳，也不自动重放原生操作。
+
+新增启动与既有生命周期、协作 CLI 的组合已由主会话实际执行，`tests/test_organization_role_start.py`、`tests/test_organization_lifecycle.py`、`tests/test_organization_collaboration_cli.py` 共16项通过；仅包含本地确定性夹具与既有生命周期子进程，不证明真实模型的组织工作已经验收。
+
 ### 同步程序操作须绑定当前执行
 
 `Platform.create_task()` 默认创建有 Role 归属的 Task。可信宿主调用 `program()` 时，须先由当前有效任职认领，再显式提供 `execution_id/token`；不能退回无任职的原始 Run 入口，也不会自动登记替身 Agent。以下函数接收调用方已有的有效 Appointment，执行确定性计算，不调用模型：
@@ -315,6 +326,8 @@ Platform 已对组织拥有的本机 `ProcessRuntime` 启用该看护；内部 o
 角色未在线不影响收件箱持久化。普通通知进入队列，不随意打断工具执行；人类停止与权限撤销则要求阻止后续受控操作并回收能实际管理的运行资源。
 
 有效组织原则、角色指令和当前任务约束应确定性加载。FTS5 或可选向量检索只补充普通知识，不决定基本指令是否生效。读取公共专业知识与获得该角色执行权是两回事。
+
+实际 Runtime 输入把有效 `instructions/directives` 单独作为确定性指令段，身份、收件箱和恢复数据另放在明确的 `data_only` 段；当前任务约束仍来自原始 Task，不因旧消息或检查点声称而新增。[本机进程输入回归](../tests/test_organization_prompt_authority.py)验证真实 stdin 的分段与原内容保留，不把 Prompt 标注当作真实模型抗注入或 OS 隔离验收。
 
 ## 协作与外部能力
 

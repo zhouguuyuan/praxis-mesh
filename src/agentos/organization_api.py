@@ -236,6 +236,7 @@ class LifecycleInput(Input):
     runtime: str = Field(min_length=1, max_length=100)
     org_id: str | None = Field(default=None, min_length=1, max_length=200)
     human_task_id: str | None = Field(default=None, min_length=1, max_length=200)
+    human_role_id: str | None = Field(default=None, min_length=1, max_length=200)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     capabilities: list[str] = Field(default_factory=list, max_length=100)
 

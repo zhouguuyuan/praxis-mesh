@@ -54,20 +54,38 @@ class OrganizationLifecycle:
                        payload={"organization_id": identity, "role_id": role_id})
         return service.get(identity)
 
-    def start(self, cwd, runtime, org_id=None, human_task_id=None, model=None, capabilities=()):
+    def start(self, cwd, runtime, org_id=None, human_task_id=None, model=None, capabilities=(),
+              human_role_id=None):
         runtime, capabilities = text(runtime, "runtime"), texts(capabilities, "capabilities")
+        if human_task_id is not None:
+            human_task_id = text(human_task_id, "human_task_id")
+        if human_role_id is not None:
+            human_role_id = text(human_role_id, "human_role_id")
         workspace = self.platform.workspaces.attach(cwd)
         organization = self._organization_for(workspace, org_id)
-        # 显式任务输入错误时不制造一个无用途的 Agent 登记。
-        candidates = self._candidates(organization.id, workspace.id, capabilities, human_task_id)
+        # 选择候选前先按实际租约清理过期任职，使过期 running 任务可被新启动接管。
+        self.organization.reap()
+        # 显式任务/职责输入错误时不制造一个无用途的 Agent 登记。
+        candidates = self._candidates(organization.id, workspace.id, capabilities, human_task_id,
+                                      human_role_id=human_role_id)
         agent = self.organization.register(organization.id, workspace.id, runtime, model=model,
                                            capabilities=capabilities)
-        return self._select(agent, candidates)
+        return self._select(agent, candidates, human_role_id=human_role_id)
 
-    def _candidates(self, org_id, workspace_id, capabilities, human_task_id=None):
+    def _candidates(self, org_id, workspace_id, capabilities, human_task_id=None, human_role_id=None):
+        human_role = None
+        if human_role_id is not None:
+            human_role = self.organization.get_role(human_role_id)
+            if human_role.organization_id != org_id:
+                raise ValueError("人类指定职责不属于当前组织")
+            if human_role.status != "active":
+                raise ValueError("人类指定职责已归档")
+            if not set(human_role.requirements) <= set(capabilities):
+                raise ValueError("Agent 能力不足以承担指定职责；请明确选择合适能力，不自动升级模型")
         candidates = []
         specified = None
-        for role in self.organization.roles(org_id):
+        roles = [human_role] if human_role is not None else self.organization.roles(org_id)
+        for role in roles:
             if role.status != "active":
                 continue
             for task in self.organization.queue(role.id):
@@ -79,6 +97,8 @@ class OrganizationLifecycle:
                     candidates.append((role, task))
         if human_task_id is not None:
             if specified is None:
+                if human_role is not None:
+                    raise ValueError("人类指定任务不属于指定职责或当前组织/工作空间")
                 raise ValueError("人类指定任务不属于此组织/工作空间的有效职责")
             role, task = specified
             if not set(role.requirements) <= set(capabilities):
@@ -94,7 +114,32 @@ class OrganizationLifecycle:
         return sum(item["role_id"] == role.id and item["status"] in {"active", "switching"} and item["expires_at"] > now
                    for item in appointments) >= role.capacity
 
-    def _select(self, agent, candidates):
+    def _select(self, agent, candidates, *, human_role_id=None):
+        if human_role_id is not None:
+            role = self.organization.get_role(human_role_id)
+            try:
+                appointment = self.organization.acquire(agent.id, role.id)
+            except (ValueError, sqlite3.IntegrityError):
+                if self._role_full(role):
+                    return StartResult(self.organization.get_agent(agent.id), None, None, "roles_unavailable")
+                raise
+            blocked = False
+            for _, task in candidates:
+                try:
+                    execution = self.organization.claim(appointment.id, appointment.token, task_id=task["id"])
+                except ValueError:
+                    current = self.platform.tasks.get(task["id"])
+                    if current.status not in {"ready", "interrupted"}:
+                        blocked = True
+                        continue
+                    self.organization.release(appointment.id, appointment.token)
+                    raise
+                if execution is None:
+                    blocked = True
+                    continue
+                return StartResult(self.organization.get_agent(agent.id), appointment, execution, "claimed")
+            return StartResult(self.organization.get_agent(agent.id), appointment, None,
+                               "tasks_unavailable" if blocked else "no_ready_work")
         blocked = False
         for role, task in candidates:
             try:

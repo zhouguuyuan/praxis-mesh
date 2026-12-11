@@ -149,6 +149,15 @@ def configure(commands):
     write_file = execution.add_parser("write-file", help="按任职代次和期望内容/版本执行受控文件写入")
     _execution(write_file)
     write_file.add_argument("--data", type=Path, required=True, help="包含 path/content，可选 expected_content/expected_version 的 JSON 对象")
+    request = execution.add_parser("request", help="向其他职责显式请求协作；不共享来源私有上下文")
+    _execution(request)
+    request.add_argument("--target-role-id", required=True)
+    request.add_argument("--request-id", required=True)
+    request.add_argument("--content", required=True)
+    request.add_argument("--mode", choices=["assistance", "collaboration"], default="assistance")
+    request_result = execution.add_parser("request-result", help="读取本来源任务准确关联的真实专业回复")
+    _execution(request_result)
+    request_result.add_argument("--request-id", required=True)
     run = execution.add_parser("run", help="显式启动登记 Agent 的 Runtime，可能消耗额度；保留原生审批")
     _execution(run)
     run.add_argument("--timeout", type=float)
@@ -247,6 +256,7 @@ def configure(commands):
     start.add_argument("cwd")
     start.add_argument("runtime")
     start.add_argument("--organization-id")
+    start.add_argument("--role-id")
     start.add_argument("--task-id")
     start.add_argument("--model")
     start.add_argument("--capability", action="append", default=[])
@@ -323,7 +333,8 @@ def dispatch(args, platform):
         lifecycle = OrganizationLifecycle(platform)
         if operation == "start":
             return lifecycle.start(args.cwd, args.runtime, org_id=args.organization_id,
-                                   human_task_id=args.task_id, model=args.model, capabilities=args.capability)
+                                   human_task_id=args.task_id, model=args.model, capabilities=args.capability,
+                                   human_role_id=args.role_id)
         if operation == "tick":
             return lifecycle.tick()
         return getattr(lifecycle, operation)(args.agent_id)
@@ -431,6 +442,13 @@ def dispatch(args, platform):
                                        priority=args.priority, human=args.human, dependencies=args.dependency)
         return service.claim(args.appointment_id, args.token, task_id=args.task_id)
     if action == "execution":
+        if operation in {"request", "request-result"}:
+            from .organization_collaboration import OrganizationCollaboration
+            collaboration = OrganizationCollaboration(service)
+            if operation == "request-result":
+                return collaboration.result(args.execution_id, args.token, args.request_id)
+            return collaboration.request(args.execution_id, args.token, args.target_role_id,
+                                         args.content, args.request_id, mode=args.mode)
         if operation == "list":
             return service.executions(task_id=args.task_id, agent_id=args.agent_id)
         if operation == "confirm-cleanup":
