@@ -259,7 +259,7 @@ test('职责建议显式确认与原有任务入口接入同一组织核心',asy
     await dialog.getByLabel('任务目标').fill('原入口的组织任务');
     await dialog.getByLabel('验收条件（每行一项）').fill('成果文件可读');
     await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
-    await page.getByRole('button',{name:'关闭',exact:true}).click();
+    await expect(dialog).toBeHidden();
     await page.getByLabel('选择 Runtime',{exact:true}).selectOption('organization-browser-fixture');
     await page.getByRole('button',{name:'开始执行',exact:true}).click();
     await expect(page.getByLabel('成果文件可读',{exact:true})).toBeVisible({timeout:15000});
