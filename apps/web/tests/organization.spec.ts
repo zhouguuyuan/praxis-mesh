@@ -45,7 +45,9 @@ test('职责、任职、直接人机输入、实际执行与空缺收件箱完�
     await panel.getByLabel('原始内容',{exact:true}).fill('写出合成测试成果并保留任务检查点');
     await panel.getByRole('button',{name:'保存并交给此职责',exact:true}).click();
     const taskPanel=panel.getByRole('region',{name:'角色任务队列'});
+    const claimedResponse=page.waitForResponse(response=>/\/appointments\/[^/]+\/claim$/.test(response.url())&&response.request().method()==='POST');
     await taskPanel.getByRole('button',{name:'以当前任职认领',exact:true}).click();
+    expect((await claimedResponse).status()).toBe(200);
     const orgs=await (await page.request.get(`/api/organizations?workspace_id=${workspace.id}`,{headers})).json();
     const org=orgs.organizations[0];
     const snapshot=await (await page.request.get(`/api/organizations/${org.id}/snapshot`,{headers})).json();
