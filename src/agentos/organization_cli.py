@@ -54,6 +54,15 @@ def configure(commands):
     link = actions.add_parser("link", help="增加组织工作环境关联；不复制项目源文件")
     link.add_argument("organization_id")
     link.add_argument("workspace_id")
+    definition = actions.add_parser("definition", help="显式导入组织目录声明，不自动运行或变更原生权限").add_subparsers(dest="org_operation", required=True)
+    template = definition.add_parser("template")
+    template.add_argument("directory", type=Path)
+    template.add_argument("--name", default="Organization")
+    template.add_argument("--kind", choices=["temporary", "persistent"], default="persistent")
+    importing = definition.add_parser("import")
+    importing.add_argument("directory", type=Path)
+    importing.add_argument("--organization-id", help="显式更新既有组织；省略时使用此目录已记录的唯一组织")
+    importing.add_argument("--workspace-id", help="显式关联现有 Workspace，不从文件导入项目路径")
     role = actions.add_parser("role").add_subparsers(dest="org_operation", required=True)
     role_list = role.add_parser("list")
     role_list.add_argument("organization_id")
@@ -338,6 +347,12 @@ def dispatch(args, platform):
         if operation == "tick":
             return lifecycle.tick()
         return getattr(lifecycle, operation)(args.agent_id)
+    if action == "definition":
+        from .organization_files import OrganizationFiles
+        files = OrganizationFiles(service)
+        if operation == "template":
+            return files.template(args.directory, name=args.name, kind=args.kind)
+        return files.apply(args.directory, organization_id=args.organization_id, workspace_id=args.workspace_id)
     if action == "create":
         return service.create(args.name, kind=args.kind, workspace_id=args.workspace_id)
     if action == "list":

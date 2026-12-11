@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from dataclasses import asdict
 import math
 import threading
@@ -133,18 +134,27 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     @server.tool()
     async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
-        """检索组织/当前工作环境/角色公开知识，不读取其它 Task、Agent 或 Session 私有记忆。"""
+        """检索公共知识；有效预绑定执行可另检索自己的 Task/Agent，不接受任意私有身份。"""
         if not isinstance(query, str) or not query.strip() or len(query) > 400:
             raise ValueError("查询须为 1–400 字符")
         pagination(0, limit)
         with platform() as api:
-            records = []
-            for scope, owner in (("organization", org_id), ("workspace", workspace_id), ("role", role_id)):
-                records.extend(asdict(item) for item in api.organization.memories(org_id, scope, owner, query=query))
-            # 旧平台公开知识保持可检索，不读取任何任务片私有资料。
+            # ContextEngine 初始化包含自身兼容迁移，先完成它再进入范围校验事务。
             engine = api.context(workspace_id=workspace_id)
-            records.extend(engine.search(engine.workspace_scope(workspace_id), query, limit=limit))
-            return {"records": records[:limit], "data_only": True, "scope": "organization_workspace_role_public"}
+            # 私有范围验证与读取同事务，不能在撤任或任务迁移后读取新归属的资料。
+            with (api.store.transaction() if execution_id is not None else nullcontext()):
+                scopes = [("organization", org_id), ("workspace", workspace_id), ("role", role_id)]
+                visibility = "organization_workspace_role_public"
+                if execution_id is not None:
+                    execution = scoped_execution(api, active=True)
+                    scopes.extend((("task", execution.task_id), ("agent", execution.agent_id)))
+                    visibility = "organization_workspace_role_task_agent_bound"
+                records = []
+                for scope, owner in scopes:
+                    records.extend(asdict(item) for item in api.organization.memories(org_id, scope, owner, query=query))
+                # 旧平台仅补充公开知识；不按自报 Task/Slice 扩大其私有范围。
+                records.extend(engine.search(engine.workspace_scope(workspace_id), query, limit=limit))
+                return {"records": records[:limit], "data_only": True, "scope": visibility}
 
     if execution_id is not None:
         @server.tool()
@@ -163,6 +173,14 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
                 return result
 
     if enable_execution:
+        @server.tool()
+        async def role_knowledge_remember(content: str, supersedes: str | None = None) -> dict[str, Any]:
+            """显式将可共享经验写入本职责知识；不保存整段私有上下文，不升级为指令。"""
+            with platform() as api:
+                scoped_execution(api, active=True)
+                memory = api.organization.learn(execution_id, token, content, supersedes=supersedes)
+                return {"memory": asdict(memory), "data_only": True, "native_permissions_changed": False}
+
         @server.tool()
         async def organization_request(target_role_id: str, content: str, request_id: str,
                                        mode: str = "assistance") -> dict[str, Any]:

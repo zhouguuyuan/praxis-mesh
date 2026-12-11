@@ -186,7 +186,12 @@ class TaskManager:
             target, source = self.get(task_id), self.get(source_task_id)
             if target.workspace_id != source.workspace_id or target.id == source.id:
                 raise ValueError("依赖必须是同工作空间中的另一个任务")
-            if target.status != "pending":
+            if target.status != "pending" and not (target.owner_role_id is not None and target.status == "ready"):
+                raise ValueError("只在任务执行前声明依赖，不能追改已运行任务的契约")
+            if target.owner_role_id is not None and db.execute(
+                "SELECT 1 FROM executions WHERE task_id=? UNION ALL "
+                "SELECT 1 FROM runs WHERE task_id=? LIMIT 1", (target.id, target.id),
+            ).fetchone():
                 raise ValueError("只在任务执行前声明依赖，不能追改已运行任务的契约")
             if target.owner_role_id is not None and not db.execute(
                 "SELECT 1 FROM roles t JOIN roles s ON s.organization_id=t.organization_id "
@@ -197,6 +202,9 @@ class TaskManager:
             if cycle:
                 raise ValueError("任务依赖不能形成循环")
             db.execute("INSERT INTO task_dependencies VALUES(?,?,?)", (target.id, source.id, summary))
+            if target.owner_role_id is not None and source.status not in {"succeeded", "done"}:
+                # 与依赖声明原子提交，不能让未满足依赖的 Ready 任务仍被认领。
+                db.execute("UPDATE tasks SET status='pending',updated_at=? WHERE id=?", (time.time(), target.id))
             payload = {"source_task_id": source.id, "summary": summary, "instruction_priority": "data_only"}
             Store.emit(db, "task.dependency_added", workspace_id=target.workspace_id, task_id=target.id, payload=payload)
         return payload

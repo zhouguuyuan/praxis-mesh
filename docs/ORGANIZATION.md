@@ -17,7 +17,7 @@
 | Message | 面向职责的持久消息 | 即时中断或授权凭据 |
 | Memory | 有来源、有效性和明确范围的知识 | 无差别保存全部 transcript |
 
-Workspace 保留环境和源代码位置的语义。Task、Run、Events 继续复用平台状态链路，不建立第二套可独立修改的任务清单。需要在版本控制中编辑职责、指令及知识时，使用[可编辑角色文件](ROLE_FILES.md)的显式导入入口；不会由此自动建立任职或运行模型。
+Workspace 保留环境和源代码位置的语义。Task、Run、Events 继续复用平台状态链路，不建立第二套可独立修改的任务清单。需要在版本控制中编辑职责、指令及知识时，使用[可编辑角色文件](ROLE_FILES.md)的显式导入入口；多角色可以通过[组织目录声明](ORGANIZATION_FILES.md)一次事务导入，不会由此自动建立任职或运行模型。
 
 任务状态、原生 Run 收据和用户验收是三个不同事实：原生成功不等于任务完成。目标设计中的 `Done` 对应已经满足验收的交付，不允许仅凭退出码、回合结束或非空正文得出。既有状态拼写与组织入口的具体映射以实现为准，不在文档中暗示已经全量改名。
 
@@ -141,6 +141,10 @@ assert result['input']['content'] == '今后研究必须处理数据泄漏'
 待定输入的明确 Workspace 在解析时保留，不能改投其他环境；已激活指令也不能通过再次解析改变范围。需要修改时保存新指令并使用 `override_directive()` 显式替代旧记录。替代者必须是当前有效的正式 Directive，不能用讨论、问题、任务或已撤销记录冒充；已有的 `supersedes` 前序不能被另一条指令覆盖，相同撤销／替代请求重复提交不重复产生历史。CLI 的 `org intake --workspace-id` 与 HTTP intake/resolve 使用相同入口，跨组织或已回收环境会拒绝。此处约束的是有效指令加载；角色收件箱通知仍是消息数据，不因通知出现而取得指令权威或原生权限。
 
 范围与替代关系可通过 `python3 -m pytest tests/test_organization_directive_scope.py tests/test_organization_directive_scope_api.py tests/test_organization_directive_override.py -q` 复现；HTTP 用例需要 `.[api,dev]` 可选依赖，测试只操作临时状态。
+
+工作台正式指令默认选择“当前项目”，只有人类明确选择“同组织全部工作环境”才不限定 Workspace；职责范围仍单独选择。保存收据与历史记录显示实际持久范围，其他环境的记录标明“不适用于当前工作环境”。切换项目／组织和成功保存后回到当前项目默认值，旧版响应未提供 `workspace_id` 时显示未知，不把字段缺失解释为全局。浏览器专项入口为 `apps/web/node_modules/.bin/playwright test --config=apps/web/organization-directive-scope.playwright.config.ts`，通过 `AGENTOS_TEST_PYTHON` 选择已有 API 测试环境；使用临时库和本机测试服务，不调用模型。
+
+已经保存的新正式指令可在收据或历史记录中展开“用此指令替代旧指令”，明确选择并预览旧记录，再确认调用既有撤销／替代接口。选择项来自同组织的真实有效指令，用户无需复制 ID；多职责候选明确标注为“多个明确职责”，预览和前序引用列出各目标条款与工作环境，不把根记录的空 Role 误解为组织广播。新指令保留自身范围，不自动沿用旧范围。新旧指令先分别保存，替代是之后的一次显式原子操作，不把两个动作伪装成一次事务。成功后从持久快照展示 `supersedes` 与前序原文；请求失败或结果不明时提示刷新核对，不自动重试、不推测旧指令已经失效。旧响应缺少替代历史字段时不开放该操作。专项浏览器入口为 `apps/web/node_modules/.bin/playwright test --config=apps/web/organization-directive-replacement.playwright.config.ts`，复用相同临时后端。
 
 `received_by` 记录实际接收的顶层 Agent，不把该 Agent 当前角色当成唯一目标。没有显式意图也没有解析器时，原话持久保留为 `unresolved`，不假装自动理解。相同来源和 `request_id` 重发不会再次调用模型、服务或创建任务；不同原话或路由提示复用同 ID 会被拒绝。解析失败、权限拒绝及启动状态不明不自动重试，实际引用与错误保持可查。
 
@@ -292,6 +296,10 @@ agentos --data-home STATE org mcp --workspace-id W --role-id R \
 
 正式角色任务的依赖在创建、增量声明与显式迁移时都必须属于同一组织。`platform.tasks.depend()` 与 `agentos task depend TARGET SOURCE SUMMARY` 不因两个组织共享 Workspace 而放宽该约束；未归属的依赖源须先通过 `adopt_task()` 显式迁入合适职责。迁移旧目标时也检查其既有依赖；按先依赖源、后目标的顺序迁移，保留原 Task ID 与公开摘要，不自动猜测角色或登记历史 Agent。原有未归属目标任务在迁入组织之前继续保留旧依赖兼容，公开摘要仍为 `data_only`，不会转交私有上下文或改变原生权限。
 
+普通 `platform.create_task()` 创建的正式任务默认是 `Ready`；首次认领前可用同一个 `task depend TARGET SOURCE SUMMARY` 入口补充依赖。未交付依赖与目标转为 `Pending` 在同一写事务中提交，来源验收完成后再进入 `Ready`；已交付依赖不会阻塞新任务。正式任务只要已有 Execution 或 Run 历史，即使显式恢复后再次显示 `Ready`，也不能追改依赖契约；需要不同契约时新建任务。
+
+绑定 Execution 的原生 MCP 会话可先用 `organization_get()` 发现同组织职责，再用 `context_get()` 的 `dependencies` 读取已声明的公开依赖契约，无需人类抄写目标 ID。`platform.organization.build_context()` 返回同一字段，复用 `TaskManager.dependencies()` 的 `source_task_id`、`summary`、`status`，不附带依赖源的私有 context、约束、检查点、记忆或消息。依赖契约仅为 `data_only`，不进入 `instructions/directives`；SDK 发给原生进程的提示中只放一份，不在组织状态段重复。撤任后原绑定仍被拒绝。
+
 资源冲突另行处理。两个不同 Role、不同 Task 可能都修改同一文件；角色锁和任务锁都不能自动解决这一冲突。经过平台受控写入入口的资源可以检查代次与版本；`write_file()` 在临时文件同步之后、实际替换目标之前重新校验任职，跨越租约期限的慢写不会发布，也不会提交版本或写入事件。直接 Shell 写入则需要 Worktree、运行时终止或真正的隔离边界。
 
 ### 租约不是进程沙箱
@@ -327,7 +335,7 @@ Platform 已对组织拥有的本机 `ProcessRuntime` 启用该看护；内部 o
 
 角色未在线不影响收件箱持久化。普通通知进入队列，不随意打断工具执行；人类停止与权限撤销则要求阻止后续受控操作并回收能实际管理的运行资源。
 
-有效组织原则、角色指令和当前任务约束应确定性加载。FTS5 或可选向量检索只补充普通知识，不决定基本指令是否生效。读取公共专业知识与获得该角色执行权是两回事。
+有效组织原则、角色指令和当前任务约束应确定性加载。FTS5 或可选向量检索只补充普通知识，不决定基本指令是否生效。读取公共专业知识与获得该角色执行权是两回事。原生执行经验可通过[角色知识写入](ORGANIZATION_LEARNING.md)显式保存并由继任者检索，不自动提升为正式指令。
 
 使用 `remember(..., supersedes=memory.id)` 更新记忆时，旧记录必须仍有效且具有相同组织、层级和归属。过期页面或独立客户端不能再次替代已经失效的旧记录；应重新读取当前有效版本后更新。有效性检查与替代在同一 SQLite 写事务中执行，并发更新只有一方成功，不会把冲突版本同时加载为正式指令。显式撤销后若取得新的独立证据，可以不带 `supersedes` 创建新记录；撤销历史与既有来源链保留。
 
@@ -426,6 +434,14 @@ SeatMux 的真实源码已由获得其会话原生只读授权的审查会话实
 | `test_organization_message_scope_api.py`、`test_organization_api.py` | 17 通过；真实 HTTP/CLI 消费任务片边界；有 Starlette/httpx 弃用警告 |
 | `test_organization_message_scope.py` 与 `test_organization_routing.py::test_two_connections_route_one_input_without_duplicate_tasks` | 8 通过；新消息、历史空片、幂等路由与回复隔离 |
 | `test_organization_mcp.py`、`test_organization_retrieval_api.py` | 12 通过；官方 MCP 内存/stdio 协议、固定职责与执行代次、任务片隔离、实际本机执行/取消及 HTTP 检索接入 |
+| `test_organization_memory_updates.py`、`test_organization_memory_updates_api.py`、`test_organization_retrieval.py` | 21 通过；五层记忆过期更新拒绝、独立 SQLite 连接唯一更新者、正式指令不分叉、HTTP 入口与词法/可选向量检索兼容；两份新增测试 Ruff 通过 |
+| `test_mcp_server.py` 的真实 stdio、显式执行与双 stdio 进程互斥三个用例 | 3 通过；通用平台入口同样只产生一次实际本机 fixture 调用，不把 Run 成功当作用户任务完成 |
+| `test_organization_collaboration_stdio.py` | 1 通过；跨角色请求在两个真实 CLI stdio 服务进程间保持幂等，专业回复原样回读，撤任后拒绝旧绑定；无模型调用，日志 `.migration/org-collaboration-stdio.log` |
+| `test_organization_learning_stdio.py` | 1 通过；受代次约束的角色知识写入在两个真实 CLI stdio 服务进程间保持幂等和可检索，知识不进入指令层，撤任后旧重试及新写入均拒绝；无模型调用，日志 `.migration/org-learning-stdio-final.log`；工具契约见 [执行经验进入角色知识](ORGANIZATION_LEARNING.md) |
+| `test_organization_dependency_scope.py`、`test_organization.py`、`test_workflows.py` | 30 通过；SDK/CLI 增量依赖、HTTP 创建与显式迁移的组织约束一致，同组织跨角色依赖、先源后目标迁移、旧任务依赖及实际本机 fixture 交付链路保持；日志 `.migration/org-dependency-scope-integrated.log` |
+| `test_organization_dependency_ready.py`、`test_organization_dependency_scope.py`、`test_workflows.py` | 26 通过；普通 Ready 任务经 SDK/CLI 补充依赖、依赖交付后认领、旧执行/Run 契约保护与独立连接认领竞态；新增测试 Ruff 通过，样式修正后受影响竞态单例再通过；日志 `.migration/org-dependency-ready-u06rjsxe/` |
+| `test_organization_dependency_context.py`、`test_organization_prompt_authority.py`、`test_organization.py` | 16 通过；公开依赖从同一 TaskManager producer 进入 Core/官方 MCP，上下文重开、撤任拒绝、源任务私有数据隔离及本机 stdin 中 data_only 契约只出现一次；新增测试 Ruff 通过；日志 `.migration/org-dependency-context-_0zijb_w/`，不代表真实模型抗注入或生产执行已验收 |
+| `test_organization_all_agents_exit.py` | 1 通过（0.48 秒），Ruff 通过；两个实际工作 Agent 写入文件与检查点后全部关闭，离线收件、平台重开、新 Agent 显式 Role 接管，保留任务归属、知识/约束和未知外部动作，拒绝旧执行提交及盲目重放；区别于初始零 Agent 的持久化测试，无模型调用；日志 `.migration/org-all-agents-exit-pj778ff_/` |
 
 消息回归首次使用系统 Python 时因缺少 `fastapi` 收集失败，后复用已有隔离环境完成上述 API 验证，没有安装依赖。工作台首次两文件 3 通过、2 失败；失败是重载后未重新选择工作空间的测试假设。修正操作路径并新增任务片收件箱闭环后，针对这两个失败及新用例的浏览器批次 3 通过（19.3 秒）；原先另外 3 项保持原批证据，不声称重新全跑。TypeScript `--noEmit` 通过。
 

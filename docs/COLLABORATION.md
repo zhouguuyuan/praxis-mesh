@@ -1,6 +1,6 @@
 # 跨角色专业请求
 
-任职 Agent 现在可以向其他 Role 发起持久的 Assistance 或 Collaboration 请求：目标 Role 获得自己的 Task 和片内 Message，来源任务仍由原 Role 负责。目标离线时请求保留，不需要总 Agent 中介，也不会自动启动模型。
+任职 Agent 现在可以向其他 Role 发起持久的 Assistance 或 Collaboration 请求：目标 Role 获得自己的 Task 和片内 Message，来源任务仍由原 Role 负责。目标离线时请求保留，不需要总 Agent 中介，也不会自动启动模型。通过工作台发起请求和查看持久回复，见[工作台专业请求](COLLABORATION_WORKBENCH.md)。
 
 ## 边界
 

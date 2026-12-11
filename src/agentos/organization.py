@@ -696,19 +696,63 @@ class OrganizationService:
         content, source = text(content, 'content'), text(source, 'source')
         if kind not in {'knowledge', 'instruction', 'constraint'}:
             raise ValueError('记忆类型无效')
-        identity = new_id('memory')
         with self.store.transaction() as db:
-            self._memory_owner(org_id, scope, owner_id)
-            if supersedes:
-                previous = self._row('organization_memories', supersedes)
-                if (previous['organization_id'], previous['scope'], previous['owner_id']) != (org_id, scope, owner_id):
-                    raise ValueError('只能在同一记忆归属内更新')
-                if previous['valid'] != 1:
-                    raise ValueError('被更新的记忆已失效或已被替代；请读取当前有效版本后再更新')
-                db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (supersedes,))
-            db.execute('INSERT INTO organization_memories VALUES(?,?,?,?,?,?,?,?,?,?)', (identity, org_id, scope, owner_id, content, source, kind, 1, supersedes, self.clock()))
-            db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))
+            return self._remember(db, org_id, scope, owner_id, content, source, kind, supersedes)
+
+    def _remember(self, db, org_id, scope, owner_id, content, source, kind, supersedes):
+        """调用方持有写事务，复用同一 Memory 归属与有效版本契约。"""
+        identity = new_id('memory')
+        self._memory_owner(org_id, scope, owner_id)
+        if supersedes:
+            previous = self._row('organization_memories', supersedes)
+            if (previous['organization_id'], previous['scope'], previous['owner_id']) != (org_id, scope, owner_id):
+                raise ValueError('只能在同一记忆归属内更新')
+            if previous['valid'] != 1:
+                raise ValueError('被更新的记忆已失效或已被替代；请读取当前有效版本后再更新')
+            db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (supersedes,))
+        db.execute('INSERT INTO organization_memories VALUES(?,?,?,?,?,?,?,?,?,?)', (identity, org_id, scope, owner_id, content, source, kind, 1, supersedes, self.clock()))
+        db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))
         return Memory(**self._row('organization_memories', identity))
+
+    def learn(self, execution_id, token, content, *, supersedes=None):
+        """当前任职显式保存可共享经验；不把模型产出变为指令或覆盖人工知识。"""
+        content = text(content, 'content')
+        if len(content) > 64000:
+            raise ValueError('角色经验最多64000字符')
+        if supersedes is not None:
+            supersedes = text(supersedes, 'supersedes')
+        with self.store.transaction() as db:
+            execution = self._execution(execution_id, token)
+            appointment = self.get_appointment(execution.appointment_id)
+            task = self.tasks.get(execution.task_id)
+            if task.owner_role_id != appointment.role_id:
+                raise PermissionError('任务已不属于当前职责，不能更新其角色知识')
+            role = self.get_role(appointment.role_id)
+            source = 'execution:' + execution.id
+            previous = db.execute(
+                "SELECT m.id FROM organization_memories m JOIN events e ON e.kind='role.knowledge_learned' "
+                "AND json_extract(e.payload_json,'$.memory_id')=m.id "
+                "WHERE m.organization_id=? AND m.scope='role' AND m.owner_id=? AND m.source=? "
+                "AND m.content=? AND m.kind='knowledge' AND m.valid=1 AND m.supersedes IS ? "
+                "AND json_extract(e.payload_json,'$.execution_id')=? LIMIT 1",
+                (role.organization_id, role.id, source, content, supersedes, execution.id)).fetchone()
+            if previous is not None:
+                return Memory(**self._row('organization_memories', previous[0]))
+            if supersedes is not None:
+                previous = self._row('organization_memories', supersedes)
+                origin = db.execute(
+                    "SELECT 1 FROM events WHERE kind='role.knowledge_learned' "
+                    "AND json_extract(payload_json,'$.memory_id')=? "
+                    "AND ?='execution:'||json_extract(payload_json,'$.execution_id') LIMIT 1",
+                    (supersedes, previous['source'])).fetchone()
+                if previous['kind'] != 'knowledge' or origin is None:
+                    raise ValueError('只能更新由 Execution 产生的普通知识，不能替代人工、文件知识或有效指令')
+            memory = self._remember(db, role.organization_id, 'role', role.id, content, source, 'knowledge', supersedes)
+            Store.emit(db, 'role.knowledge_learned', workspace_id=task.workspace_id, task_id=task.id,
+                       run_id=execution.run_id, payload={'memory_id': memory.id, 'organization_id': role.organization_id,
+                       'role_id': role.id, 'agent_id': execution.agent_id, 'execution_id': execution.id,
+                       'supersedes': supersedes, 'data_only': True, 'native_permissions_changed': False})
+            return memory
 
     def invalidate_memory(self, identity):
         with self.store.transaction() as db:
@@ -755,7 +799,7 @@ class OrganizationService:
                 elif (record['role_id'] in (None, role.id) and record['task_id'] in (None, task.id)
                       and record['workspace_id'] in (None, task.workspace_id)):
                     directives.append(record)
-            return {'organization': asdict(self.get(role.organization_id)), 'role': asdict(role), 'agent': asdict(agent), 'appointment': asdict(appointment), 'task': asdict(task), 'execution': asdict(execution), 'instructions': instructions, 'directives': directives, 'recovery': {'checkpoint': execution.checkpoint, 'effects': [dict(row) for row in self.store.connection.execute('SELECT * FROM execution_effects WHERE task_id=?', (task.id,))]}, 'inbox': [asdict(message) for message in self.inbox(role.id, task.slice_id)]}
+            return {'organization': asdict(self.get(role.organization_id)), 'role': asdict(role), 'agent': asdict(agent), 'appointment': asdict(appointment), 'task': asdict(task), 'execution': asdict(execution), 'instructions': instructions, 'directives': directives, 'dependencies': self.tasks.dependencies(task.id), 'recovery': {'checkpoint': execution.checkpoint, 'effects': [dict(row) for row in self.store.connection.execute('SELECT * FROM execution_effects WHERE task_id=?', (task.id,))]}, 'inbox': [asdict(message) for message in self.inbox(role.id, task.slice_id)]}
 
     def get_directive(self, identity):
         record = self._row('directives', identity)

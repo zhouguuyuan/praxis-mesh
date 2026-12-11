@@ -9,6 +9,7 @@ test('职责、任职、直接人机输入、实际执行与空缺收件箱完�
   const headers={Authorization:'Bearer browser-integration-test-only'};
   const errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{if(message.type()==='error'&&message.text().includes('same key'))errors.push(message.text());});
   try {
     await page.goto('/');
     await page.getByRole('button',{name:'设置',exact:true}).click();

@@ -108,70 +108,74 @@ class RoleFiles:
                 'native_permissions_changed': False}
 
     def apply(self, organization_id, directory, *, role_id=None):
-        root, definition, memories = _definition(directory)
+        definition = _definition(directory)
+        with self.organization.store.transaction() as db:
+            return self._apply(db, organization_id, *definition, role_id=role_id)
+
+    def _apply(self, db, organization_id, root, definition, memories, *, role_id=None):
+        """调用方持有同一 Store 的事务；组织目录导入复用相同的角色写入契约。"""
         service = self.organization
         prefix = 'role-file:' + str(root) + '/'
         imported, invalidated = [], []
         created_memory = False
-        with service.store.transaction() as db:
-            service._active_org(organization_id)
-            now = service.clock()
-            if role_id is None:
-                role_id = new_id('role')
-                before = None
-            else:
-                current = service.get_role(role_id)
-                if current.organization_id != organization_id or current.status != 'active':
-                    raise ValueError('更新目标必须是同组织中的有效 Role')
-                before = {field: getattr(current, field) for field in _FIELDS}
-                active = db.execute("SELECT agent_id FROM appointments WHERE role_id=? "
-                                    "AND status IN ('active','switching') AND expires_at>?", (role_id, now)).fetchall()
-                if len(active) > definition['capacity']:
-                    raise ValueError('缩容会挤出有效任职，先显式处理任职')
-                if any(not set(definition['requirements']) <= set(service.get_agent(row[0]).capabilities) for row in active):
-                    raise ValueError('新能力需求不满足现有任职者，先显式处理任职或能力')
-            conflict = db.execute('SELECT id FROM roles WHERE organization_id=? AND name=? AND id!=?',
-                                  (organization_id, definition['name'], role_id)).fetchone()
-            if conflict:
-                raise ValueError('角色名称已存在；更新现有职责必须明确指定 role_id，不自动覆盖同名角色')
-            if before is None:
-                db.execute("INSERT INTO roles VALUES(?,?,?,?,?,?,'active',0)",
-                           (role_id, organization_id, definition['name'], definition['purpose'],
-                            encode(definition['requirements']), definition['capacity']))
-            else:
-                db.execute('UPDATE roles SET name=?,purpose=?,requirements_json=?,capacity=? WHERE id=?',
-                           (definition['name'], definition['purpose'], encode(definition['requirements']),
-                            definition['capacity'], role_id))
-            db.execute('INSERT INTO role_details VALUES(?,?,?,?,?) ON CONFLICT(role_id) DO UPDATE SET '
-                       'responsibilities_json=excluded.responsibilities_json,authority_json=excluded.authority_json,'
-                       'scope_json=excluded.scope_json,interfaces_json=excluded.interfaces_json',
-                       (role_id, *(encode(definition[field]) for field in _DETAILS)))
-            previous = {row['source']: dict(row) for row in db.execute(
-                "SELECT * FROM organization_memories WHERE organization_id=? AND scope='role' AND owner_id=? AND valid=1",
-                (organization_id, role_id)) if row['source'].startswith(prefix)}
-            for relative, (kind, content) in memories.items():
-                source = prefix + relative
-                old = previous.pop(source, None)
-                if old and (old['kind'], old['content']) == (kind, content):
-                    imported.append(old['id'])
-                    continue
-                if old:
-                    db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (old['id'],))
-                    invalidated.append(old['id'])
-                identity = new_id('memory')
-                created_memory = True
-                db.execute('INSERT INTO organization_memories VALUES(?,?,\'role\',?,?,?,?,1,?,?)',
-                           (identity, organization_id, role_id, content, source, kind, old['id'] if old else None, now))
-                db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))
-                imported.append(identity)
-            for old in previous.values():
+        service._active_org(organization_id)
+        now = service.clock()
+        if role_id is None:
+            role_id = new_id('role')
+            before = None
+        else:
+            current = service.get_role(role_id)
+            if current.organization_id != organization_id or current.status != 'active':
+                raise ValueError('更新目标必须是同组织中的有效 Role')
+            before = {field: getattr(current, field) for field in _FIELDS}
+            active = db.execute("SELECT agent_id FROM appointments WHERE role_id=? "
+                                "AND status IN ('active','switching') AND expires_at>?", (role_id, now)).fetchall()
+            if len(active) > definition['capacity']:
+                raise ValueError('缩容会挤出有效任职，先显式处理任职')
+            if any(not set(definition['requirements']) <= set(service.get_agent(row[0]).capabilities) for row in active):
+                raise ValueError('新能力需求不满足现有任职者，先显式处理任职或能力')
+        conflict = db.execute('SELECT id FROM roles WHERE organization_id=? AND name=? AND id!=?',
+                              (organization_id, definition['name'], role_id)).fetchone()
+        if conflict:
+            raise ValueError('角色名称已存在；更新现有职责必须明确指定 role_id，不自动覆盖同名角色')
+        if before is None:
+            db.execute("INSERT INTO roles VALUES(?,?,?,?,?,?,'active',0)",
+                       (role_id, organization_id, definition['name'], definition['purpose'],
+                        encode(definition['requirements']), definition['capacity']))
+        else:
+            db.execute('UPDATE roles SET name=?,purpose=?,requirements_json=?,capacity=? WHERE id=?',
+                       (definition['name'], definition['purpose'], encode(definition['requirements']),
+                        definition['capacity'], role_id))
+        db.execute('INSERT INTO role_details VALUES(?,?,?,?,?) ON CONFLICT(role_id) DO UPDATE SET '
+                   'responsibilities_json=excluded.responsibilities_json,authority_json=excluded.authority_json,'
+                   'scope_json=excluded.scope_json,interfaces_json=excluded.interfaces_json',
+                   (role_id, *(encode(definition[field]) for field in _DETAILS)))
+        previous = {row['source']: dict(row) for row in db.execute(
+            "SELECT * FROM organization_memories WHERE organization_id=? AND scope='role' AND owner_id=? AND valid=1",
+            (organization_id, role_id)) if row['source'].startswith(prefix)}
+        for relative, (kind, content) in memories.items():
+            source = prefix + relative
+            old = previous.pop(source, None)
+            if old and (old['kind'], old['content']) == (kind, content):
+                imported.append(old['id'])
+                continue
+            if old:
                 db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (old['id'],))
                 invalidated.append(old['id'])
-            changed = before != definition or bool(invalidated) or created_memory
-            # 事件记录显式导入的来源，不声称任职、运行或原生权限已变化。
-            Store.emit(db, 'role.files_applied', payload={'role_id': role_id, 'directory': str(root),
-                       'memory_ids': imported, 'invalidated_memory_ids': invalidated,
-                       'native_permissions_changed': False})
+            identity = new_id('memory')
+            created_memory = True
+            db.execute('INSERT INTO organization_memories VALUES(?,?,\'role\',?,?,?,?,1,?,?)',
+                       (identity, organization_id, role_id, content, source, kind, old['id'] if old else None, now))
+            db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))
+            imported.append(identity)
+        for old in previous.values():
+            db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (old['id'],))
+            invalidated.append(old['id'])
+        changed = before != definition or bool(invalidated) or created_memory
+        # 事件记录显式导入的来源，不声称任职、运行或原生权限已变化。
+        Store.emit(db, 'role.files_applied', payload={'role_id': role_id, 'directory': str(root),
+                   'memory_ids': imported, 'invalidated_memory_ids': invalidated,
+                   'native_permissions_changed': False})
         return {'role': asdict(service.get_role(role_id)), 'memory_ids': imported,
                 'invalidated_memory_ids': invalidated, 'directory': str(root),
                 'changed': changed, 'native_permissions_changed': False}

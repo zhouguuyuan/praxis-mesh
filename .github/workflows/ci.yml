@@ -120,6 +120,14 @@ jobs:
         run: python -m pytest tests/test_organization_role_files.py tests/test_organization_role_files_cli.py tests/test_organization_file_fencing.py -q
       - name: Check memory update conflicts and organization-scoped dependencies
         run: python -m pytest tests/test_organization_memory_updates.py tests/test_organization_memory_updates_api.py tests/test_organization_dependency_scope.py -q
+      - name: Check transactional organization directory imports through SDK and CLI
+        run: python -m pytest tests/test_organization_files.py tests/test_organization_files_cli.py tests/test_organization_all_agents_exit.py -q
+      - name: Check pre-claim dependency updates and public execution context
+        run: python -m pytest tests/test_organization_dependency_ready.py tests/test_organization_dependency_context.py -q
+      - name: Check execution learning and five-layer scoped memory tools
+        run: python -m pytest tests/test_organization_learning.py tests/test_organization_learning_mcp.py tests/test_organization_memory_scope.py -q
+      - name: Check cross-process collaboration and successor knowledge retrieval
+        run: python -m pytest tests/test_organization_collaboration_stdio.py tests/test_organization_learning_stdio.py -q
       - name: Check memory retrieval and observed usage attribution
         run: python -m pytest tests/test_organization_retrieval.py tests/test_organization_retrieval_api.py tests/test_organization_usage.py -q
       - name: Check organization CLI, HTTP and fixed-role MCP contracts
@@ -210,6 +218,18 @@ jobs:
         run: |
           python -m pip install -e '../../[vectors]'
           npx playwright test tests/memory-vector.spec.ts --reporter=line
+      - name: Check organization tasks, graph and directive routing
+        working-directory: apps/web
+        run: npx playwright test --config organization.playwright.config.ts tests/organization.spec.ts tests/organization_graph.spec.ts --reporter=line
+      - name: Check persistent cross-role requests in the workbench
+        working-directory: apps/web
+        run: npx playwright test --config organization-requests.playwright.config.ts --reporter=line
+      - name: Check workspace-scoped directives in the workbench
+        working-directory: apps/web
+        run: npx playwright test --config organization-directive-scope.playwright.config.ts --reporter=line
+      - name: Check explicit directive replacement history in the workbench
+        working-directory: apps/web
+        run: npx playwright test --config organization-directive-replacement.playwright.config.ts --reporter=line
       - name: Prepare and install a workbench wheel without runtime Node
         run: |
           python -I tools/prepare_web.py --dist apps/web/dist --package-root src/agentos
