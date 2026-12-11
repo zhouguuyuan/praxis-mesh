@@ -5,8 +5,8 @@ import sys
 
 import pytest
 
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def test_bound_mcp_consumes_dependency_contract_without_private_source_context(s
     pytest.importorskip('mcp')
     from mcp.shared.memory import create_connected_server_and_client_session
 
-    from agentos.organization_mcp import create_server
+    from praxismesh.organization_mcp import create_server
 
     execution, lease = scoped['execution'], scoped['lease']
     server = create_server(scoped['home'], workspace_id=scoped['workspace'].id,

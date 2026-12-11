@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.vectors import BGEM3ONNXEmbedder
+from praxismesh.vectors import BGEM3ONNXEmbedder
 
 
 @pytest.fixture

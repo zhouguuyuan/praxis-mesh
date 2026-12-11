@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.runtime.receipts import classify_receipt
-from agentos.sdk import Platform
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.runtime.receipts import classify_receipt
+from praxismesh.sdk import Platform
 from test_receipts import ACP, CLAUDE
 
 

@@ -4,9 +4,9 @@ PraxisMesh 是人类主导型 Agent 组织框架，采用模块化单体。Agent
 
 ## 源码归属
 
-- `src/agentos/`：2.0 平台核心、服务与 CLI。
+- `praxismesh/`：2.0 平台核心、服务与 CLI。
 - `apps/web/`：React 工作台，消费同一平台 API，不保存独立业务状态。
-- `AgentOS/`：可选兼容框架，不是新平台的运行前置。
+- `legacy/AgentOS/`：可选兼容框架，不是新平台的运行前置。
 - `llm_gateway/`：独立网关，其生产配置与模型池由实例管理。
 
 源码改动在本仓完成，验证后部署到实例。不要把用户目录安装副本当开发真源，也不要把业务项目或 SeatMux 的规则搬成全局平台权限。
@@ -17,7 +17,7 @@ PraxisMesh 是人类主导型 Agent 组织框架，采用模块化单体。Agent
 
 ```bash
 python3 -m pytest -o pythonpath=. -q \
-  tests/test_source_deployment.py AgentOS/tests/test_user_host_install.py
+  tests/test_source_deployment.py legacy/AgentOS/tests/test_user_host_install.py
 ```
 
 前端：
@@ -29,7 +29,7 @@ npm --prefix apps/web run build
 npm --prefix apps/web run dev
 ```
 
-浏览器测试使用 Playwright。可通过 `AGENTOS_BROWSER_EXECUTABLE` 显式指定已经安装的 Chromium，或使用 Playwright 的浏览器安装流程；不要复用个人浏览器会话或凭据。浏览器夹具只能证明前端消费，不能证明真实模型或平台后端已接通。
+浏览器测试使用 Playwright。可通过 `PRAXISMESH_BROWSER_EXECUTABLE` 显式指定已经安装的 Chromium，或使用 Playwright 的浏览器安装流程；不要复用个人浏览器会话或凭据。浏览器夹具只能证明前端消费，不能证明真实模型或平台后端已接通。
 
 测试按实际改动选择，每批最多三个文件。运行重作业前检查 CPU、可用内存、swap、负载与磁盘，不并行堆叠重构建或整仓测试。
 

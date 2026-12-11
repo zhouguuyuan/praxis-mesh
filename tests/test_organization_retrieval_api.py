@@ -1,8 +1,8 @@
 """可信宿主显式组织索引到真实 HTTP 消费；无模型、下载或外部服务。"""
 from fastapi.testclient import TestClient
 
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 from test_organization_retrieval import ExistingIndexFixture
 
 

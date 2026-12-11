@@ -12,9 +12,9 @@ import time
 
 import pytest
 
-from agentos.cli import main
-from agentos.runtime import runtime_for
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.runtime import runtime_for
+from praxismesh.sdk import Platform
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="需要 POSIX PTY")
 
@@ -139,7 +139,7 @@ def test_cli_real_tty_bridges_without_shell(scope):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 27, 88, 0, 0))
     env = dict(os.environ, PATH=str(executable.parent) + os.pathsep + os.environ.get("PATH", ""))
-    entry = Path(__file__).resolve().parents[1] / "agentos"
+    entry = Path(__file__).resolve().parents[1] / "scripts" / "praxismesh"
     process = subprocess.Popen([sys.executable, str(entry), "--data-home", str(api.store.home), "run", task.id,
                                 "--runtime", "claude-code", "--terminal", "--timeout", "8"],
                                stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)

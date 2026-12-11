@@ -6,10 +6,10 @@ import time
 
 import pytest
 
-from agentos.organization_lifecycle import OrganizationLifecycle
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.runtime.process import RuntimeEvent
-from agentos.sdk import Platform
+from praxismesh.organization_lifecycle import OrganizationLifecycle
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.runtime.process import RuntimeEvent
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

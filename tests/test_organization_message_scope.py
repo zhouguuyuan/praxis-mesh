@@ -1,7 +1,7 @@
 """任务消息的持久归属与任务片隔离；仅使用临时 SQLite。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

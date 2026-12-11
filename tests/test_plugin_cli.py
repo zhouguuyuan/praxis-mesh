@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from agentos.cli import main
+from praxismesh.cli import main
 
 
 def test_declarative_plugin_can_be_used_from_documented_cli(tmp_path, capsys):
@@ -42,7 +42,7 @@ def test_registry_cli_does_not_fetch_or_grant(tmp_path, capsys):
 def test_cli_pinned_subdirectory_consumes_safe_archive_installer(tmp_path, capsys, monkeypatch):
     import io
     import tarfile
-    import agentos.plugins.manager as plugin_module
+    import praxismesh.plugins.manager as plugin_module
 
     data = io.BytesIO()
     source = Path(__file__).resolve().parents[1] / "examples/plugin"
@@ -66,18 +66,18 @@ def test_cli_pinned_subdirectory_consumes_safe_archive_installer(tmp_path, capsy
 
 
 def test_real_process_requires_host_opt_in_as_well_as_manifest_grant(tmp_path, capsys):
-    from agentos.plugins.sandbox import BubblewrapSandbox
+    from praxismesh.plugins.sandbox import BubblewrapSandbox
     support = BubblewrapSandbox().support()
     if not support["supported"]:
         pytest.skip(support["reason"])
     source = tmp_path / "process"
     source.mkdir()
-    (source / "agentos-plugin.toml").write_text('''schema_version=1
+    (source / "praxismesh-plugin.toml").write_text('''schema_version=1
 id="example.cli-process"
 name="真实CLI进程"
 description="无模型CLI沙箱验收"
 version="1.0.0"
-requires_agentos=">=2.0.0a1,<3"
+requires_praxismesh=">=2.0.0a1,<3"
 permissions=["process.execute"]
 profiles=[]
 [[extensions]]

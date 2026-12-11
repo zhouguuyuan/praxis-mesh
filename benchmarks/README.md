@@ -80,7 +80,7 @@ routing 另需显式 `bindings`（CLI 在 manifest 中使用与 run-adaptive 相
 ```python
 # 从源码根目录使用 SDK；可选依赖及官方本地 ONNX 文件须事先准备，见 docs/CONTEXT.md。
 from benchmarks.runner import BenchmarkCase, run_benchmark
-from agentos.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
+from praxismesh.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
 
 case = BenchmarkCase("region", "查询区域代码并写入 answer.txt", {"input.txt": "区域查询"},
                      memories=("显式提供的评测知识：目标区域代码为 violet。",))
@@ -170,7 +170,7 @@ python -m pytest -q tests/test_benchmark_metrics.py
 
 | 字段 | 约束与含义 |
 | --- | --- |
-| `variant` | 对照组名称，例如 baseline 或 agentos；不得混合不同配置而不说明 |
+| `variant` | 对照组名称，例如 baseline 或 praxismesh；不得混合不同配置而不说明 |
 | `task_id` | 同一目标在各组使用同一标识；不包含敏感源码或个人信息 |
 | `attempt` | 从 1 开始的正整数；同组同任务不重复 |
 | `goal_verified` | 必须显式填写 true／false／null；null 表示未能验证，不是失败或成功 |

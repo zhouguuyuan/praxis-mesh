@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from agentos.automation import AutomationService, DispatchResult, MAX_PAYLOAD_BYTES
-from agentos.core.store import Store, new_id
+from praxismesh.automation import AutomationService, DispatchResult, MAX_PAYLOAD_BYTES
+from praxismesh.core.store import Store, new_id
 
 
 class Clock:
@@ -273,8 +273,8 @@ def test_changed_inflight_state_does_not_emit_false_dispatched(fixture):
 
 
 def test_actual_platform_callback_consumes_runtime_without_a_model(tmp_path):
-    from agentos.runtime import ProcessRuntime
-    from agentos.sdk import Platform
+    from praxismesh.runtime import ProcessRuntime
+    from praxismesh.sdk import Platform
     script = tmp_path / "synthetic-runtime.py"
     script.write_text('import sys\nfrom pathlib import Path\nsys.stdin.read()\nPath("artifact.txt").write_text("synthetic delivered file")\nprint(\'{"type":"result","subtype":"success","is_error":false}\')\n')
     class SyntheticRuntime(ProcessRuntime):

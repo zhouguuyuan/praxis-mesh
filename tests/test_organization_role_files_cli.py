@@ -1,7 +1,7 @@
 """真实 CLI 逐次重开 SQLite，消费同一 RoleFiles 生产者。"""
 import json
 
-from agentos.cli import main
+from praxismesh.cli import main
 
 
 def test_cli_template_import_update_and_role_task_context(tmp_path, capsys):

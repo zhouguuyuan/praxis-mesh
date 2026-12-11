@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

@@ -4,7 +4,7 @@ include benchmarks/summarize.py
 include benchmarks/README.md
 include tests/test_benchmark_runner.py
 include tests/test_benchmark_metrics.py
-include agentos
+include scripts/praxismesh
 include CLAUDE.md
 include PHILOSOPHY.md
 include CONTRIBUTING.md

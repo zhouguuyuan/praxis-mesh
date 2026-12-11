@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.vectors import BGEM3Embedder
+from praxismesh.vectors import BGEM3Embedder
 
 
 def model_directory(tmp_path):

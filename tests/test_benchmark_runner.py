@@ -8,11 +8,11 @@ import sys
 
 import pytest
 
-from agentos.orchestration import RuntimeBinding, TaskFeatures
-from agentos.sdk import Platform
-from agentos.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.orchestration import RuntimeBinding, TaskFeatures
+from praxismesh.sdk import Platform
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
 
-spec = importlib.util.spec_from_file_location("agentos_benchmark_runner", Path(__file__).parents[1] / "benchmarks" / "runner.py")
+spec = importlib.util.spec_from_file_location("praxismesh_benchmark_runner", Path(__file__).parents[1] / "benchmarks" / "runner.py")
 runner = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = runner
 spec.loader.exec_module(runner)
@@ -103,7 +103,7 @@ print(json.dumps(record))
 
 @pytest.fixture
 def context_indexes():
-    from agentos.context import ContextEngine
+    from praxismesh.context import ContextEngine
 
     indexes = []
     class Index:
@@ -250,7 +250,7 @@ def test_vector_query_degradation_keeps_actual_fallback_in_prompt(tmp_path, synt
 
 def test_benchmark_consumes_real_optional_qdrant_index(tmp_path, synthetic):
     pytest.importorskip("qdrant_client")
-    from agentos.vectors import QdrantMemoryIndex
+    from praxismesh.vectors import QdrantMemoryIndex
 
     runtime, calls = synthetic
     encoded, locations = [], []
@@ -399,7 +399,7 @@ def test_existing_output_is_never_overwritten(tmp_path, synthetic):
     assert preserved.read_text() == "keep" and not calls
 
 
-@pytest.mark.parametrize("name", ["../escape", "/absolute", ".claude/settings.json", ".env", ".agentos/config.toml", "a/../b"])
+@pytest.mark.parametrize("name", ["../escape", "/absolute", ".claude/settings.json", ".env", ".praxismesh/config.toml", "a/../b"])
 def test_fixture_paths_cannot_escape_or_import_authority(name):
     with pytest.raises(ValueError):
         runner.BenchmarkCase("case", "goal", {name:"data"})

@@ -4,7 +4,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.server import create_app
+from praxismesh.server import create_app
 
 
 TOKEN = "local-test-only-token"
@@ -72,7 +72,7 @@ def test_request_body_limit_applies_before_domain_execution(client):
 
 def test_unsupported_pty_returns_actionable_501_without_starting_process(client, tmp_path):
     import sys
-    from agentos.runtime import ProcessRuntime, register_runtime, unregister_runtime
+    from praxismesh.runtime import ProcessRuntime, register_runtime, unregister_runtime
 
     def factory(home, **options):
         adapter = ProcessRuntime(home, executable=sys.executable)
@@ -132,8 +132,8 @@ def test_workspace_task_scan_and_map_use_real_platform(client, tmp_path):
 
 def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
     import sys
-    from agentos.runtime import register_runtime, unregister_runtime
-    from agentos.runtime.claude_code import ClaudeCodeRuntime
+    from praxismesh.runtime import register_runtime, unregister_runtime
+    from praxismesh.runtime.claude_code import ClaudeCodeRuntime
 
     class CompletionFixture(ClaudeCodeRuntime):
         name = "completion-fixture"
@@ -164,8 +164,8 @@ def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
 
 
 def test_public_events_sse_and_memory_preserve_task_privacy(client, tmp_path):
-    from agentos.context import ContextEngine
-    from agentos.core.store import Store
+    from praxismesh.context import ContextEngine
+    from praxismesh.core.store import Store
 
     project = tmp_path / "project"
     project.mkdir()

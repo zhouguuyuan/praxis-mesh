@@ -4,10 +4,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.cli import main
-from agentos.organization_lifecycle import OrganizationLifecycle
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.cli import main
+from praxismesh.organization_lifecycle import OrganizationLifecycle
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 
 TOKEN = "organization-role-start-test"
 HEADERS = {"Authorization": "Bearer " + TOKEN}

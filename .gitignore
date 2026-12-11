@@ -6,11 +6,13 @@ __pycache__/
 build/
 dist/
 src/agentos/_web/
+praxismesh/_web/
 .migration/
 .local/
 *.sqlite3*
 # 迁移与部署实例隐私边界
 .agentos/
+.praxismesh/
 .state/
 .deployment/
 .omc/

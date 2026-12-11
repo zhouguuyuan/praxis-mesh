@@ -35,7 +35,7 @@ role_knowledge_remember(content: str, supersedes: str | None = None)
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 with TemporaryDirectory() as temporary:
     root = Path(temporary)

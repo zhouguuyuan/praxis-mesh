@@ -39,24 +39,24 @@ interfaces = ["提供带来源的研究结论"]
 以下 `STATE` 和 `ORG` 分别表示调用方明确选择的数据目录和已有组织 ID。源码开发请使用隔离数据目录，不将部署状态导入源码。
 
 ```bash
-agentos --data-home STATE org role template ./research --name Research
+praxismesh --data-home STATE org role template ./research --name Research
 # 编辑上述三个位置，再显式导入：
-agentos --data-home STATE org role import ORG ./research
+praxismesh --data-home STATE org role import ORG ./research
 # 更新已有 Role 时，ROLE 为上次返回的真实 role.id：
-agentos --data-home STATE org role import ORG ./research --role-id ROLE
+praxismesh --data-home STATE org role import ORG ./research --role-id ROLE
 ```
 
 模板要求目标目录不存在，包括既有空目录也不会覆盖。首次导入创建 Role；遇到同名职责会拒绝，不能仅按名称覆盖。更新必须明确提供同组织的有效 Role ID；不会迁移、复制或重新认领该 Role 的任务。
 
 ## 无需搬运 ID 的本地示例
 
-在仓库根目录设置 `PYTHONPATH=src`，或使用已安装源码包的 Python 环境执行。此例只使用临时目录与 SQLite，不调用模型、不启动服务，也不修改生产状态。
+在仓库根目录直接执行，或使用已安装源码包的 Python 环境执行。此例只使用临时目录与 SQLite，不调用模型、不启动服务，也不修改生产状态。
 
 ```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from agentos.organization_role_files import RoleFiles
-from agentos.sdk import Platform
+from praxismesh.organization_role_files import RoleFiles
+from praxismesh.sdk import Platform
 
 with TemporaryDirectory(prefix='role-files-doc-') as temporary:
     root = Path(temporary)

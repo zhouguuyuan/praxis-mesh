@@ -39,7 +39,7 @@ def test_safe_source_and_entire_history_pass(repository):
     assert result["findings"] == []
 
 
-@pytest.mark.parametrize("name", [".env", "credentials.json", "llm_gateway/config/providers.live.yaml", ".deployment/state.txt", "private.pem"])
+@pytest.mark.parametrize("name", [".env", "credentials.json", "llm_gateway/config/providers.live.yaml", ".deployment/state.txt", "private.pem", ".agentos/state.txt", ".praxismesh/state.txt"])
 def test_untracked_private_material_blocks_publication(repository, name):
     path = repository / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,8 +134,8 @@ def test_cli_returns_nonzero_and_redacts_findings(repository):
     assert secret not in process.stdout + process.stderr
 
 
-def test_cli_uses_public_brand_without_changing_compatibility_import():
-    from agentos.cli import parser
+def test_cli_uses_canonical_public_package_and_brand():
+    from praxismesh.cli import parser
 
     command = parser()
     assert command.prog == "praxismesh"
@@ -153,11 +153,11 @@ def test_workbench_brand_and_generated_lockfile_agree():
     assert package["name"] == lock["name"] == lock["packages"][""]["name"] == "praxismesh-workspace"
 
 
-def test_public_branding_keeps_compatibility_and_mit():
+def test_public_branding_uses_new_distribution_and_keeps_mit():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert project["license"] == "MIT"
-    assert project["name"] == "agentos-local-platform"
-    assert project["scripts"]["praxismesh"] == project["scripts"]["agentos"]
+    assert project["name"] == "praxismesh"
+    assert project["scripts"] == {"praxismesh": "praxismesh.cli:main"}
     assert project["urls"]["Source"].endswith("/praxis-mesh")
     license_text = (ROOT / "LICENSE").read_text()
     assert "PraxisMesh contributors (formerly AgentOS)" in license_text

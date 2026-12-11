@@ -4,9 +4,9 @@ import sqlite3
 
 import pytest
 
-from agentos.core.store import Store
-from agentos.workspaces import WorkspaceManager, discover_root
-from agentos.tasks import TaskManager
+from praxismesh.core.store import Store
+from praxismesh.workspaces import WorkspaceManager, discover_root
+from praxismesh.tasks import TaskManager
 
 
 @pytest.fixture

@@ -3,9 +3,9 @@ import json
 
 from fastapi.testclient import TestClient
 
-from agentos.cli import main
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.cli import main
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 
 
 def setup(tmp_path):

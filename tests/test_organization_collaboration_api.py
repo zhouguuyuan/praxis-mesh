@@ -1,8 +1,8 @@
 """真实 HTTP 组织请求与角色回复共用同一 Task/Message 真源。"""
 from fastapi.testclient import TestClient
 
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 
 
 def test_http_request_reply_scope_and_stale_token(tmp_path):

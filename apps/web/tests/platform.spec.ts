@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 test('真实平台登记目录、创建含验收目标的任务并扫描项目',async({page},testInfo)=>{
-  const root=await mkdtemp(join(tmpdir(),'agentos-browser-project-'));
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-browser-project-'));
   try {
     await writeFile(join(root,'main.py'),'def greet():\n    return "hello"\n');
     await page.goto('/');

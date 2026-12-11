@@ -1,23 +1,23 @@
 # 本地工作台 API
 
-`agentos.server.create_app()` 是 FastAPI 薄适配层，Workspace、Task、Run、扫描及事件统一消费 `agentos.sdk.Platform`。它不重写 Runtime 推理循环，不接管原生工具审批。
+`praxismesh.server.create_app()` 是 FastAPI 薄适配层，Workspace、Task、Run、扫描及事件统一消费 `praxismesh.sdk.Platform`。它不重写 Runtime 推理循环，不接管原生工具审批。
 
 ## 启动与连接
 
-包含已构建工作台的发行 wheel 安装 API extra 后，运行 `agentos serve`，直接打开终端显示的本机地址，在“设置”页输入同一终端显示的 Bearer token。运行工作台不需要 Node／Vite；缺少构建资源时首页明确返回 503 和准备命令，不伪造空白可用页面。只有固定首页和 assets 是公开静态资源，仍校验 Host／Origin；所有 API 和终端认证保持不变。
+包含已构建工作台的发行 wheel 安装 API extra 后，运行 `praxismesh serve`，直接打开终端显示的本机地址，在“设置”页输入同一终端显示的 Bearer token。运行工作台不需要 Node／Vite；缺少构建资源时首页明确返回 503 和准备命令，不伪造空白可用页面。只有固定首页和 assets 是公开静态资源，仍校验 Host／Origin；所有 API 和终端认证保持不变。
 
 安装 API extra 后，也可以直接构造服务：
 
 ```python
 import uvicorn
-from agentos.server import create_app
+from praxismesh.server import create_app
 
 app = create_app()
 print("本地工作台 Bearer token：", app.state.access_token, flush=True)
 uvicorn.run(app, host="127.0.0.1", port=8765)
 ```
 
-默认状态位置遵循 `AGENTOS_DATA_HOME`，不读取旧部署实例的数据库。调用 `create_app(home=...)` 可选择独立数据目录。请使用单个服务进程：运行取消只定位同进程真正启动并持有的 Runtime，不根据数据库里的历史 PID 杀进程。
+默认状态位置遵循 `PRAXISMESH_DATA_HOME`，不读取旧部署实例的数据库。调用 `create_app(home=...)` 可选择独立数据目录。请使用单个服务进程：运行取消只定位同进程真正启动并持有的 Runtime，不根据数据库里的历史 PID 杀进程。
 
 所有 `/api/` HTTP 请求都需要 `Authorization: Bearer <token>`；浏览器 WebSocket 使用下述首帧认证。Token 不放进 URL，不通过 API 返回，不写入浏览器持久存储；工作台的“设置”页只在当前页面内存保存它。重启后随机 Token 会更换，除非启动方明确提供自己的值。不要把 Token 提交到源码或发送到外部服务。
 
@@ -27,7 +27,7 @@ uvicorn.run(app, host="127.0.0.1", port=8765)
 app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 ```
 
-前端开发代理默认指向本机 8765 端口，可用 `AGENTOS_API_TARGET` 选择其他本机服务，不能将其指向外部主机。没有默认公网监听、隧道或远程部署。
+前端开发代理默认指向本机 8765 端口，可用 `PRAXISMESH_API_TARGET` 选择其他本机服务，不能将其指向外部主机。没有默认公网监听、隧道或远程部署。
 
 ## 接口
 

@@ -1,7 +1,7 @@
 """容量调整只计算未过期任职，不借缩容删除执行历史或确认资源清理。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

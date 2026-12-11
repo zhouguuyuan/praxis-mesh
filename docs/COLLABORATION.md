@@ -12,13 +12,13 @@
 
 ## SDK 本地链路
 
-在仓库根目录设置 `PYTHONPATH=src`，或使用已安装源码包的环境运行。此示例全部采用临时 SQLite 和程序提供的示例回复，验证接口消费，不证明模型专业判断质量。
+在仓库根目录直接执行，或使用已安装源码包的环境运行。此示例全部采用临时 SQLite 和程序提供的示例回复，验证接口消费，不证明模型专业判断质量。
 
 ```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from agentos.organization_collaboration import OrganizationCollaboration
-from agentos.sdk import Platform
+from praxismesh.organization_collaboration import OrganizationCollaboration
+from praxismesh.sdk import Platform
 
 with TemporaryDirectory(prefix='collaboration-doc-') as temporary:
     root = Path(temporary)
@@ -56,9 +56,9 @@ with TemporaryDirectory(prefix='collaboration-doc-') as temporary:
 已明确来源执行与任职代次时，可使用同一核心入口：
 
 ```bash
-agentos --data-home STATE org execution request EXECUTION TOKEN \
+praxismesh --data-home STATE org execution request EXECUTION TOKEN \
   --target-role-id ROLE --request-id REQUEST --content '明确可共享的专业问题'
-agentos --data-home STATE org execution request-result EXECUTION TOKEN --request-id REQUEST
+praxismesh --data-home STATE org execution request-result EXECUTION TOKEN --request-id REQUEST
 ```
 
 这些值来自实际组织记录；请求不会替目标任职或自动启动模型。可选 `--mode collaboration`，默认 `assistance`。结果读取仍需要来源任务的有效执行；不是跨任务查询入口。

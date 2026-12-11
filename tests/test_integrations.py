@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from agentos.integrations import GatewayRuntime, SeatMuxRuntime
-from agentos.runtime import RuntimeRequest, runtime_for
-from agentos.sdk import Platform
+from praxismesh.integrations import GatewayRuntime, SeatMuxRuntime
+from praxismesh.runtime import RuntimeRequest, runtime_for
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

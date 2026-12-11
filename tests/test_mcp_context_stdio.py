@@ -14,8 +14,8 @@ pytest.importorskip("qdrant_client")
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from agentos.sdk import Platform
-from agentos.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
+from praxismesh.sdk import Platform
+from praxismesh.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
 from test_bge_onnx import tiny_model  # 复用已验证的离线图夹具，不复制模型生成器。
 
 
@@ -33,7 +33,7 @@ def test_real_cli_stdio_consumes_explicit_local_index_and_releases_it(tmp_path, 
         assert engine.search(scope, "无词面交集") == []
         with QdrantMemoryIndex(index_path, embedder) as index:
             assert index.index(service.store, scope, [record["id"]])["indexed"] == 1
-    entry = Path(__file__).resolve().parents[1] / "agentos"
+    entry = Path(__file__).resolve().parents[1] / "scripts" / "praxismesh"
     # 只读复用现成官方 SDK 依赖；实际执行根 CLI，不初始化部署实例。
     dependencies = str(Path(mcp.__file__).resolve().parents[1])
     environment = {**os.environ, "PYTHONPATH": dependencies, "HF_HUB_OFFLINE": "1",

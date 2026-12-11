@@ -8,9 +8,9 @@ import time
 
 import pytest
 
-from agentos.runtime.claude_code import ClaudeCodeRuntime
-from agentos.runtime.codex import CodexRuntime
-from agentos.runtime.process import RuntimeRequest
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.runtime.codex import CodexRuntime
+from praxismesh.runtime.process import RuntimeRequest
 
 
 class FixtureRuntime(ClaudeCodeRuntime):
@@ -235,7 +235,7 @@ def test_invalid_run_request_does_not_launch(tmp_path, run_request, mutation):
 
 
 def test_missing_runtime_and_explicit_resume(tmp_path, run_request):
-    runtime = ClaudeCodeRuntime(tmp_path / "state", executable="agentos-does-not-exist")
+    runtime = ClaudeCodeRuntime(tmp_path / "state", executable="praxismesh-does-not-exist")
     assert not runtime.capabilities()["installed"]
     with pytest.raises(FileNotFoundError):
         runtime.start(run_request)

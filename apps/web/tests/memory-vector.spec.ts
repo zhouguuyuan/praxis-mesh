@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 test('显式建立单条索引后可跨语言召回，更新后需重新建立索引',async({page},testInfo)=>{
-  test.skip(process.env.AGENTOS_TEST_CONTEXT_INDEX!=='1','需显式启动独立 Qdrant 浏览器夹具，不自动安装或加载模型');
-  const root=await mkdtemp(join(tmpdir(),'agentos-vector-browser-'));
+  test.skip(process.env.PRAXISMESH_TEST_CONTEXT_INDEX!=='1','需显式启动独立 Qdrant 浏览器夹具，不自动安装或加载模型');
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-vector-browser-'));
   const headers={Authorization:'Bearer browser-integration-test-only'};
   try{
     await page.goto('/');

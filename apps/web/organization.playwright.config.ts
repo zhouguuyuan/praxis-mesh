@@ -5,5 +5,5 @@ const servers = config.webServer as Array<{command:string;url:string;reuseExisti
 export default defineConfig({
   ...config,
   testMatch: ['organization.spec.ts','organization_graph.spec.ts'],
-  webServer: [{...servers[0],command:`${process.env.AGENTOS_TEST_PYTHON??'python3'} tests/organization_backend.py`},servers[1]],
+  webServer: [{...servers[0],command:`${process.env.PRAXISMESH_TEST_PYTHON??'python3'} tests/organization_backend.py`},servers[1]],
 });

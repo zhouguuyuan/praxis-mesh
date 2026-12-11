@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from agentos.intelligence import Limits
-from agentos.intelligence_models import SemanticBudget
+from praxismesh.intelligence import Limits
+from praxismesh.intelligence_models import SemanticBudget
 from test_intelligence_service import connected, understand
 
 
@@ -57,7 +57,7 @@ def test_scan_invalidates_changed_region_and_global_but_reuses_other_region(conn
 
 
 def test_partial_scan_does_not_claim_unobserved_model_knowledge_or_replace_baseline(connected, monkeypatch):
-    from agentos import intelligence
+    from praxismesh import intelligence
 
     platform, workspace, factory = connected
     understand(platform, workspace, execute=True)

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.cli import main
+from praxismesh.cli import main
 
 
 @pytest.mark.parametrize("options", [
@@ -24,7 +24,7 @@ def test_root_mcp_passes_host_configuration_without_authorizing_it(tmp_path, mon
         received.append(arguments)
         return 7
 
-    monkeypatch.setitem(sys.modules, "agentos.mcp_server", SimpleNamespace(main=mcp_main))
+    monkeypatch.setitem(sys.modules, "praxismesh.mcp_server", SimpleNamespace(main=mcp_main))
     home = tmp_path / "not-initialized"
     common = ["--workspace-id", "workspace-fixed"]
     assert main(["--data-home", str(home), "mcp", *common, *options]) == 7
@@ -34,7 +34,7 @@ def test_root_mcp_passes_host_configuration_without_authorizing_it(tmp_path, mon
 
 
 def test_root_mcp_help_needs_no_optional_dependencies_or_model(tmp_path):
-    entry = Path(__file__).resolve().parents[1] / "agentos"
+    entry = Path(__file__).resolve().parents[1] / "scripts" / "praxismesh"
     result = subprocess.run([sys.executable, "-I", "-S", str(entry), "mcp", "--help"],
                             cwd=tmp_path, capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
@@ -47,7 +47,7 @@ def test_root_mcp_help_needs_no_optional_dependencies_or_model(tmp_path):
 @pytest.mark.parametrize("failure", [None, "create", "run"])
 def test_mcp_module_host_lifecycle_covers_stdio_and_errors(tmp_path, monkeypatch, capsys, failure):
     from contextlib import contextmanager
-    from agentos import context_host, mcp_server
+    from praxismesh import context_host, mcp_server
     events = []
     sentinel = object()
 
@@ -95,7 +95,7 @@ def test_mcp_module_host_lifecycle_covers_stdio_and_errors(tmp_path, monkeypatch
     ["--context-model", "missing model", "--context-index", "index"],
 ])
 def test_mcp_invalid_host_config_fails_before_creating_platform(tmp_path, monkeypatch, capsys, options):
-    from agentos import mcp_server
+    from praxismesh import mcp_server
     def forbidden(*args, **kwargs):
         pytest.fail("非法宿主配置不得构造 MCP／Platform 或启动 stdio")
     monkeypatch.setattr(mcp_server, "create_server", forbidden)
@@ -108,7 +108,7 @@ def test_mcp_invalid_host_config_fails_before_creating_platform(tmp_path, monkey
 
 
 def test_mcp_default_main_borrows_no_index_without_loading_optional_backend(monkeypatch):
-    from agentos import mcp_server
+    from praxismesh import mcp_server
     calls = []
     class Server:
         def run(self, *, transport):

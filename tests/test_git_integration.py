@@ -7,9 +7,9 @@ import sys
 
 import pytest
 
-from agentos.sdk import Platform
-from agentos.git_integration import GitError
-from agentos.cli import dispatch, parser
+from praxismesh.sdk import Platform
+from praxismesh.git_integration import GitError
+from praxismesh.cli import dispatch, parser
 
 
 def git(root, *args, input=None):
@@ -109,7 +109,7 @@ def test_symlink_cannot_read_outside_workspace(project, tmp_path, directory):
     (root / "link").symlink_to(outside if directory else outside / "file.txt")
     with pytest.raises((GitError, OSError)):
         api.git(workspace.id).snapshot(source.id, ["link/file.txt" if directory else "link"], apply=True)
-    assert git(root, "for-each-ref", "refs/agentos/tasks") == ""
+    assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
 
 
 def test_literal_paths_deletion_modes_and_raw_bytes_without_filters(project):
@@ -200,7 +200,7 @@ def test_native_ref_gate_is_not_bypassed_and_error_is_persistent(project):
     with pytest.raises(GitError, match="不自动重试"):
         api.git(workspace.id).snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "rev-parse", "HEAD") == head
-    assert git(root, "for-each-ref", "refs/agentos/tasks") == ""
+    assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
     failure = [e for e in api.events(workspace.id, task_id=source.id) if e["kind"] == "git.snapshot_failed"][-1]
     assert failure["payload"]["operation"] == "update-ref"
     assert failure["payload"]["exit_code"] != 0
@@ -214,7 +214,7 @@ def test_author_failure_does_not_undo_actual_task_acceptance(project):
     with pytest.raises(GitError, match="任务已验收"):
         api.complete_with_git(source.id, {"artifact checked": "checked fixture"}, paths=["result.txt"])
     assert api.tasks.get(source.id).status == "succeeded"
-    assert git(root, "for-each-ref", "refs/agentos/tasks") == ""
+    assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
     failure = [e for e in api.events(workspace.id, task_id=source.id) if e["kind"] == "git.snapshot_failed"][-1]
     assert failure["payload"]["operation"] == "commit-tree"
     assert failure["payload"]["ref_publication"] == "not_attempted"
@@ -233,7 +233,7 @@ def test_ref_publication_uses_compare_and_swap(project, monkeypatch):
     monkeypatch.setattr(service, "_git", race)
     with pytest.raises(GitError, match="不自动重试"):
         service.snapshot(source.id, ["result.txt"], apply=True)
-    assert git(root, "rev-parse", f"refs/agentos/tasks/{source.id}") == other
+    assert git(root, "rev-parse", f"refs/praxismesh/tasks/{source.id}") == other
 
 
 @pytest.mark.parametrize("database_read_only", [False, True])
@@ -252,14 +252,14 @@ def test_snapshot_event_failure_reports_already_published_ref(project, monkeypat
     monkeypatch.setattr(service, "_event", fail_created)
     with pytest.raises(GitError, match="ref 已创建") as failure:
         service.snapshot(source.id, ["result.txt"], apply=True)
-    assert git(root, "show", f"refs/agentos/tasks/{source.id}:result.txt") == "generated"
+    assert git(root, "show", f"refs/praxismesh/tasks/{source.id}:result.txt") == "generated"
     events = [e for e in api.events(workspace.id, task_id=source.id) if e["kind"] == "git.snapshot_failed"]
     if database_read_only:
         assert "失败事件也未保存" in str(failure.value)
         assert not events
         api.store.connection.execute("PRAGMA query_only=OFF")
     else:
-        assert events[-1]["payload"]["published_commit"] == git(root, "rev-parse", f"refs/agentos/tasks/{source.id}")
+        assert events[-1]["payload"]["published_commit"] == git(root, "rev-parse", f"refs/praxismesh/tasks/{source.id}")
 
 
 def test_auto_git_keeps_acceptance_fact_when_database_becomes_read_only(project, monkeypatch):
@@ -274,7 +274,7 @@ def test_auto_git_keeps_acceptance_fact_when_database_becomes_read_only(project,
     with pytest.raises(GitError, match="任务已验收"):
         api.complete_with_git(source.id, {"artifact checked": "checked fixture"}, paths=["result.txt"])
     assert api.tasks.get(source.id).status == "succeeded"
-    assert git(root, "for-each-ref", "refs/agentos/tasks") == ""
+    assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
     api.store.connection.execute("PRAGMA query_only=OFF")
 
 
@@ -291,7 +291,7 @@ def test_file_size_budget_is_not_silently_truncated(project):
 def test_root_cli_separate_process_uses_persisted_task_without_optional_dependencies(project, tmp_path):
     api, workspace, root = project
     source = task(api, workspace, root)
-    entry = Path(__file__).resolve().parents[1] / "agentos"
+    entry = Path(__file__).resolve().parents[1] / "scripts" / "praxismesh"
     command = [sys.executable, "-I", "-S", str(entry), "--data-home", str(api.store.home),
                "git", "snapshot", source.id, "--path", "result.txt", "--apply"]
     result = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=15)
@@ -306,4 +306,4 @@ def test_no_git_by_default_on_task_completion(project):
     api, workspace, root = project
     source = task(api, workspace, root, accepted=False)
     api.complete_task(source.id, {"artifact checked": "read back"})
-    assert git(root, "for-each-ref", "refs/agentos/tasks") == ""
+    assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""

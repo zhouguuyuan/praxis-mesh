@@ -15,13 +15,13 @@ import time
 import uuid
 
 # 源码脚本明确使用同一 checkout 的一方代码；不修改 PYTHONPATH 或原生子进程环境。
-_source = Path(__file__).resolve().parents[1] / "src"
-if __name__ == "__main__" and (_source / "agentos" / "sdk.py").is_file():
+_source = Path(__file__).resolve().parents[1]
+if __name__ == "__main__" and (_source / "praxismesh" / "sdk.py").is_file():
     sys.path.insert(0, str(_source))
 
-from agentos.orchestration import ModelProfile, RuntimeBinding, TaskFeatures, execute_proposal  # noqa: E402
-from agentos.runtime import RuntimeRequest, runtime_for  # noqa: E402
-from agentos.sdk import Platform  # noqa: E402
+from praxismesh.orchestration import ModelProfile, RuntimeBinding, TaskFeatures, execute_proposal  # noqa: E402
+from praxismesh.runtime import RuntimeRequest, runtime_for  # noqa: E402
+from praxismesh.sdk import Platform  # noqa: E402
 
 VARIANTS = ("native", "platform", "map", "memory", "routing")
 COLLABORATIVE_VARIANTS = ("collaboration", "full")
@@ -36,7 +36,7 @@ def fixture_path(value):
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in {".", ".."} for part in value.split("/")) or not path.parts:
         raise ValueError("fixture 路径不能逃逸工作目录")
-    if path.parts[0] in {".git", ".agentos", ".claude", ".codex", ".opencode"} or path.name.startswith(".env"):
+    if path.parts[0] in {".git", ".agentos", ".praxismesh", ".claude", ".codex", ".opencode"} or path.name.startswith(".env"):
         raise ValueError("fixture 不导入 Git/平台/原生权限配置或环境凭据")
     return path
 

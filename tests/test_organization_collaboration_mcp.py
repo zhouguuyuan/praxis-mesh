@@ -7,8 +7,8 @@ import pytest
 pytest.importorskip('mcp')
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from agentos.organization_mcp import create_server
-from agentos.sdk import Platform
+from praxismesh.organization_mcp import create_server
+from praxismesh.sdk import Platform
 
 
 def test_bound_mcp_request_real_reply_and_revocation(tmp_path):

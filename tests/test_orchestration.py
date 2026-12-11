@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agentos.orchestration import (
+from praxismesh.orchestration import (
     Failure, ModelProfile, TaskFeatures, advise_recovery, estimate_cost,
     profiles_from_gateway_targets, propose,
 )

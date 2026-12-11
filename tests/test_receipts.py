@@ -1,6 +1,6 @@
 import pytest
 
-from agentos.runtime.receipts import classify_receipt
+from praxismesh.runtime.receipts import classify_receipt
 
 
 ACP = dict(status="success", protocol="acp", auth_method="oauth-personal", stop_reason="end_turn",

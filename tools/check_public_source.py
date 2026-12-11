@@ -26,7 +26,7 @@ SYNTHETIC_URLS = {
     b"http://" + b"user:secret@127.0.0.1:8000",
     b"http://" + b"user:pass@localhost",
 }
-PRIVATE_DIRS = {".agentos", ".state", ".deployment", ".llm_gateway", ".omc", ".migration", ".local", ".venv", "node_modules"}
+PRIVATE_DIRS = {".agentos", ".praxismesh", ".state", ".deployment", ".llm_gateway", ".omc", ".migration", ".local", ".venv", "node_modules"}
 PRIVATE_NAMES = {"credentials.json", "accounts.json", "auth.json", "token.json", "config.local.toml", "settings.local.json"}
 PRIVATE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".db", ".sqlite", ".sqlite3", ".log"}
 

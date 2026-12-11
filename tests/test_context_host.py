@@ -6,15 +6,15 @@ import sys
 
 import pytest
 
-from agentos.context_host import open_context_index
+from praxismesh.context_host import open_context_index
 
 
 def test_default_is_stdlib_only_and_does_not_import_vectors():
-    source = str(Path(__file__).resolve().parents[1] / "src")
+    source = str(Path(__file__).resolve().parents[1])
     result = subprocess.run([sys.executable, "-I", "-S", "-c",
-        "import sys;sys.path.insert(0,sys.argv[1]);from agentos.context_host import open_context_index;"
+        "import sys;sys.path.insert(0,sys.argv[1]);from praxismesh.context_host import open_context_index;"
         "ctx=open_context_index();assert ctx.__enter__() is None;ctx.__exit__(None,None,None);"
-        "assert 'agentos.vectors' not in sys.modules;assert 'fastembed' not in sys.modules", source],
+        "assert 'praxismesh.vectors' not in sys.modules;assert 'fastembed' not in sys.modules", source],
         capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
 
@@ -28,7 +28,7 @@ def test_partial_configuration_fails_without_creating_paths(options):
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_explicit_host_owns_and_closes_index(monkeypatch, tmp_path, fail):
-    import agentos.vectors as vectors
+    import praxismesh.vectors as vectors
     seen = []
     model, path = tmp_path / "model", tmp_path / "index"
     def embedder(selected):
@@ -59,7 +59,7 @@ def test_explicit_host_owns_and_closes_index(monkeypatch, tmp_path, fail):
 
 
 def test_cli_serve_borrows_only_host_selected_index_and_closes_on_failure(monkeypatch, tmp_path):
-    from agentos import cli, context_host, server
+    from praxismesh import cli, context_host, server
     import uvicorn
     events = []
     sentinel = object()

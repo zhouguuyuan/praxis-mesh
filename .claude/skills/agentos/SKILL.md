@@ -6,7 +6,7 @@ argument-hint: "[任务目标]"
 
 # 用户级 AgentOS
 
-本 Skill 描述可选的兼容宿主与既有网关派工，不是 AgentOS 2.0 平台运行的前置条件。平台源码、技能源及部署说明以本仓为上游；用户目录只保留安装投影与实例状态，不作为开发真源。新平台的全局入口及实际支持命令见仓库根 README。
+本 Skill 仅描述旧版 AgentOS 的可选兼容宿主与既有网关派工，不是 PraxisMesh 平台运行的前置条件，也不是新平台的 `agentos` 命令别名。新平台的发行包、Python 导入和 CLI 均为 `praxismesh`，实际支持命令见仓库根 README；不要用本文旧宿主的 `--project` 接口替代新平台入口。平台源码、技能源及部署说明以本仓为上游；用户目录只保留安装投影与实例状态，不作为开发真源。
 
 ## 完整异构 Sub 池（原生 Agent / Workflow 与 CLI）
 
@@ -68,7 +68,7 @@ python3 ~/.claude/AgentOS/agentos --project /path/to/project disable
 
 ## 启用后按需使用
 
-AgentOS 提供可选的项目身份与领域验收，复用 Claude Code / OMC 原生 Agent 和任务生命周期，不建立第二套编排器。普通宿主会话直接使用原生 `ListAgents` 和定向 `SendMessage`；`task_slice_id` 只追踪任务归属并保护片内私有 transcript、邮箱和注册表，不是普通原生消息权限。任意普通会话都可承担分工、汇总和交接职责，无需特殊模型、额外会话或 `coordinator=true` 授权；`coordinator=true` 仅是显式 slice sandbox 适配公共依赖的内部标记，正式生产路径不提供该角色登记，也不得把寻找全局协调者作为普通协作前置。显式 slice sandbox 仍保持固定片与现有私有状态隔离；需要公共依赖时复用现有 Mission dependency 与精确版本公开契约。原生审批与接收方策略、业务发布/下单/调度唯一授权执行者继续有效，消息本身不代表真钱授权。强隔离必须由任务片启动器提供；Hook 不是 Shell/文件系统沙箱，普通会话不能冒充已迁移。领域需要时使用原有 `exec -- context build …`、`exec -- finalize …`，具体语法查相应 `--help`；未登记项目不冒用旧项目身份。启动、迁移、回退和实测边界见 `AgentOS/docs/USER-HOST-TASK-SLICES.md`。
+AgentOS 提供可选的项目身份与领域验收，复用 Claude Code / OMC 原生 Agent 和任务生命周期，不建立第二套编排器。普通宿主会话直接使用原生 `ListAgents` 和定向 `SendMessage`；`task_slice_id` 只追踪任务归属并保护片内私有 transcript、邮箱和注册表，不是普通原生消息权限。任意普通会话都可承担分工、汇总和交接职责，无需特殊模型、额外会话或 `coordinator=true` 授权；`coordinator=true` 仅是显式 slice sandbox 适配公共依赖的内部标记，正式生产路径不提供该角色登记，也不得把寻找全局协调者作为普通协作前置。显式 slice sandbox 仍保持固定片与现有私有状态隔离；需要公共依赖时复用现有 Mission dependency 与精确版本公开契约。原生审批与接收方策略、业务发布/下单/调度唯一授权执行者继续有效，消息本身不代表真钱授权。强隔离必须由任务片启动器提供；Hook 不是 Shell/文件系统沙箱，普通会话不能冒充已迁移。领域需要时使用原有 `exec -- context build …`、`exec -- finalize …`，具体语法查相应 `--help`；未登记项目不冒用旧项目身份。启动、迁移、回退和实测边界见 `legacy/AgentOS/docs/USER-HOST-TASK-SLICES.md`。
 
 ## 角色偏好与原生协作
 
@@ -81,7 +81,7 @@ AgentOS 提供可选的项目身份与领域验收，复用 Claude Code / OMC �
 - 以代码、实际测试和消费证据验收，不以角色标签、queued/held 消息或 OMC 终态替代成果。403/503、超时、exit code 1 分别保存 stderr 并诊断，不吞错误。
 - 原生安全权限、真正的业务铁律和资源/费用边界保持。不得通过换工具、换会话或委托绕过实际权限拒绝；角色偏好本身不得拒绝正常工具。
 
-用户级旧 `dispatch` 已退出默认运行入口；历史独立 API/收据保留，不用于接管 OMC。详细说明见源码的 `AgentOS/docs/USER-HOST-OMC.md`；新安装的兼容包文档位于 `~/.claude/AgentOS/shared/AgentOS/docs/`，旧实例在切换前仍可能从其原业务目录加载。派工参数与故障处理按需读 `~/.claude/AgentOS/llm_gateway/README.md`，不全量加载框架文档。
+用户级旧 `dispatch` 已退出默认运行入口；历史独立 API/收据保留，不用于接管 OMC。详细说明见源码的 `legacy/AgentOS/docs/USER-HOST-OMC.md`；新安装的兼容包文档位于 `~/.claude/AgentOS/shared/AgentOS/docs/`，旧实例在切换前仍可能从其原业务目录加载。派工参数与故障处理按需读 `~/.claude/AgentOS/llm_gateway/README.md`，不全量加载框架文档。
 
 ## 证据与边界
 

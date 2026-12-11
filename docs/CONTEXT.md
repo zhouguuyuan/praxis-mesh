@@ -1,6 +1,6 @@
 # Context Engine
 
-`agentos.context.ContextEngine` 复用平台 Store 的 `contexts`、`context_fts` 和 `project_maps`，不维护另一套任务或记忆数据库。Core 可以不加载这项能力。
+`praxismesh.context.ContextEngine` 复用平台 Store 的 `contexts`、`context_fts` 和 `project_maps`，不维护另一套任务或记忆数据库。Core 可以不加载这项能力。
 
 ## 已实现
 
@@ -19,8 +19,8 @@
 ## 使用
 
 ```python
-from agentos.core.store import Store
-from agentos.context import ContextEngine
+from praxismesh.core.store import Store
+from praxismesh.context import ContextEngine
 
 with Store() as store:
     memory = ContextEngine(store)
@@ -42,11 +42,11 @@ with Store() as store:
 
 ## API／工作台宿主启用
 
-默认 `agentos serve` 仅使用 SQLite FTS5，不加载模型、不下载文件、不扫描已有记忆。可信宿主可选择已核实来源的本地官方 BGE-M3 ONNX 目录：
+默认 `praxismesh serve` 仅使用 SQLite FTS5，不加载模型、不下载文件、不扫描已有记忆。可信宿主可选择已核实来源的本地官方 BGE-M3 ONNX 目录：
 
 ```bash
 python -m pip install -e '.[api,vectors,embeddings-onnx]'
-agentos --data-home /path/to/state serve \
+praxismesh --data-home /path/to/state serve \
   --context-model /path/to/trusted-bge-m3-onnx \
   --context-index /path/to/local-qdrant-index
 ```
@@ -65,7 +65,7 @@ agentos --data-home /path/to/state serve \
 
 实现 `VectorSearch.search(query, limit) -> list[str]` 即可接入本地向量索引。返回值是记忆 ID，原文与访问边界仍由 ContextEngine 持有。不同检索器的原始分数不可直接相加，使用排名进行 RRF 融合。
 
-`agentos.vectors.QdrantMemoryIndex` 已对接官方 Qdrant Client 的本地持久模式，不能传 URL 或 API key，不开启服务、不上传内容。只显式索引选中的记忆 ID；vector payload 保存 ID、版本、模型标识与作用域键，不复制原文。查询先按作用域筛选，再由 SQLite 复核；失效、其他任务片／Session、已更新但尚未重建的旧向量都不会返回。不同模型标识分离，collection 维度不符会拒绝，不覆盖旧数据。
+`praxismesh.vectors.QdrantMemoryIndex` 已对接官方 Qdrant Client 的本地持久模式，不能传 URL 或 API key，不开启服务、不上传内容。只显式索引选中的记忆 ID；vector payload 保存 ID、版本、模型标识与作用域键，不复制原文。查询先按作用域筛选，再由 SQLite 复核；失效、其他任务片／Session、已更新但尚未重建的旧向量都不会返回。不同模型标识分离，collection 维度不符会拒绝，不覆盖旧数据。
 
 ```bash
 python -m pip install -e '.[vectors]'       # 仅可选 Qdrant Client
@@ -75,8 +75,8 @@ python -m pip install -e '.[embeddings]'
 
 ```python
 from pathlib import Path
-from agentos.sdk import Platform
-from agentos.vectors import BGEM3Embedder, QdrantMemoryIndex
+from praxismesh.sdk import Platform
+from praxismesh.vectors import BGEM3Embedder, QdrantMemoryIndex
 
 # 这些值由宿主明确选择；模型目录必须已存在，不自动下载权重。
 embedder = BGEM3Embedder(model_path, batch_size=2)
@@ -102,7 +102,7 @@ python -m pip install -e '.[vectors,embeddings-onnx]'
 ```
 
 ```python
-from agentos.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
+from praxismesh.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
 
 # 可信宿主预先准备并核实官方权重；不是不可信项目提交的路径。
 embedder = BGEM3ONNXEmbedder(model_path, batch_size=1, threads=2)
@@ -119,7 +119,7 @@ embedder = BGEM3ONNXEmbedder(model_path, batch_size=1, threads=2)
 # 无权重的微型真实 ONNX/FastEmbed 接线及路径边界；不是语义模型实测：
 python -m pytest tests/test_bge_onnx.py -q
 # 已有经核实的官方本地权重时显式实测，缺少路径时明确 skip，不自动下载：
-AGENTOS_BGE_M3_ONNX_MODEL_PATH=/private/verified-bge-m3 \
+PRAXISMESH_BGE_M3_ONNX_MODEL_PATH=/private/verified-bge-m3 \
   OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2 \
   python -m pytest tests/test_bge_onnx_model.py -q -s
 ```

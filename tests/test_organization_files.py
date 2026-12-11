@@ -6,9 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentos.organization_files import OrganizationFiles
-from agentos.organization_role_files import RoleFiles
-from agentos.sdk import Platform
+from praxismesh.organization_files import OrganizationFiles
+from praxismesh.organization_role_files import RoleFiles
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

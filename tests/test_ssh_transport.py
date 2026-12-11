@@ -12,10 +12,10 @@ import time
 
 import pytest
 
-from agentos.cli import dispatch, parser
-from agentos.runtime.claude_code import ClaudeCodeRuntime
-from agentos.runtime.environments import SSHEnvironment
-from agentos.sdk import Platform
+from praxismesh.cli import dispatch, parser
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.runtime.environments import SSHEnvironment
+from praxismesh.sdk import Platform
 
 
 def test_ssh_explicit_config_is_one_argument_and_never_copied(tmp_path):
@@ -165,7 +165,7 @@ def loopback_server(directory):
                 known.write_text(f"[127.0.0.1]:{port} {key_type} {key_data}\n")
                 config = directory / (name + " client config")
                 config.write_text(
-                    f"Host agentos-loopback\n  HostName 127.0.0.1\n  User {user}\n  Port {port}\n"
+                    f"Host praxismesh-loopback\n  HostName 127.0.0.1\n  User {user}\n  Port {port}\n"
                     f"  IdentityFile {identity}\n  IdentitiesOnly yes\n  IdentityAgent none\n"
                     f"  UserKnownHostsFile {known}\n  GlobalKnownHostsFile /dev/null\n"
                     "  ControlMaster no\n  ControlPath none\n  ConnectTimeout 3\n  UpdateHostKeys no\n"
@@ -182,7 +182,7 @@ def loopback_server(directory):
                     server.wait(timeout=5)
 
 
-@pytest.mark.skipif(os.environ.get("AGENTOS_TEST_SSHD") != "1", reason="需显式 AGENTOS_TEST_SSHD=1，才启动自有 loopback SSH 服务")
+@pytest.mark.skipif(os.environ.get("PRAXISMESH_TEST_SSHD") != "1", reason="需显式 PRAXISMESH_TEST_SSHD=1，才启动自有 loopback SSH 服务")
 @pytest.mark.parametrize("trusted", [True, False])
 def test_ssh_actual_loopback_platform_run_and_host_rejection(tmp_path, standalone, trusted):
     app, task = standalone
@@ -192,7 +192,7 @@ def test_ssh_actual_loopback_platform_run_and_host_rejection(tmp_path, standalon
         config = configs[0 if trusted else 1]
         before = config.read_bytes()
         run = app.run(task.id, "claude-code", timeout=10,
-                      environment=SSHEnvironment("agentos-loopback", str(remote), config_file=config))
+                      environment=SSHEnvironment("praxismesh-loopback", str(remote), config_file=config))
         assert config.read_bytes() == before
     assert run.result["environment"]["cleanup"]["status"] == "remote_unknown"
     if trusted:

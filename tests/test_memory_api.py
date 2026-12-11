@@ -2,8 +2,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 
 
 @pytest.fixture

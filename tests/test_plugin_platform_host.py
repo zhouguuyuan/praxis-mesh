@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from agentos.plugins import PluginError, PluginManager, UnsupportedPlugin
-from agentos.plugins.platform_host import platform_host
-from agentos.sdk import Platform
+from praxismesh.plugins import PluginError, PluginManager, UnsupportedPlugin
+from praxismesh.plugins.platform_host import platform_host
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -29,9 +29,9 @@ def install(tmp_path, capability="context.search", *, permissions=("context.read
     package.mkdir()
     config = ('steps = [{capability="project.map"}, {capability="task.get"}]' if workflow
               else 'capability = ' + json.dumps(capability))
-    (package / "agentos-plugin.toml").write_text(
+    (package / "praxismesh-plugin.toml").write_text(
         'schema_version = 1\nid = "example.platform"\nname = "平台只读插件"\n'
-        'version = "1.0.0"\ndescription = "集成测试"\nrequires_agentos = ">=2.0.0.dev1,<3"\n'
+        'version = "1.0.0"\ndescription = "集成测试"\nrequires_praxismesh = ">=2.0.0.dev1,<3"\n'
         'profiles = ["developer"]\npermissions = ' + json.dumps(list(permissions)) + '\n'
         '[[extensions]]\nid = "main"\nkind = "declarative"\npoint = "' + ('workflow' if workflow else 'tool') + '"\n'
         'handler = "' + ('workflow.sequence' if workflow else 'capability.call') + '"\n'

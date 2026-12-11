@@ -1,12 +1,12 @@
 # 模型协同：需求归平台，服务选路归网关
 
-`agentos.orchestration` 使用标准库提出 `deterministic / sub / super` 能力需求、检查公开候选元数据并给出恢复建议。`propose` 本身没有执行副作用；显式 `execute_proposal` 将需求交给同一个 Platform 一次执行，不维护第二套任务或推理循环。模块不管理账号、不新增重试／熔断／模型池、不改变生产 canonical 顺序，也不是任务完成判定器。
+`praxismesh.orchestration` 使用标准库提出 `deterministic / sub / super` 能力需求、检查公开候选元数据并给出恢复建议。`propose` 本身没有执行副作用；显式 `execute_proposal` 将需求交给同一个 Platform 一次执行，不维护第二套任务或推理循环。模块不管理账号、不新增重试／熔断／模型池、不改变生产 canonical 顺序，也不是任务完成判定器。
 
 ## 最短使用路径
 
 ```python
 import json
-from agentos.orchestration import ModelProfile, TaskFeatures, propose
+from praxismesh.orchestration import ModelProfile, TaskFeatures, propose
 
 # 以下是合成示例，不代表实际生产模型、价格、能力或可用性。
 profiles = [
@@ -37,7 +37,7 @@ print(json.dumps(proposal.to_dict(), ensure_ascii=False, indent=2))
 `execute_proposal` 只供已获任务与资源授权的宿主调用。它读取真实 Task、调用同一 `propose`，按所需等级读取显式绑定，再调用一次 `Platform.run` 或 `Platform.program`。不会遍历候选执行、创建模型池或在失败后自行换目标。
 
 ```python
-from agentos.orchestration import RuntimeBinding, TaskFeatures, execute_proposal
+from praxismesh.orchestration import RuntimeBinding, TaskFeatures, execute_proposal
 
 # platform 和 task 来自正常 SDK 工作流；不是新建一套任务状态。
 # 此调用会启动原生 Agent，可能消耗额度，不是 dry-run。
@@ -69,7 +69,7 @@ Task 作用域的 `route.proposed / route.selected / route.dispatched / route.re
 ### CLI 与 SDK 薄入口
 
 ```bash
-agentos run-adaptive TASK_ID \
+praxismesh run-adaptive TASK_ID \
   --features features.json \
   --bindings bindings.json \
   --transport native
@@ -109,7 +109,7 @@ agentos run-adaptive TASK_ID \
 已有 gateway 的 `ExecutionTarget.to_dict()` 公开快照可以通过以下函数适配：
 
 ```python
-from agentos.orchestration import profiles_from_gateway_targets
+from praxismesh.orchestration import profiles_from_gateway_targets
 
 profiles = profiles_from_gateway_targets(
     public_targets_in_canonical_order,
@@ -137,7 +137,7 @@ native 模式完全绕过 GatewayDiscovery；网关未运行或目录未知不�
 ## 故障恢复不自动重放
 
 ```python
-from agentos.orchestration import Failure, advise_recovery
+from praxismesh.orchestration import Failure, advise_recovery
 
 advice = advise_recovery(
     "sub",

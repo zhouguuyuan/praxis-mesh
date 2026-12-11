@@ -12,9 +12,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from agentos.organization_mcp import create_server
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.organization_mcp import create_server
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_role_reads_filter_other_workspace_and_private_task_slices(scoped):
 
 def test_host_organization_index_reaches_existing_memory_tool_without_scope_expansion(scoped):
     from types import SimpleNamespace
-    from agentos.vectors import QdrantMemoryIndex
+    from praxismesh.vectors import QdrantMemoryIndex
 
     # 确定性 client/embedder 只验证接线与可见性，不声称真实模型或 Qdrant 验收。
     stored = {}
@@ -358,9 +358,9 @@ def test_mcp_keeps_scoped_read_and_cancel_available_during_native_wait(scoped, t
 
 
 def test_cli_stdio_server_preserves_protocol_and_readonly_scope(scoped):
-    parameters = StdioServerParameters(command=sys.executable, args=["-m", "agentos", "--data-home", str(scoped["home"]),
+    parameters = StdioServerParameters(command=sys.executable, args=["-m", "praxismesh", "--data-home", str(scoped["home"]),
                 "org", "mcp", "--workspace-id", scoped["workspace"].id, "--role-id", scoped["role"].id],
-                env={"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")})
+                env={"PYTHONPATH": str(Path(__file__).resolve().parents[1])})
 
     async def check():
         async with stdio_client(parameters) as (read, write):

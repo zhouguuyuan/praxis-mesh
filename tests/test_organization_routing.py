@@ -5,8 +5,8 @@ from threading import Lock
 
 import pytest
 
-from agentos.organization_routing import OrganizationRouter, ServiceRegistry
-from agentos.sdk import Platform
+from praxismesh.organization_routing import OrganizationRouter, ServiceRegistry
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -292,12 +292,12 @@ class RoutingRuntimeFixture:
         pytest.fail('语义路由不隐式恢复会话')
 
     def events(self, run_id):
-        from agentos.runtime.process import RuntimeEvent
+        from praxismesh.runtime.process import RuntimeEvent
         if self.receipt is not None:
             yield RuntimeEvent('agent.turn_ended', self.receipt)
 
     def wait(self, run_id):
-        from agentos.runtime.process import ProcessResult
+        from praxismesh.runtime.process import ProcessResult
         return ProcessResult(run_id, 0, 'fixture-session', '', '', '')
 
     def cancel(self, run_id):
@@ -308,7 +308,7 @@ class RoutingRuntimeFixture:
 
 
 def runtime_router(organization, receipt, received_by=None):
-    from agentos.organization_routing import RuntimeResolver
+    from praxismesh.organization_routing import RuntimeResolver
     platform, org, workspace, _, _, _ = organization
     captured = []
     with Platform(platform.store.home, runtime_factory=lambda name, home, **options: RoutingRuntimeFixture(platform.organization, receipt, captured)) as local:
@@ -351,7 +351,7 @@ def test_runtime_resolver_rejects_unknown_failed_or_invalid_output(organization,
 
 
 def test_runtime_resolver_requires_execution_approval_without_creating_task(organization):
-    from agentos.organization_routing import RuntimeResolver
+    from praxismesh.organization_routing import RuntimeResolver
     platform, org, workspace, _, _, _ = organization
     before = len(platform.tasks.list(workspace.id))
     with pytest.raises(PermissionError):
@@ -365,7 +365,7 @@ def test_runtime_resolver_requires_execution_approval_without_creating_task(orga
 
 
 def test_parent_appointment_is_fenced_in_formal_resolution_transaction(organization, monkeypatch):
-    from agentos.organization_routing import RuntimeResolver
+    from praxismesh.organization_routing import RuntimeResolver
     platform, org, workspace, _, researcher, agent = organization
     receipt = {'type': 'result', 'subtype': 'success', 'is_error': False,
                'result': json.dumps(route('directive', researcher.id))}
@@ -478,7 +478,7 @@ def test_multi_role_directive_rejects_invalid_scope_without_global_fallback(orga
 
 
 def test_multi_role_directive_parser_preserves_scoped_content_and_normalizes_optional_task():
-    from agentos.organization_routing import _route
+    from praxismesh.organization_routing import _route
     body = '  保留职责条款的空白\n'
     result = _route(route('directive', targets=[{'role_id': 'role-a', 'content': body}]))
     assert result['role_id'] is None
@@ -486,7 +486,7 @@ def test_multi_role_directive_parser_preserves_scoped_content_and_normalizes_opt
 
 
 def test_assistance_producer_rechecks_parent_fence_after_formal_classification(organization, monkeypatch):
-    from agentos.organization_routing import RuntimeResolver
+    from praxismesh.organization_routing import RuntimeResolver
     platform, org, workspace, _, researcher, agent = organization
     receipt = {'type': 'result', 'subtype': 'success', 'is_error': False,
                'result': json.dumps(route('question', researcher.id))}

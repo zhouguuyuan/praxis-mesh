@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 test('当前工作文件相对HEAD差异、未跟踪与二进制，保持Git状态',async({page},testInfo)=>{
-  const temporary=await mkdtemp(join(tmpdir(),'agentos-changes-browser-'));
+  const temporary=await mkdtemp(join(tmpdir(),'praxismesh-changes-browser-'));
   const root=join(temporary,'project');
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GIT_')));
   Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'});

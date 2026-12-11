@@ -1,6 +1,6 @@
 # 组织核心
 
-本文解释实体—角色解耦组织（ERDO）的使用方式、兼容边界与验证方法。设计原则见 [PHILOSOPHY.md](../PHILOSOPHY.md)。当前源码以 PraxisMesh 展示项目名称，提供 `praxismesh` 与 `agentos` 等价 CLI 入口；既有 Python 包、环境变量和数据目录保持兼容，不因此自动迁移生产实例。
+本文解释实体—角色解耦组织（ERDO）的使用方式、旧部署边界与验证方法。设计原则见 [PHILOSOPHY.md](../PHILOSOPHY.md)。新平台正式名称为 PraxisMesh，这是一次 breaking change：发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`，不提供新平台 `agentos` 兼容层；新平台环境变量使用 `PRAXISMESH_*`，默认数据目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置为 `.praxismesh.toml`，旧数据与配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，`legacy/AgentOS/` 是保留原名及自身接口的 legacy/opt-in 旧框架，不是新 Core 的前置；旧生产安装 `~/.claude/AgentOS` 保持不动。
 
 **开发边界：组织重构不能等同于完整目标架构或生产迁移验收。** SDK、CLI、API、前端、原生 Runtime、模型资源和操作系统隔离分别具有自己的验证范围；某一层成功不能证明其他层也已经具备能力。
 
@@ -25,12 +25,12 @@ Workspace 保留环境和源代码位置的语义。Task、Run、Events 继续�
 
 以下 SDK 示例使用临时项目和数据目录，执行确定性的本地文件操作，不调用模型、不启动服务、不消耗模型额度。`manual` 只是本示例登记的执行来源，不声明存在同名原生 Runtime Adapter。ID 直接来自返回对象，无需人工复制。
 
-先安装源码包，或在仓库根目录使用 `PYTHONPATH=src python3` 执行：
+先安装源码包，或在仓库根目录使用 `PYTHONPATH=. python3` 执行：
 
 ```python
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 with TemporaryDirectory(prefix='organization-doc-') as directory:
     root = Path(directory)
@@ -72,15 +72,15 @@ with TemporaryDirectory(prefix='organization-doc-') as directory:
 人类取消任务后可以显式恢复原任务，不需要复制 Task 或清空已有成果：
 
 ```bash
-agentos org task cancel TASK --reason '暂停并核查已有成果'
-agentos org task requeue TASK --reason '已核实原执行停止，继续原任务'
+praxismesh org task cancel TASK --reason '暂停并核查已有成果'
+praxismesh org task requeue TASK --reason '已核实原执行停止，继续原任务'
 ```
 
 `TASK` 是已有任务 ID；恢复不新建 Run，也不启动模型。资源清理未知时拒绝；不可逆操作未知时只允许保留状态接管查询，不盲目重放；依赖仍需满足。已归档的 Role 或 Organization 不因恢复而复活，已验收完成的任务不能用此入口重开。
 
-上述本地链路已实际运行，通过组织创建、角色任职、任务认领、结果文件检查、检查点、Done、释放和重开持久状态。未安装源码包时须设置 `PYTHONPATH=src`，否则 Python 无法导入 `agentos`。
+上述本地链路已实际运行，通过组织创建、角色任职、任务认领、结果文件检查、检查点、Done、释放和重开持久状态。仓库根目录可直接导入一级 `praxismesh/` 包；从其他目录运行时，先安装发行包或使用 `scripts/praxismesh`。
 
-CLI 使用 `agentos organization`（别名 `org`），按需查看 `role`、`agent`、`appointment`、`task`、`execution`、`message`、`memory`、`intake` 和 `effect` 的 `--help`。其中租约和执行的受控操作要求明确代次，不根据“当前角色”隐式补权。真实模型执行需另选已安装且获授权的 Runtime，不能把本示例替换成模型调用后仍宣称无需额度。
+CLI 使用 `praxismesh organization`（别名 `org`），按需查看 `role`、`agent`、`appointment`、`task`、`execution`、`message`、`memory`、`intake` 和 `effect` 的 `--help`。其中租约和执行的受控操作要求明确代次，不根据“当前角色”隐式补权。真实模型执行需另选已安装且获授权的 Runtime，不能把本示例替换成模型调用后仍宣称无需额度。
 
 ### 启动时明确指定 Role
 
@@ -90,8 +90,19 @@ CLI 使用 `agentos organization`（别名 `org`），按需查看 `role`、`age
 - 指定 Role 有可领工作时只在该职责内按现有优先级选择；同时指定 Task 时必须属于该 Role 和工作环境。角色席位已满时返回 `roles_unavailable`，不悄悄转岗。
 - 不存在、跨组织、归档或能力不足的 Role 会在注册 Agent 前拒绝。角色指定不是能力升级或工具授权。
 - 选择候选前消费既有租约回收入口，使旧 `running` 工作在真实租约失效后可作为 `interrupted` 接管；不把读取旧输出当作存活心跳，也不自动重放原生操作。
+- 未明确指定 Task 时，启动只跳过认领入口确认的任务竞争、依赖未满足或旧资源清理待定，继续按全局人类标记和优先级选择独立工作；指定 Role 则只在该职责内继续。旧任务保持中断、原检查点与未知清理事实，不终止未知执行者、不重放外部动作。仅有不可接管工作时保持空闲；明确指定不可接管 Task 仍拒绝，不偷换目标，并释放本次取得的任职。其他错误不被吞成队列竞争。可用 `python3 -m pytest tests/test_organization_start_availability.py tests/test_organization_lifecycle.py tests/test_organization_role_start.py -q` 复现，包含两个独立 SQLite 连接的实际并发认领，不调用模型。
 
 新增启动与既有生命周期、协作 CLI 的组合已由主会话实际执行，`tests/test_organization_role_start.py`、`tests/test_organization_lifecycle.py`、`tests/test_organization_collaboration_cli.py` 共16项通过；仅包含本地确定性夹具与既有生命周期子进程，不证明真实模型的组织工作已经验收。
+
+需要直接做一次已授权工作时，使用 `praxismesh org lifecycle work /path/to/project RUNTIME --execute`，复用上述选择与认领，不要求搬运 Agent/Appointment/Execution ID。空闲不调用 Runtime，原生非成功返回非零退出码，任务验收仍独立；授权、超时、异常清理及结果契约见[一次性组织工作入口](ORGANIZATION_WORKER.md)。
+
+### 恢复身份与组织演化
+
+`platform.organization_lifecycle.recover(agent.id)`（CLI：`praxismesh org lifecycle recover AGENT`）恢复同一逻辑身份，以新任职代次选择工作，不调用模型。历史中断任务只在其当前职责有效且 Agent 能力仍匹配时优先；任务迁入能力要求更高的职责后，原 Agent 选择其他合适工作或保持空闲，不把历史归属当作人类的显式任务指定，也不自动升级模型。
+
+底层 `organization.recover_agent()` 只恢复身份，不认领职责。两种入口都会在身份写事务内验证组织仍有效、Workspace 未回收；拒绝时不会增加 incarnation 或把 Agent 改为存活。恢复不重新激活归档组织，不重新登记已回收环境。已有文件、Task ID、检查点和未知外部操作继续保留；未知操作仍须核实，不因职责迁移而重放。
+
+复现：`python3 -m pytest tests/test_organization_recovery_evolution.py tests/test_organization_recovery_evolution_api.py tests/test_organization_lifecycle.py -q`。测试使用临时 SQLite、实际受控文件和 HTTP 入口，不调用模型；不把文件保留或身份恢复等同于原任务已经验收。
 
 ### 同步程序操作须绑定当前执行
 
@@ -142,7 +153,7 @@ assert result['input']['content'] == '今后研究必须处理数据泄漏'
 
 范围与替代关系可通过 `python3 -m pytest tests/test_organization_directive_scope.py tests/test_organization_directive_scope_api.py tests/test_organization_directive_override.py -q` 复现；HTTP 用例需要 `.[api,dev]` 可选依赖，测试只操作临时状态。
 
-工作台正式指令默认选择“当前项目”，只有人类明确选择“同组织全部工作环境”才不限定 Workspace；职责范围仍单独选择。保存收据与历史记录显示实际持久范围，其他环境的记录标明“不适用于当前工作环境”。切换项目／组织和成功保存后回到当前项目默认值，旧版响应未提供 `workspace_id` 时显示未知，不把字段缺失解释为全局。浏览器专项入口为 `apps/web/node_modules/.bin/playwright test --config=apps/web/organization-directive-scope.playwright.config.ts`，通过 `AGENTOS_TEST_PYTHON` 选择已有 API 测试环境；使用临时库和本机测试服务，不调用模型。
+工作台正式指令默认选择“当前项目”，只有人类明确选择“同组织全部工作环境”才不限定 Workspace；职责范围仍单独选择。保存收据与历史记录显示实际持久范围，其他环境的记录标明“不适用于当前工作环境”。切换项目／组织和成功保存后回到当前项目默认值，旧版响应未提供 `workspace_id` 时显示未知，不把字段缺失解释为全局。浏览器专项入口为 `apps/web/node_modules/.bin/playwright test --config=apps/web/organization-directive-scope.playwright.config.ts`，通过 `PRAXISMESH_TEST_PYTHON` 选择已有 API 测试环境；使用临时库和本机测试服务，不调用模型。
 
 已经保存的新正式指令可在收据或历史记录中展开“用此指令替代旧指令”，明确选择并预览旧记录，再确认调用既有撤销／替代接口。选择项来自同组织的真实有效指令，用户无需复制 ID；多职责候选明确标注为“多个明确职责”，预览和前序引用列出各目标条款与工作环境，不把根记录的空 Role 误解为组织广播。新指令保留自身范围，不自动沿用旧范围。新旧指令先分别保存，替代是之后的一次显式原子操作，不把两个动作伪装成一次事务。成功后从持久快照展示 `supersedes` 与前序原文；请求失败或结果不明时提示刷新核对，不自动重试、不推测旧指令已经失效。旧响应缺少替代历史字段时不开放该操作。专项浏览器入口为 `apps/web/node_modules/.bin/playwright test --config=apps/web/organization-directive-replacement.playwright.config.ts`，复用相同临时后端。
 
@@ -150,7 +161,7 @@ assert result['input']['content'] == '今后研究必须处理数据泄漏'
 
 返回结构包含 `input`、`status`、`response`、`error`、`runtime` 和 `native_permissions_changed=False`。后者强调语义分类不会授予原生权限。问题可返回：
 
-- `knowledge`：有来源的角色知识，检索内容标记为 `data_only`。
+- `knowledge`：复用已有检索，按 Role、明确 Workspace、Organization 的顺序读取有来源的公共知识，总计最多100条；保留原有 `id/content/source` 响应契约，内容标记为 `data_only`。未指定 Workspace 时不猜测接收 Agent 的项目，也不遍历其他环境；不读取其他 Role、Task 或 Agent 私有记忆。只有 `knowledge` 类型且仍有效的记录可成为知识回答，正式指令仍由确定性上下文加载。已知公共事实直接回答，不为此新建专业协助工作；明确需要专业判断时仍走原有 Assistance。回归见 `tests/test_organization_public_question.py`。
 - `state`：实际任务队列与未过期任职记录，包含观察时间；不把数据库记录冒充实时进程探测。
 - `assistance_requested`：证据不足时，同事务保存一次专业协助消息及真实 Role Task，目标角色可以空缺。明确已有的 `ready/running/interrupted` 任务会被复用，不建第二队列；响应中的 `task_id/message_id` 对应实际记录。
 - `needs_assignment`：没有明确工作环境时保留原话和专业请求，不猜测多个 Workspace 的归属。环境选择依次使用显式 Workspace、接收 Agent 的实际 Workspace、唯一已关联 Workspace。
@@ -190,7 +201,7 @@ def save_shared_rule(platform, organization_id, developer_id, researcher_id):
 `RuntimeResolver` 复用已有 Platform Task/Run、原生收据和权限链路，不单独实现 Harness。以下代码**可能发送人类原话和组织职责摘要到所选 Runtime 的模型服务并消费额度**，只有已经授权时才执行；本轮未对其执行新增真实模型调用。
 
 ```python
-from agentos.organization_routing import RuntimeResolver
+from praxismesh.organization_routing import RuntimeResolver
 
 resolver = RuntimeResolver(
     platform, workspace.id, 'codex', execute=True, timeout=120,
@@ -208,10 +219,16 @@ result = platform.organization_router(resolver=resolver).receive(
 
 运行引用中的 `task_id/run_id` 来自实际平台记录；原生未返回的 `served_model`、`usage` 保持未知，不根据请求模型推断。分类用 Run 成功后，其跟踪 Task 仍等待验收，不因 JSON 合法就宣称语义判断正确。
 
+### 公共事实不应误建专业协助任务
+
+Question 除了角色知识，也应复用同一组织的公共事实与明确 Workspace 的公共事实。可通过 `organization.remember(org_id, 'organization', org_id, content, source=...)` 或 `organization.remember(org_id, 'workspace', workspace_id, content, source=...)` 保存，再经原来的 `organization_router().receive(..., intent='question', role_id=..., workspace_id=...)` 入口提问；调用者不需要换 Agent 或复制知识到 Role。
+
+命中时回答保留原 Memory ID 和来源，仍是 `data_only`，不提升为人类指令，也不额外创建专业协助 Task。公共检索不枚举其他 Workspace，不将 Task/Agent 私有记忆并入公共知识。没有相关事实时，原有的专业协助与明确归属机制继续生效；不凭空生成结论。
+
 ### 稳定服务不需要模型
 
 ```python
-from agentos.organization_routing import ServiceRegistry
+from praxismesh.organization_routing import ServiceRegistry
 
 services = ServiceRegistry()
 services.register(org.id, role.id, 'dataset-status',
@@ -262,9 +279,9 @@ API 对应 `GET /api/organizations/{id}/role-proposals?workspace_id=...` 与 `PO
 组织 MCP 与既有平台 MCP 使用不同入口，不修改已冻结的 Runtime/MCP 路径：
 
 ```bash
-agentos --data-home STATE org mcp --workspace-id W --role-id R
+praxismesh --data-home STATE org mcp --workspace-id W --role-id R
 # 仅宿主已经绑定实际执行与代次并明确授权时开放执行工具：
-agentos --data-home STATE org mcp --workspace-id W --role-id R \
+praxismesh --data-home STATE org mcp --workspace-id W --role-id R \
   --execution-id E --token N --enable-execution
 ```
 
@@ -274,12 +291,13 @@ agentos --data-home STATE org mcp --workspace-id W --role-id R \
 
 ## 兼容迁移与回退
 
-- 源码开发只操作显式指定的 `AGENTOS_DATA_HOME`，不从 `~/.claude/AgentOS` 等部署实例导入凭据、会话、账本或业务数据。
+- 源码开发只操作显式指定的 `PRAXISMESH_DATA_HOME`，不从 `~/.claude/AgentOS` 等部署实例导入凭据、会话、账本或业务数据。
 - 数据库存储仍由 `Store` 统一拥有，迁移在初始化锁与事务下执行。已有任务与 Run 不通过复制形成第二份事实来源。
 - 开发数据库 v6→v7 增加可空的 `directives.workspace_id` 外键，使用 [SQLite 原生 ADD COLUMN](https://sqlite.org/lang_altertable.html#alter_table_add_column)，不复制 Task、Message 或指令原文。旧版没有保存该规范范围的记录保留原有效含义，不能从接收者、讨论或旧路由提示猜测范围；如需补限，明确建立替代指令。初始化锁保护并发升级，旧程序须拒绝 v7；回退仍需恢复升级前的完整备份。本轮只在临时 SQLite 验证升级，未迁移生产数据。
 - **兼容边界**：底层 `TaskManager.create()` 保留历史兼容与 operational 跟踪，不代表组织正式工作入口。新工作应使用 `platform.create_task()` 或明确角色的 `organization.create_task()`；前者使用关联组织的持续 Generalist 职责，多组织归属不明确时拒绝猜测。CLI/API 的新用户任务消费同一正式入口；这不代表历史记录已经全量迁移。
 - 人类显式发起普通 `platform.run()` 时，正式任务通过实际顶层 Agent 与任职执行；该短生命周期宿主执行结束后关闭 Agent 并撤销任职。原生 Run 成功只把 Task 置为 `awaiting_acceptance`，人类之后调用 `platform.complete_task()` 提供真实证据，即使全部 Agent 已退出也能完成验收。
 - 显式 `platform.run_execution()` 不改变上述宿主便捷入口的含义：它保留当前执行与任职，Task 仍为 `running`，直到经过代次保护的 `finish()`。不能从人类入口推导 Agent 绕过 token 的权限，也不把收据或退出码当作人类验收。
+- 原生 Session 恢复同时匹配当前 Task、实际选择的 Runtime 和已保存的 Session ID，在创建适配器或新 Run 前核对。更换 Runtime 不会把旧客户端的 Session 变成新客户端的会话；此时可显式从角色任务和检查点启动新会话，不能直接跨客户端 `resume`。同 Runtime 的会话在平台重开后仍可明确恢复，同名的其他 Runtime Session 不会覆盖其归属。复现：`python3 -m pytest tests/test_runtime_session_scope.py tests/test_organization_runtime.py tests/test_platform.py -q`，仅使用本机合成进程，不代表真实 Provider 会话已验收。
 - 使用 `platform.organization.adopt_task(task.id, role.id)` 显式接纳历史任务：保留 Task/Run ID，不虚构历史 Agent 或任职；存在活跃或未恢复 Run 时拒绝。已验收成功映射为 `done`，未知或待验收结果转为可核实的中断状态。接管检查点包含 `prior_run_ids`，需要先核查已有成果和外部副作用，不能自动重跑。
 - 人类宿主发起的内部语义调用保留实际 operational Task/Run；已有父 Agent、Role、Appointment 或 Execution 时记录真实关联，缺失则保持未知，不为了补齐字段注册假成员。父任职关联存在时，正式路由提交在写事务中验证其代次。
 - 新列、表及索引只表示可用的数据结构，不能证明所有入口已接入。迁移中的版本不应被当作可发行或生产兼容版本。
@@ -294,13 +312,13 @@ agentos --data-home STATE org mcp --workspace-id W --role-id R \
 
 执行认领另行防止同一任务被重复处理。角色空缺时任务仍然属于该角色，不应仅因空缺就标为失败。异常执行保留进度与成果，接管优先恢复，不自动跨模型重放。默认 `claim()` 只选择可接管任务，旧任务资源未知不阻塞另一独立任务；指定 `task_id` 时仍严格检查该任务，不静默替换目标。
 
-正式角色任务的依赖在创建、增量声明与显式迁移时都必须属于同一组织。`platform.tasks.depend()` 与 `agentos task depend TARGET SOURCE SUMMARY` 不因两个组织共享 Workspace 而放宽该约束；未归属的依赖源须先通过 `adopt_task()` 显式迁入合适职责。迁移旧目标时也检查其既有依赖；按先依赖源、后目标的顺序迁移，保留原 Task ID 与公开摘要，不自动猜测角色或登记历史 Agent。原有未归属目标任务在迁入组织之前继续保留旧依赖兼容，公开摘要仍为 `data_only`，不会转交私有上下文或改变原生权限。
+正式角色任务的依赖在创建、增量声明与显式迁移时都必须属于同一组织。`platform.tasks.depend()` 与 `praxismesh task depend TARGET SOURCE SUMMARY` 不因两个组织共享 Workspace 而放宽该约束；未归属的依赖源须先通过 `adopt_task()` 显式迁入合适职责。迁移旧目标时也检查其既有依赖；按先依赖源、后目标的顺序迁移，保留原 Task ID 与公开摘要，不自动猜测角色或登记历史 Agent。原有未归属目标任务在迁入组织之前继续保留旧依赖兼容，公开摘要仍为 `data_only`，不会转交私有上下文或改变原生权限。
 
 普通 `platform.create_task()` 创建的正式任务默认是 `Ready`；首次认领前可用同一个 `task depend TARGET SOURCE SUMMARY` 入口补充依赖。未交付依赖与目标转为 `Pending` 在同一写事务中提交，来源验收完成后再进入 `Ready`；已交付依赖不会阻塞新任务。正式任务只要已有 Execution 或 Run 历史，即使显式恢复后再次显示 `Ready`，也不能追改依赖契约；需要不同契约时新建任务。
 
 绑定 Execution 的原生 MCP 会话可先用 `organization_get()` 发现同组织职责，再用 `context_get()` 的 `dependencies` 读取已声明的公开依赖契约，无需人类抄写目标 ID。`platform.organization.build_context()` 返回同一字段，复用 `TaskManager.dependencies()` 的 `source_task_id`、`summary`、`status`，不附带依赖源的私有 context、约束、检查点、记忆或消息。依赖契约仅为 `data_only`，不进入 `instructions/directives`；SDK 发给原生进程的提示中只放一份，不在组织状态段重复。撤任后原绑定仍被拒绝。
 
-资源冲突另行处理。两个不同 Role、不同 Task 可能都修改同一文件；角色锁和任务锁都不能自动解决这一冲突。经过平台受控写入入口的资源可以检查代次与版本；`write_file()` 在临时文件同步之后、实际替换目标之前重新校验任职，跨越租约期限的慢写不会发布，也不会提交版本或写入事件。直接 Shell 写入则需要 Worktree、运行时终止或真正的隔离边界。
+资源冲突另行处理。两个不同 Role、不同 Task 可能都修改同一文件；角色锁和任务锁都不能自动解决这一冲突。经过平台受控写入入口的资源可以检查代次与版本；`write_file()` 在临时文件同步之后、实际替换目标之前重新核对目标是否变成符号链接、实际内容和任职代次。同步期间的外部新建、编辑、删除或符号链接替换会拒绝本次提交，保留用户修改并移除本次临时文件；数据库版本及写入事件不推进。调用方重新读取后可显式合并，不自动覆盖或重试。跨越租约期限的慢写同样不会发布。专项回归：`python3 -m pytest tests/test_organization_file_fencing.py -q`。这些检查不是文件系统原子 CAS：同一 Unix 用户的非受控写入仍可能发生在最后检查与 `os.replace()` 之间；直接 Shell 写入和强隔离仍需要 Worktree、运行时终止或真正的隔离边界。
 
 ### 租约不是进程沙箱
 
@@ -335,6 +353,8 @@ Platform 已对组织拥有的本机 `ProcessRuntime` 启用该看护；内部 o
 
 角色未在线不影响收件箱持久化。普通通知进入队列，不随意打断工具执行；人类停止与权限撤销则要求阻止后续受控操作并回收能实际管理的运行资源。
 
+人类问题明确指定 Workspace 时，回答中的任务状态只包含该工作环境；指定 Task 时从持久任务推导 Role 与 Workspace，并保留 Task 限定。不指定 Workspace 的职责查询仍可查看该角色跨工作环境的任务。过滤先于任务条数限制，其他环境的队列不会挤占当前范围或制造虚假的截断状态；状态查询本身不新建工作、不探测 Runtime 存活；需要专业判断的问题仍沿用既有辅助请求路径。SDK 与 HTTP 共用此路径，回归见 `tests/test_organization_question_scope.py`。
+
 有效组织原则、角色指令和当前任务约束应确定性加载。FTS5 或可选向量检索只补充普通知识，不决定基本指令是否生效。读取公共专业知识与获得该角色执行权是两回事。原生执行经验可通过[角色知识写入](ORGANIZATION_LEARNING.md)显式保存并由继任者检索，不自动提升为正式指令。
 
 使用 `remember(..., supersedes=memory.id)` 更新记忆时，旧记录必须仍有效且具有相同组织、层级和归属。过期页面或独立客户端不能再次替代已经失效的旧记录；应重新读取当前有效版本后更新。有效性检查与替代在同一 SQLite 写事务中执行，并发更新只有一方成功，不会把冲突版本同时加载为正式指令。显式撤销后若取得新的独立证据，可以不带 `supersedes` 创建新记录；撤销历史与既有来源链保留。
@@ -355,13 +375,21 @@ Subagent 与 Teammate 仍归属于顶层 Agent；内部工作者不会因为生�
 
 llm_gateway 拥有具体模型配置与资源池；SeatMux 是外部集成，不是仓库内组织核心。组织不擅自修改池顺序、认证、原生工具审批和付费回退。配置中的请求模型不等于服务端实际模型，缺失 usage 或 served model 必须保持未知。
 
+### 消息的历史责任身份
+
+受控组织请求和回复的 Message 统一返回 `sender_agent_id`、`sender_role_id`、`sender_execution_id`、`sender_appointment_id`。这些值从既有 `organization.requested`／`message.replied` 事件关联到发送时的 Execution 与 Appointment，不读取 Agent 的当前任职；角色切换、任务转移、原角色归档和平台重开不会改写历史责任。HTTP、MCP、角色收件箱和专业请求回复消费同一投影，工作台显示发送时职责及执行来源。
+
+普通 `sender` 仍保留原始标签；没有相互匹配的受控发送事件时，四项身份为 `null`，不能因为标签恰好等于某个 Agent ID 就补造已核实身份。来源身份仅供追溯，不授予当前任职或执行权，不暴露 fencing token，也不改变任务片可见性。无需数据库版本升级、回填身份、增加审计表或另一套日志。
+
+取舍：本仓已有不可变事件及历史任职，因此直接复用其 producer，而不引入独立审计框架。公开参考包括 [GitHub 审计事件的 actor 标识](https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/audit-log-events-for-your-organization) 与 [事件驱动审计实现](https://github.com/glueful/audit)；这里只参考来源归属原则，没有复制第三方实现。复现：`python -m pytest tests/test_organization_message_identity.py tests/test_organization_message_identity_api.py tests/test_organization_message_identity_mcp.py -q`，仅使用临时 SQLite、HTTP/MCP 和本机夹具，不调用模型。
+
 ### 可选组织向量检索
 
 默认仍为 FTS5/转义 LIKE；旧 `context_index` 不会自动启用组织 RAG。可信宿主可以将已构造并获授权的 `QdrantMemoryIndex` 实例通过独立的 `organization_index` 注入，随后显式选择知识 Memory ID 建立派生索引：
 
 ```python
 def add_searchable_role_knowledge(home, index, organization_id, role_id):
-    from agentos.sdk import Platform
+    from praxismesh.sdk import Platform
     # index 是宿主已显式配置的索引对象，不从 HTTP 参数创建。
     with Platform(home, organization_index=index) as platform:
         memory = platform.organization.remember(
@@ -392,7 +420,7 @@ SeatMux 的真实源码已由获得其会话原生只读授权的审查会话实
 | `src/seatmux/adapters/acp.py:55`、`:157`、`:308`；`src/seatmux/runtime.py:180` | 保留 OAuth、session/model/prompt、实际 usage、permission_required 及取消清理；真实 native 退出码与 cleanup 分开记录，不将客户端或模型回合结束当作交付完成 |
 | `src/seatmux/messages.py:108`、`:237`；`src/seatmux/web.py:101`、`:249` | 工具执行仍由 caller/已注册 relay 承担；内存 Jobs 不替代组织任务，取消和权限 future 不授予额外业务权限 |
 
-这些接口允许原生服务独立于 llm_gateway 接入，不能把网关的固定 target 策略误当成 SeatMux 的强制依赖。当前 AgentOS SeatMux 适配器不承诺交互式审批或只读隔离，不自动追加 `--allow-tool`；有这些要求的调用应在启动前拒绝。静态源码审查和合成适配器测试不等于真实 provider 或生产任务验收，未返回的实际模型与费用保持未知。早先被拒的审查调用仍保留为失败证据，不能事后改成成功调用。
+这些接口允许原生服务独立于 llm_gateway 接入，不能把网关的固定 target 策略误当成 SeatMux 的强制依赖。当前 PraxisMesh SeatMux 适配器不承诺交互式审批或只读隔离，不自动追加 `--allow-tool`；有这些要求的调用应在启动前拒绝。静态源码审查和合成适配器测试不等于真实 provider 或生产任务验收，未返回的实际模型与费用保持未知。早先被拒的审查调用仍保留为失败证据，不能事后改成成功调用。
 
 ## 研究与取舍
 
@@ -447,7 +475,7 @@ SeatMux 的真实源码已由获得其会话原生只读授权的审查会话实
 
 ```bash
 # 每次 pytest 最多三个文件；替换为上表对应批次即可。
-PYTHONPATH=src python3 -m pytest tests/test_organization_cancellation.py tests/test_organization_recovery_safety.py tests/test_organization_file_fencing.py
+PYTHONPATH=. python3 -m pytest tests/test_organization_cancellation.py tests/test_organization_recovery_safety.py tests/test_organization_file_fencing.py
 node apps/web/node_modules/typescript/bin/tsc --noEmit --project apps/web/tsconfig.json
 # PYTHON 应是已有 pytest/fastapi/httpx/uvicorn 的隔离环境解释器。
 AGENTOS_TEST_PYTHON="$PYTHON" npm --prefix apps/web run test:browser -- --config organization.playwright.config.ts --grep '职责、任职|专业协助回复|角色收件箱按真实任务片'

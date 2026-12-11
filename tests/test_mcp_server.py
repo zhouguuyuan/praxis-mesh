@@ -17,12 +17,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
-import agentos.mcp_server as mcp_module
-from agentos.context import ContextEngine
-from agentos.mcp_server import create_server, main
-from agentos.orchestration import ModelProfile, RuntimeBinding
-from agentos.runtime import ClaudeCodeRuntime, ProcessRuntime
-from agentos.sdk import Platform
+import praxismesh.mcp_server as mcp_module
+from praxismesh.context import ContextEngine
+from praxismesh.mcp_server import create_server, main
+from praxismesh.orchestration import ModelProfile, RuntimeBinding
+from praxismesh.runtime import ClaudeCodeRuntime, ProcessRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -265,8 +265,8 @@ def test_read_and_explicit_cancel_remain_available_during_execution(tmp_path, to
 
 def test_real_stdio_session_uses_official_protocol_and_same_state(scoped, tmp_path):
     bootstrap = tmp_path / "mcp-bootstrap.py"
-    source_root = Path(__file__).resolve().parents[1] / "src"
-    bootstrap.write_text(f"import sys\nsys.path.insert(0,{str(source_root)!r})\nfrom agentos.mcp_server import main\nraise SystemExit(main())\n")
+    source_root = Path(__file__).resolve().parents[1]
+    bootstrap.write_text(f"import sys\nsys.path.insert(0,{str(source_root)!r})\nfrom praxismesh.mcp_server import main\nraise SystemExit(main())\n")
     args = ["-I",str(bootstrap),"--data-home",str(scoped["home"]),"--workspace-id",scoped["workspace"].id,
             "--task-id",scoped["task"].id]
     with Platform(scoped["home"]) as api:
@@ -433,8 +433,8 @@ def test_adaptive_real_stdio_loads_host_json_and_executes_synthetic_native(tmp_p
     profiles = tmp_path / "profiles.json"
     profiles.write_text(json.dumps([{"id": "fixture-sub", "tier": "sub", "availability": "available"}]))
     bootstrap = tmp_path / "mcp-bootstrap.py"
-    source_root = Path(__file__).resolve().parents[1] / "src"
-    bootstrap.write_text(f"import sys\nsys.path.insert(0,{str(source_root)!r})\nfrom agentos.mcp_server import main\nraise SystemExit(main())\n")
+    source_root = Path(__file__).resolve().parents[1]
+    bootstrap.write_text(f"import sys\nsys.path.insert(0,{str(source_root)!r})\nfrom praxismesh.mcp_server import main\nraise SystemExit(main())\n")
     args = ["-I", str(bootstrap), "--data-home", str(home), "--workspace-id", workspace.id,
             "--task-id", task.id, "--enable-execution", "--routing-bindings", str(bindings), "--routing-profiles", str(profiles)]
     async def check():
@@ -511,14 +511,14 @@ def test_two_real_stdio_processes_share_nonqueued_task_execution_lock(tmp_path):
     entered, release, native_calls = (tmp_path / name for name in ("entered", "release", "native-calls"))
     native = tmp_path / "native.py"
     native.write_text('import sys\nfrom pathlib import Path\nsys.stdin.read()\nwith Path(sys.argv[1]).open("a") as stream: stream.write("started\\n")\nprint(\'{"type":"result","subtype":"success","is_error":false}\')\n')
-    source_root = Path(__file__).resolve().parents[1] / "src"
+    source_root = Path(__file__).resolve().parents[1]
     bootstrap = tmp_path / "server.py"
     bootstrap.write_text(f'''import sys,time
 from pathlib import Path
 sys.path.insert(0,{str(source_root)!r})
-from agentos.mcp_server import create_server
-from agentos.orchestration import RuntimeBinding
-from agentos.runtime import ClaudeCodeRuntime
+from praxismesh.mcp_server import create_server
+from praxismesh.orchestration import RuntimeBinding
+from praxismesh.runtime import ClaudeCodeRuntime
 class Synthetic(ClaudeCodeRuntime):
     def command(self, request):
         return [sys.executable,"-I",{str(native)!r},{str(native_calls)!r}]

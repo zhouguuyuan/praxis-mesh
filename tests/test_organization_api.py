@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.server import create_app
+from praxismesh.server import create_app
 
 TOKEN = "organization-api-local-test"
 HEADERS = {"Authorization": "Bearer " + TOKEN}
@@ -149,7 +149,7 @@ def test_http_authorization_input_validation_and_archive(setup, tmp_path):
 
 def test_http_background_execution_uses_real_owned_process_and_retains_receipt(setup):
     import sys
-    from agentos.runtime import ProcessRuntime, RuntimeEvent, register_runtime, unregister_runtime
+    from praxismesh.runtime import ProcessRuntime, RuntimeEvent, register_runtime, unregister_runtime
 
     client, workspace, org, role, agent = setup
 
@@ -297,7 +297,7 @@ def test_http_internal_executor_and_unknown_external_effect_block_false_completi
 
 def test_http_canonical_task_entrypoints_use_the_same_role_agent_and_execution(setup):
     import sys
-    from agentos.runtime import ProcessRuntime, RuntimeEvent, register_runtime, unregister_runtime
+    from praxismesh.runtime import ProcessRuntime, RuntimeEvent, register_runtime, unregister_runtime
 
     client, workspace, org, role, agent = setup
 

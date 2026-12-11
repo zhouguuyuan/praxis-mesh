@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.intelligence import Limits, analyze, render_markdown
-from agentos.intelligence_parsers import SyntaxParsers, _installed, relative_targets
+from praxismesh.intelligence import Limits, analyze, render_markdown
+from praxismesh.intelligence_parsers import SyntaxParsers, _installed, relative_targets
 
 
 @pytest.fixture(scope="module")
@@ -151,7 +151,7 @@ def test_installing_optional_parser_invalidates_unsupported_cache(tmp_path, nati
     def missing(name):
         raise ImportError("未安装")
     with monkeypatch.context() as patch:
-        patch.setattr("agentos.intelligence_parsers._installed", missing)
+        patch.setattr("praxismesh.intelligence_parsers._installed", missing)
         first = analyze(tmp_path)
     assert file_map(first)["main.ts"]["analysis"]["status"] == "unsupported"
     second = analyze(tmp_path, first)
@@ -164,8 +164,8 @@ def test_parser_version_and_extraction_budget_invalidate_cached_results(tmp_path
     write(tmp_path, "main.ts", "export function one() {} export function two() {}")
     first = analyze(tmp_path)
     old_revision = file_map(first)["main.ts"]["parser_revision"]
-    from agentos.intelligence_parsers import _version
-    monkeypatch.setattr("agentos.intelligence_parsers._version",
+    from praxismesh.intelligence_parsers import _version
+    monkeypatch.setattr("praxismesh.intelligence_parsers._version",
                         lambda name: "next-version" if name == "tree-sitter-typescript" else _version(name))
     second = analyze(tmp_path, first)
     assert second["counts"]["parsed_files"] == 1
@@ -210,10 +210,10 @@ def test_already_loaded_project_shadow_is_unavailable_not_executed(tmp_path, mon
 
 
 def test_unsafe_old_runtime_is_rejected_before_loading_native_code(monkeypatch):
-    monkeypatch.setattr("agentos.intelligence_parsers._version", lambda name: "0.25.2")
+    monkeypatch.setattr("praxismesh.intelligence_parsers._version", lambda name: "0.25.2")
     def forbidden(name):
         raise AssertionError("旧版本不能进入原生解析器")
-    monkeypatch.setattr("agentos.intelligence_parsers._installed", forbidden)
+    monkeypatch.setattr("praxismesh.intelligence_parsers._installed", forbidden)
     value = SyntaxParsers()
     assert value.parse(b"export function run() {}", "main.js", 20)["status"] == "unsupported"
     assert "0.26.1" in value.capabilities()["javascript"]["reason"]
@@ -221,12 +221,12 @@ def test_unsafe_old_runtime_is_rejected_before_loading_native_code(monkeypatch):
 
 def test_known_error_recovery_input_is_bounded_in_native_subprocess(native):
     import subprocess
-    source_root = Path(__file__).resolve().parents[1] / "src"
+    source_root = Path(__file__).resolve().parents[1]
     code = f'''import sys,resource
 resource.setrlimit(resource.RLIMIT_CPU,(2,2))
 resource.setrlimit(resource.RLIMIT_AS,(256*1024*1024,256*1024*1024))
 sys.path.insert(0,{str(source_root)!r})
-from agentos.intelligence_parsers import SyntaxParsers
+from praxismesh.intelligence_parsers import SyntaxParsers
 r=SyntaxParsers().parse(b"[,d*C(*[]*x=g=t(*d,*(x):", "regression.js", 100)
 print(r["status"])
 '''

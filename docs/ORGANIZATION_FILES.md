@@ -5,14 +5,14 @@
 ## 最短入口
 
 ```bash
-agentos org definition template ./organization-definition --name "研究组织"
+praxismesh org definition template ./organization-definition --name "研究组织"
 # 编辑 organization.toml 与 roles/* 中的角色文件后，明确导入：
-agentos org definition import ./organization-definition
+praxismesh org definition import ./organization-definition
 # 同一数据目录内再次导入，根据已记录的来源复用同一组织和 Role：
-agentos org definition import ./organization-definition
+praxismesh org definition import ./organization-definition
 ```
 
-模板只创建新目录，不覆盖既有目录，不登记 Agent、不调用模型。源码未安装时，使用 `PYTHONPATH=src python3 -m agentos` 代替 `agentos`；可用 `--data-home DIRECTORY` 选择独立数据目录。
+模板只创建新目录，不覆盖既有目录，不登记 Agent、不调用模型。源码未安装时，使用 `PYTHONPATH=. python3 -m praxismesh` 代替 `praxismesh`；可用 `--data-home DIRECTORY` 选择独立数据目录。
 
 ## 文件契约
 
@@ -30,7 +30,7 @@ directory = "roles/generalist"
 directory = "roles/research"
 ```
 
-每个声明目录包含[角色文件](ROLE_FILES.md)：`role.toml`、可选 `instructions.md` 和 `knowledge/*.md`。新角色目录可用 `agentos org role template ./organization-definition/roles/research --name Research` 创建，然后明确加入 `[[roles]]`。
+每个声明目录包含[角色文件](ROLE_FILES.md)：`role.toml`、可选 `instructions.md` 和 `knowledge/*.md`。新角色目录可用 `praxismesh org role template ./organization-definition/roles/research --name Research` 创建，然后明确加入 `[[roles]]`。
 
 - `organization` 只接受 `name`、`kind`；`kind` 为 `temporary` 或 `persistent`，默认后者。
 - 必须明确列出 1–100 个角色，路径严格为 `roles/名称`，拒绝符号链接、重复路径/名称及越界路径。不自动扫描代码目录。
@@ -56,8 +56,8 @@ directory = "roles/research"
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agentos.organization_files import OrganizationFiles
-from agentos.sdk import Platform
+from praxismesh.organization_files import OrganizationFiles
+from praxismesh.sdk import Platform
 
 with TemporaryDirectory() as temporary:
     root = Path(temporary)

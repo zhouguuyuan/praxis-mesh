@@ -9,12 +9,15 @@ import sys
 from pathlib import Path
 
 # 入口由用户从本源码仓显式运行，不从目标实例导入部署实现。
+# SOURCE_ROOT 必须保持仓库根：legacy/AgentOS 是被部署的旧框架包，
+# 不是可替代整个仓库的 source root（llm_gateway 等独立源码仍留在仓内）。
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SOURCE_ROOT))
+LEGACY_SOURCE_ROOT = SOURCE_ROOT / "legacy"
+sys.path.insert(0, str(LEGACY_SOURCE_ROOT))
 
 from AgentOS.environment.deployment.user_host import (  # noqa: E402
-    DeploymentRefused, apply_deployment, enumerate_source, plan_deployment,
-    rollback_deployment,
+    DeploymentRefused, _source_package_root, apply_deployment, enumerate_source,
+    plan_deployment, rollback_deployment,
 )
 
 
@@ -26,7 +29,7 @@ def deploy(home: str | Path, *, apply=False, force=False) -> dict:
     if not apply:
         # 既有生产者要求包父目录已存在；新宿主计划阶段必须零目标写。
         if not package.parent.exists():
-            rows = enumerate_source(str(SOURCE_ROOT / "AgentOS"))
+            rows = enumerate_source(_source_package_root(str(SOURCE_ROOT)))
             return {"status": "PLAN_READY", "home": str(host), "package": str(package),
                     "files": len(rows), "target_created": False,
                     "next": "加 --apply 部署共享包；入口切换需独立运行宿主 install。",

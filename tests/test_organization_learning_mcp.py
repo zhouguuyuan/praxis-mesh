@@ -3,8 +3,8 @@ import asyncio
 
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from agentos.organization_mcp import create_server
-from agentos.sdk import Platform
+from praxismesh.organization_mcp import create_server
+from praxismesh.sdk import Platform
 
 
 def test_execution_tool_cannot_select_role_kind_source_or_override_human_memory(tmp_path):

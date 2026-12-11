@@ -1,9 +1,9 @@
-"""受控文件写入在慢磁盘返回后仍须拒绝失效任职；不调用模型。"""
+"""受控文件发布前检查任职与真实文件冲突；不调用模型。"""
 import os
 
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -54,7 +54,7 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
         assert target.read_text() == expected
     else:
         assert not target.exists()
-    assert list(root.glob('.agentos-write-*')) == []
+    assert list(root.glob('.praxismesh-write-*')) == []
     assert [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')] == previous
     assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == events
 
@@ -76,6 +76,63 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
         assert not (root / 'late.txt').exists()
 
 
+@pytest.mark.parametrize('change', ['create', 'edit', 'delete', 'symlink', 'dangling_symlink'])
+def test_file_changed_during_fsync_is_not_overwritten(work, monkeypatch, tmp_path, change):
+    platform, service, root, _, _, _, appointment, execution, _ = work
+    target = root / 'result.txt'
+    expected, version = None, 0
+    if change in {'edit', 'delete'}:
+        service.write_file(execution.id, appointment.token, 'result.txt', '已有成果')
+        expected, version = '已有成果', 1
+    outside = tmp_path / 'outside.txt'
+    if change == 'symlink':
+        outside.write_text('外部用户文件')
+    writes = [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')]
+    events = platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0]
+    fsync = os.fsync
+
+    def change_after_sync(fd):
+        fsync(fd)
+        if change in {'create', 'edit'}:
+            target.write_text('用户刚保存的修改')
+        elif change == 'delete':
+            target.unlink()
+        else:
+            target.symlink_to(outside)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'fsync', change_after_sync)
+        with pytest.raises((ValueError, PermissionError)):
+            service.write_file(execution.id, appointment.token, 'result.txt', '不能覆盖新修改',
+                               expected_content=expected, expected_version=version)
+    if change in {'create', 'edit'}:
+        assert target.read_text() == '用户刚保存的修改'
+    elif change == 'delete':
+        assert not target.exists()
+    else:
+        assert target.is_symlink() and target.readlink() == outside
+        if change == 'symlink':
+            assert outside.read_text() == '外部用户文件'
+        else:
+            assert not outside.exists()
+    assert list(root.glob('.praxismesh-write-*')) == []
+    assert [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')] == writes
+    assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == events
+    assert service.get_execution(execution.id).status == 'running'
+
+    # 冲突仅拒绝本次提交；人类保留或移除冲突后，当前任职可显式合并。
+    if change in {'create', 'edit'}:
+        expected = target.read_text()
+    else:
+        if target.is_symlink():
+            target.unlink()
+        expected = None
+    merged = service.write_file(execution.id, appointment.token, 'result.txt', '显式合并后的成果',
+                                expected_content=expected, expected_version=version)
+    assert merged['version'] == version + 1
+    assert target.read_text() == '显式合并后的成果'
+
+
 def test_slow_write_with_valid_lease_still_publishes(work, monkeypatch):
     platform, service, root, _, _, _, appointment, execution, now = work
     fsync = os.fsync
@@ -88,5 +145,5 @@ def test_slow_write_with_valid_lease_still_publishes(work, monkeypatch):
     result = service.write_file(execution.id, appointment.token, 'result.txt', '仍有有效任职')
     assert result['version'] == 1
     assert (root / 'result.txt').read_text() == '仍有有效任职'
-    assert list(root.glob('.agentos-write-*')) == []
+    assert list(root.glob('.praxismesh-write-*')) == []
     assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == 1

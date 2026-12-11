@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from agentos.cli import main
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

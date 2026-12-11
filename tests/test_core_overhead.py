@@ -14,8 +14,8 @@ spec.loader.exec_module(benchmark)
 
 
 def test_default_plan_has_no_platform_or_files(tmp_path, monkeypatch):
-    import agentos.sdk
-    monkeypatch.setattr(agentos.sdk, "Platform", lambda *_a, **_kw: pytest.fail("计划不能加载平台状态"))
+    import praxismesh.sdk
+    monkeypatch.setattr(praxismesh.sdk, "Platform", lambda *_a, **_kw: pytest.fail("计划不能加载平台状态"))
     output = tmp_path / "not-created"
     plan = benchmark.run_core_overhead(output)
     assert plan["execute"] is False and plan["planned_trials"] == 18
@@ -41,7 +41,7 @@ def test_existing_or_broken_link_output_is_not_reused(tmp_path):
 
 
 def test_real_role_lifecycle_artifact_and_saved_summary(tmp_path):
-    from agentos.sdk import Platform
+    from praxismesh.sdk import Platform
     output = tmp_path / "measured"
     report = benchmark.run_core_overhead(output, batches=1, pairs=2, execute=True)
     assert report["status"] == "completed" and report["model_calls"] == 0

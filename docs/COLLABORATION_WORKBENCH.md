@@ -27,7 +27,7 @@
 
 ```bash
 node apps/web/node_modules/typescript/bin/tsc --noEmit --project apps/web/tsconfig.json
-AGENTOS_TEST_PYTHON="$PYTHON" npm --prefix apps/web run test:browser -- --config organization-requests.playwright.config.ts
+PRAXISMESH_TEST_PYTHON="$PYTHON" npm --prefix apps/web run test:browser -- --config organization-requests.playwright.config.ts
 ```
 
 浏览器测试使用临时数据库和测试程序明确提交的回复，不调用真实模型、读取生产配置或执行外部业务动作。覆盖离线职责请求、来源私有内容不复制、任务状态与回复分离、重载和继任读取、撤任 fencing，以及已提交但响应丢失时幂等重试。

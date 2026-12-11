@@ -13,7 +13,7 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
     pytest.importorskip("setuptools", minversion="77")
     source = Path(__file__).resolve().parents[1]
     project = tmp_path / "package-fixture"
-    package = project / "src" / "agentos"
+    package = project / "praxismesh"
     assets = package / "_web" / "assets" / "nested"
     assets.mkdir(parents=True)
     (package / "__init__.py").write_text('"""打包数据测试夹具，不是运行实现。"""\n')
@@ -39,20 +39,21 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
     wheel = next((project / "dist").glob("*.whl"))
     sdist = next((project / "dist").glob("*.tar.gz"))
     with zipfile.ZipFile(wheel) as archive:
-        assert archive.read("agentos/_web/index.html").startswith(b"<!doctype html>")
-        assert archive.read("agentos/_web/assets/nested/chunk.js") == b"export const fixture=1;"
-        assert archive.read("agentos/_web/assets/third-party-licenses.txt") == b"Synthetic license fixture."
+        assert archive.read("praxismesh/_web/index.html").startswith(b"<!doctype html>")
+        assert archive.read("praxismesh/_web/assets/nested/chunk.js") == b"export const fixture=1;"
+        assert archive.read("praxismesh/_web/assets/third-party-licenses.txt") == b"Synthetic license fixture."
         metadata = archive.read(next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))).decode()
         assert "License-Expression: MIT" in metadata
         assert "Project-URL: Source, https://github.com/zhouguuyuan/praxis-mesh" in metadata
         entries = archive.read(next(name for name in archive.namelist() if name.endswith(".dist-info/entry_points.txt"))).decode()
-        assert "praxismesh = agentos.cli:main" in entries and "agentos = agentos.cli:main" in entries
+        assert "praxismesh = praxismesh.cli:main" in entries
+        assert "agentos =" not in entries
         license_text = archive.read(next(name for name in archive.namelist() if name.endswith("/licenses/LICENSE"))).decode()
         assert "PraxisMesh contributors (formerly AgentOS)" in license_text
     with tarfile.open(sdist) as archive:
         names = archive.getnames()
         for relative in ("index.html", "assets/nested/chunk.js", "assets/third-party-licenses.txt"):
-            assert any(name.endswith("/src/agentos/_web/" + relative) for name in names)
+            assert any(name.endswith("/praxismesh/_web/" + relative) for name in names)
         root = names[0].split("/", 1)[0]
         for relative in benchmark_files:
             member = archive.extractfile(f"{root}/{relative}")

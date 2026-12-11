@@ -1,7 +1,7 @@
 """实际所有任职 Agent 退出后，组织仍保留工作、成果和恢复责任。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 def test_all_working_agents_exit_then_restart_and_successor_recovers_actual_work(tmp_path):

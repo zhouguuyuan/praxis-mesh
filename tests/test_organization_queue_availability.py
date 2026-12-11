@@ -1,7 +1,7 @@
 """自动认领跳过尚不能安全接管的任务，不把任务锁当作角色或资源锁。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from agentos.sdk import Platform
-from agentos.server import create_app
-from agentos.runtime.terminal import TerminalRuntime
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
+from praxismesh.runtime.terminal import TerminalRuntime
 
 TOKEN = "terminal-api-test-only"
 ORIGIN = {"Origin": "http://127.0.0.1"}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('临时策略、周期地图计划与显式保守回收的真实 UI',async({page},testInfo)=>{
-  const root=await mkdtemp(join(tmpdir(),'agentos-workspace-lifecycle-'));
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-workspace-lifecycle-'));
   try {
     await writeFile(join(root,'main.py'),'source_preserved = True\n');
     await page.goto('/');

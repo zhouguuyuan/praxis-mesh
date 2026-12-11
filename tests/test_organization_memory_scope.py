@@ -5,9 +5,9 @@ import sqlite3
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from agentos.organization import OrganizationService
-from agentos.organization_mcp import create_server
-from agentos.sdk import Platform
+from praxismesh.organization import OrganizationService
+from praxismesh.organization_mcp import create_server
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

@@ -1,7 +1,7 @@
 """规范多职责条款在演化中保持原文、身份与任务范围，不广播父指令。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

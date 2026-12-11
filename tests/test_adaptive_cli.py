@@ -5,9 +5,9 @@ import sys
 
 import pytest
 
-from agentos.cli import main
-from agentos.orchestration import ProgramBinding, TaskFeatures
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.orchestration import ProgramBinding, TaskFeatures
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

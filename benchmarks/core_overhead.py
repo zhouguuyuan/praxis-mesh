@@ -12,8 +12,8 @@ import sys
 import time
 
 if __name__ == "__main__":
-    source = Path(__file__).resolve().parents[1] / "src"
-    if (source / "agentos/sdk.py").is_file():
+    source = Path(__file__).resolve().parents[1]
+    if (source / "praxismesh/sdk.py").is_file():
         sys.path.insert(0, str(source))
 
 
@@ -51,7 +51,7 @@ def run_core_overhead(output, *, batches=3, pairs=3, execute=False):
         return plan
 
     # 只有显式执行才加载平台；不从配置或 fixture 导入任何实现。
-    from agentos.sdk import Platform
+    from praxismesh.sdk import Platform
 
     output.mkdir(mode=0o700)
     _save(output / "plan.json", plan)

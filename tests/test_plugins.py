@@ -9,8 +9,8 @@ import tarfile
 
 import pytest
 
-from agentos.plugins import HostServices, Manifest, PackageLimits, PluginError, PluginManager, PluginSDK, Registry, UnsupportedPlugin
-from agentos.plugins.sources import OWNER_MARKER, extract_github, github_source
+from praxismesh.plugins import HostServices, Manifest, PackageLimits, PluginError, PluginManager, PluginSDK, Registry, UnsupportedPlugin
+from praxismesh.plugins.sources import OWNER_MARKER, extract_github, github_source
 
 SHA = "a" * 40
 
@@ -23,7 +23,7 @@ def manifest(plugin_id="example.context", version="1.0.0", *, permissions=None, 
     else:
         extension.update(handler=handler, config=config if config is not None else {"template": "工作区：$workspace_name"})
     return {"schema_version": 1, "id": plugin_id, "name": "示例插件", "version": version,
-            "description": "用于测试的本地声明式能力", "requires_agentos": ">=2.0.0.dev1,<3",
+            "description": "用于测试的本地声明式能力", "requires_praxismesh": ">=2.0.0.dev1,<3",
             "permissions": permissions or [], "profiles": profiles or ["developer"], "extensions": [extension]}
 
 
@@ -47,7 +47,7 @@ def manifest_bytes(data):
 
 def package(root, data=None):
     root.mkdir(parents=True)
-    (root / "agentos-plugin.toml").write_bytes(manifest_bytes(data or manifest()))
+    (root / "praxismesh-plugin.toml").write_bytes(manifest_bytes(data or manifest()))
     (root / "plugin.py").write_text("raise AssertionError('安装包不得被import或执行')\n")
     (root / "setup.py").write_text("raise AssertionError('不得执行安装脚本')\n")
     return root
@@ -65,7 +65,7 @@ def archive(data=None, extra=None):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
         content = manifest_bytes(data or manifest())
-        info = tarfile.TarInfo("repository-commit/agentos-plugin.toml")
+        info = tarfile.TarInfo("repository-commit/praxismesh-plugin.toml")
         info.size = len(content)
         tar.addfile(info, io.BytesIO(content))
         if extra:
@@ -85,7 +85,7 @@ def test_manifest_version_compatibility_and_roundtrip():
 @pytest.mark.parametrize("mutate", [
     lambda data: data.update(id="../outside"),
     lambda data: data.update(version="main"),
-    lambda data: data.update(requires_agentos="not a specifier"),
+    lambda data: data.update(requires_praxismesh="not a specifier"),
     lambda data: data.update(schema_version=True),
     lambda data: data.update(permissions=["*"]),
     lambda data: data.update(permissions=["network", "network"]),
@@ -314,7 +314,7 @@ def test_unsafe_archives_rejected_without_source_or_core_damage(tmp_path, kind):
         if kind == "symlink":
             info.type, info.linkname = tarfile.SYMTYPE, "/etc"
         elif kind == "hardlink":
-            info.type, info.linkname = tarfile.LNKTYPE, "repository-commit/agentos-plugin.toml"
+            info.type, info.linkname = tarfile.LNKTYPE, "repository-commit/praxismesh-plugin.toml"
         elif kind == "traversal":
             info.name = "repository-commit/../../escape"
         elif kind == "absolute":
@@ -322,7 +322,7 @@ def test_unsafe_archives_rejected_without_source_or_core_damage(tmp_path, kind):
         elif kind == "fifo":
             info.type = tarfile.FIFOTYPE
         elif kind == "duplicate":
-            info.name = "repository-commit/agentos-plugin.toml"
+            info.name = "repository-commit/praxismesh-plugin.toml"
         elif kind == "multiroot":
             info.name = "otherroot/file"
         tar.addfile(info, io.BytesIO())
@@ -364,7 +364,7 @@ def test_local_links_and_package_budgets_rejected(tmp_path):
 
 def test_incompatible_plugin_and_index_version_mismatch_are_not_installed(tmp_path):
     data = manifest()
-    data["requires_agentos"] = ">=3"
+    data["requires_praxismesh"] = ">=3"
     service = manager(tmp_path)
     with pytest.raises(PluginError) as error:
         service.install_directory(package(tmp_path / "source", data))
@@ -424,7 +424,7 @@ def test_repository_example_matches_documented_usage(tmp_path):
     service.disable("example.context")
     service.uninstall("example.context")
     assert service.list() == []
-    assert (source / "agentos-plugin.toml").is_file()
+    assert (source / "praxismesh-plugin.toml").is_file()
 
 
 def test_uninstall_later_ownership_failure_restores_earlier_version(tmp_path):
@@ -443,7 +443,7 @@ def test_uninstall_later_ownership_failure_restores_earlier_version(tmp_path):
 
 
 def test_uninstall_failed_restore_preserves_recovery_files(tmp_path, monkeypatch):
-    import agentos.plugins.manager as module
+    import praxismesh.plugins.manager as module
     service = manager(tmp_path)
     service.install_directory(package(tmp_path / "v1"))
     service.install_directory(package(tmp_path / "v2", manifest(version="1.1.0")))
@@ -463,7 +463,7 @@ def test_uninstall_failed_restore_preserves_recovery_files(tmp_path, monkeypatch
     recovery = list(service.staging.glob("uninstall-*"))
     assert len(recovery) == 1
     assert list(recovery[0].rglob(OWNER_MARKER))
-    assert (recovery[0] / "0/agentos-plugin.toml").is_file()
+    assert (recovery[0] / "0/praxismesh-plugin.toml").is_file()
     assert len(service.versions("example.context")) == 2
 
 

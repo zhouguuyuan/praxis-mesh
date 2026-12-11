@@ -8,8 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from agentos import web_assets
-from agentos.server import create_app
+from praxismesh import web_assets
+from praxismesh.server import create_app
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def bundle(tmp_path):
     dependency = project / "node_modules" / "fixture-runtime"
     dependency.mkdir(parents=True)
     (dependency / "LICENSE").write_text("Synthetic fixture license text; not a real third-party record.")
-    package = tmp_path / "candidate" / "src" / "agentos"
+    package = tmp_path / "candidate" / "src" / "praxismesh"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     return dist, package

@@ -8,9 +8,9 @@ import time
 
 import pytest
 
-from agentos.plugins import PluginError, PluginManager, UnsupportedPlugin
-from agentos.plugins.sandbox import BubblewrapSandbox, SandboxLimits, _workspace
-from agentos.plugins.sources import OWNER_MARKER, PackageLimits, copy_package
+from praxismesh.plugins import PluginError, PluginManager, UnsupportedPlugin
+from praxismesh.plugins.sandbox import BubblewrapSandbox, SandboxLimits, _workspace
+from praxismesh.plugins.sources import OWNER_MARKER, PackageLimits, copy_package
 
 
 @pytest.fixture(scope="module")
@@ -26,9 +26,9 @@ def install(tmp_path, body, *, sandbox=None, permissions=(), limits=None):
     source = tmp_path / "source"
     source.mkdir()
     (source / "worker.py").write_text(body, encoding="utf-8")
-    (source / "agentos-plugin.toml").write_text(
+    (source / "praxismesh-plugin.toml").write_text(
         'schema_version=1\nid="example.process"\nname="离线进程示例"\nversion="1.0.0"\n'
-        'description="真实边界测试"\nrequires_agentos=">=2.0.0a1,<3"\n'
+        'description="真实边界测试"\nrequires_praxismesh=">=2.0.0a1,<3"\n'
         f'permissions={json.dumps(["process.execute", *permissions])}\nprofiles=["developer"]\n'
         '[[extensions]]\nid="main"\npoint="tool"\nkind="process"\n'
         'command=["/usr/bin/python3","-I","/plugin/worker.py"]\n', encoding="utf-8")
@@ -335,7 +335,7 @@ def test_cancellation_reaps_owned_process_and_execution_snapshot(tmp_path, sandb
 def test_missing_seccomp_is_explicit_unsupported_not_unfiltered_execution(monkeypatch):
     def missing(*args):
         raise OSError("library unavailable")
-    monkeypatch.setattr("agentos.plugins.sandbox.ctypes.CDLL", missing)
+    monkeypatch.setattr("praxismesh.plugins.sandbox.ctypes.CDLL", missing)
     status = BubblewrapSandbox().support()
     assert status["supported"] is False
     assert "library unavailable" in status["reason"]

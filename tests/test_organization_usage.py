@@ -4,10 +4,10 @@ import sys
 
 import pytest
 
-from agentos.core.store import encode
-from agentos.organization_usage import organization_usage
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.core.store import encode
+from praxismesh.organization_usage import organization_usage
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

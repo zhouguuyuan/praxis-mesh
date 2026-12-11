@@ -7,17 +7,17 @@ import tarfile
 
 import pytest
 
-from agentos.plugins import PackageLimits, PluginError, PluginManager, Registry
-from agentos.plugins.sources import extract_github, package_subdirectory, select_package
+from praxismesh.plugins import PackageLimits, PluginError, PluginManager, Registry
+from praxismesh.plugins.sources import extract_github, package_subdirectory, select_package
 
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "a" * 40  # 仅用于合成 downloader fixture，不是已发布版本。
-MANIFEST = (ROOT / "examples/plugin/agentos-plugin.toml").read_bytes()
+MANIFEST = (ROOT / "examples/plugin/praxismesh-plugin.toml").read_bytes()
 
 
 def archive(entries=None, *, unrelated=0, selected_extra=0):
-    rows = [("repo/examples/plugin/agentos-plugin.toml", MANIFEST),
+    rows = [("repo/examples/plugin/praxismesh-plugin.toml", MANIFEST),
             ("repo/examples/plugin/payload.txt", b"selected data")]
     rows.extend((f"repo/unrelated/{n}.txt", b"not installed") for n in range(unrelated))
     rows.extend((f"repo/examples/plugin/extra/{n}.txt", b"selected") for n in range(selected_extra))
@@ -71,7 +71,7 @@ def test_selected_package_installs_disabled_then_consumes_real_template(tmp_path
 def test_root_default_contract_and_source_shape_are_unchanged(tmp_path):
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as tar:
-        member = tarfile.TarInfo("repo/agentos-plugin.toml")
+        member = tarfile.TarInfo("repo/praxismesh-plugin.toml")
         member.size = len(MANIFEST)
         tar.addfile(member, io.BytesIO(MANIFEST))
     service = manager(tmp_path)
@@ -219,7 +219,7 @@ def test_whole_current_tracked_repository_is_a_legal_local_archive_producer(tmp_
     row = install(service, result.stdout)
     assert row["id"] == "example.context" and row["enabled"] is False
     assert set(item.name for item in (service.packages / "example.context/1.0.0").iterdir()) == {
-        "agentos-plugin.toml", "README.md", "_agentos-install.json"}
+        "praxismesh-plugin.toml", "README.md", "_praxismesh-install.json"}
 
 
 def test_unrelated_setup_script_is_never_executed(tmp_path):

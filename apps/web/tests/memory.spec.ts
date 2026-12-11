@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('工作空间记忆写入、更新、外部事件刷新与确认失效',async({page},testInfo)=>{
-  const root=await mkdtemp(join(tmpdir(),'agentos-memory-browser-'));
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-memory-browser-'));
   const headers={Authorization:'Bearer browser-integration-test-only'};
   let invalidations=0;
   page.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/invalidate'))invalidations++;});

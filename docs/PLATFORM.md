@@ -1,5 +1,7 @@
 # 平台核心与实施边界
 
+新平台正式名称为 **PraxisMesh**，发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动；`legacy/AgentOS/` 仅是保留原名及自身接口的 legacy/opt-in 旧框架，不是新 Core 的前置。旧生产安装 `~/.claude/AgentOS` 不在本平台源码迁移范围内。
+
 ## 单一运行链路
 
 `CLI / SDK / API / MCP → Platform → WorkspaceManager / TaskManager / ContextEngine / Analyzer → Runtime Adapter → 原生 Agent`
@@ -19,7 +21,7 @@ Core 仅包含纯数据对象和 SQLite。Workspace、Task、Run、Agent、Conte
 
 ## Workspace
 
-自动识别最近独立 Git 根，兼容 `.git` 文件形式的 Worktree；非 Git 项目取最近已知项目标记，否则采用明确传入目录。规范路径唯一登记，嵌套独立 Git 项目不冒用父身份。未部署 AgentOS 的项目无需写入任何配置。
+自动识别最近独立 Git 根，兼容 `.git` 文件形式的 Worktree；非 Git 项目取最近已知项目标记，否则采用明确传入目录。规范路径唯一登记，嵌套独立 Git 项目不冒用父身份。未部署 PraxisMesh 的项目无需写入任何配置。
 
 临时、持久、外部类型互相独立；访问策略可配置为 deny/read-only/allow。`access` 解析真实路径，防止符号链接逃逸平台读取策略。此服务策略不约束同 Unix 用户直接运行的 Shell，真正文件执行边界仍由原生 Runtime 沙箱或显式环境负责。
 
@@ -35,7 +37,7 @@ Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护
 
 ## Git 与 Auto Git
 
-官方 [Git Integration / Auto Git](GIT.md) 复用 Workspace、已验收 Task 和私有 Events；默认预览，显式选文件后才创建 `refs/agentos/tasks/<task_id>` 隔离成果快照，不移动工作分支或用户暂存区、不自动推送。`task complete --git-path` 在真实验收后触发存档；Git HEAD 事件通过原 AutomationService 按 commit ID 去重，不新建 Agent 管理系统。此源码能力已用临时真实 Git 仓库和独立 CLI 进程验证，不代表生产部署或旧发行包已经包含它。
+官方 [Git Integration / Auto Git](GIT.md) 复用 Workspace、已验收 Task 和私有 Events；默认预览，显式选文件后才创建 `refs/praxismesh/tasks/<task_id>` 隔离成果快照，不移动工作分支或用户暂存区、不自动推送。`task complete --git-path` 在真实验收后触发存档；Git HEAD 事件通过原 AutomationService 按 commit ID 去重，不新建 Agent 管理系统。此源码能力已用临时真实 Git 仓库和独立 CLI 进程验证，不代表生产部署或旧发行包已经包含它。
 
 ## 分阶段状态
 
@@ -54,4 +56,4 @@ Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护
 
 ## 迁移与回退
 
-新开发目录与旧部署实例分离，不自动修改用户全局 settings、Hook、Provider 配置、运行服务或资金授权。开发版新状态使用 `AGENTOS_DATA_HOME`，不用旧 `AGENTOS_HOME`。卸下开发版入口或停止新服务即可回到旧系统；旧实例数据无需回滚。旧框架部署仍由原部署生产者负责，参见 MIGRATION 文档。
+新开发目录与旧部署实例分离，不自动修改用户全局 settings、Hook、Provider 配置、运行服务或资金授权。开发版新状态使用 `PRAXISMESH_DATA_HOME`，默认目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，不用旧 `AGENTOS_HOME`，项目配置使用 `.praxismesh.toml`。新平台不提供 `agentos` 兼容入口；卸下 `praxismesh` 开发版入口或停止新服务即可回到旧系统，旧实例数据无需回滚。旧框架部署仍由原部署生产者负责，参见 MIGRATION 文档。

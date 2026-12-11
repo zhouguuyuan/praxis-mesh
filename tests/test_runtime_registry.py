@@ -4,9 +4,9 @@ import sys
 
 import pytest
 
-from agentos.runtime import RuntimeRegistry, register_runtime, unregister_runtime, runtime_for, runtime_names
-from agentos.runtime.claude_code import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.runtime import RuntimeRegistry, register_runtime, unregister_runtime, runtime_for, runtime_names
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 class ThirdPartyRuntime(ClaudeCodeRuntime):
@@ -26,7 +26,7 @@ def test_third_party_uses_public_registry_and_same_platform(tmp_path, native_fix
     registry.register("third-party", native_fixture)
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".agentos.toml").write_text('runtime="third-party"\n')
+    (project / ".praxismesh.toml").write_text('runtime="third-party"\n')
     with Platform(tmp_path / "data", runtime_registry=registry) as api:
         workspace = api.workspaces.attach(project)
         task = api.tasks.create(workspace.id, "third-party task", acceptance=["delivered"])

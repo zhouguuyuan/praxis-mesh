@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from agentos.intelligence import analyze
-from agentos.intelligence_models import AnalysisRequest, SemanticBudget, analyze_semantics
+from praxismesh.intelligence import analyze
+from praxismesh.intelligence_models import AnalysisRequest, SemanticBudget, analyze_semantics
 
 
 def project(tmp_path, files=None):

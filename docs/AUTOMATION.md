@@ -1,6 +1,6 @@
 # 本地自动化：显式触发，持久分发
 
-`agentos.automation.AutomationService` 将手动、到期、Git 变更和已验证 Webhook 统一为持久触发记录，再交给注册的平台 callback。它复用同一 `Store`、Workspace、Task、Run 和 Events，不另造 Agent 管理器或任务状态镜像。
+`praxismesh.automation.AutomationService` 将手动、到期、Git 变更和已验证 Webhook 统一为持久触发记录，再交给注册的平台 callback。它复用同一 `Store`、Workspace、Task、Run 和 Events，不另造 Agent 管理器或任务状态镜像。
 
 **默认不会执行任何任务。** 新 job 的 `enabled=False`；必须明确启用并调用 `tick()`。构造服务、注册 callback、创建 job 均不会启动线程、守护进程、系统定时器或公网 listener。
 
@@ -9,8 +9,8 @@
 下面的 callback 使用实际 `Platform.tasks.create()` 与 `Platform.run()`。启用后调用 `tick()` 会执行配置的 Agent，并可能消耗模型额度；只对已经获授权的普通任务使用，不将示例当生产发布授权。
 
 ```python
-from agentos.sdk import Platform
-from agentos.automation import AutomationService, DispatchResult
+from praxismesh.sdk import Platform
+from praxismesh.automation import AutomationService, DispatchResult
 
 
 def submit(platform, event):
@@ -71,16 +71,16 @@ callback 签名为 `(platform_api, AutomationEvent) -> DispatchResult(task_id, r
 - 确认原 owner 已停止后，可以 `mark_interrupted(trigger_id, reason=...)` 标成 `unknown`；它不重放，不删除已经产生的 Task、Run 或成果。
 - 如果中断发生在平台创建任务之后、触发确认之前，可能已有工作但确认未知。应检查 Core 事实后由真实执行入口决定续接；不能通过新 ID 静默重做同一副作用。
 
-`tick(limit=...)` 限制每次处理数量，范围 1–100；callback 同步执行，不创建另一个 worker pool。`agentos automation worker --poll-interval 5` 在前台持续调用同一 `tick()`，可用 `--max-ticks 1` 有限执行；Ctrl-C 停止，不安装系统服务。它只消费已启用 job，可能调用该 job 已配置的模型服务。生产常驻运行仍未验收。
+`tick(limit=...)` 限制每次处理数量，范围 1–100；callback 同步执行，不创建另一个 worker pool。`praxismesh automation worker --poll-interval 5` 在前台持续调用同一 `tick()`，可用 `--max-ticks 1` 有限执行；Ctrl-C 停止，不安装系统服务。它只消费已启用 job，可能调用该 job 已配置的模型服务。生产常驻运行仍未验收。
 
 ## 周期项目地图维护
 
 ```bash
-agentos map schedule wsp_ID --interval 3600      # 默认禁用；重复登记拒绝覆盖
-agentos automation enable project-map-wsp_ID
-agentos automation worker --poll-interval 5     # 前台保持到期消费
-agentos map maintenance-status wsp_ID
-agentos automation disable project-map-wsp_ID
+praxismesh map schedule wsp_ID --interval 3600      # 默认禁用；重复登记拒绝覆盖
+praxismesh automation enable project-map-wsp_ID
+praxismesh automation worker --poll-interval 5     # 前台保持到期消费
+praxismesh map maintenance-status wsp_ID
+praxismesh automation disable project-map-wsp_ID
 ```
 
 也可首次登记时明确 `--enable`。内置 `project_scan` callback 只接受 `full` 布尔值，通过 `Platform.program()` 进入相同 Task/Run/Events，再调用 `Platform.scan()`。没有子进程就保留 `process_exit_code=None`，不调用模型。维护目标是有界扫描并明确 complete/partial，不将 partial 假称为全量；完成该确定性目标的证据写入 Task，真实模型分析仍需单独显式执行。
@@ -90,13 +90,13 @@ agentos automation disable project-map-wsp_ID
 ## 安全生命周期维护
 
 ```bash
-agentos workspace cleanup-schedule wsp_ID                   # 默认禁用、dry_run=true
-agentos automation enable workspace-cleanup-wsp_ID
-agentos automation worker --poll-interval 5
-agentos workspace cleanup-status wsp_ID
+praxismesh workspace cleanup-schedule wsp_ID                   # 默认禁用、dry_run=true
+praxismesh automation enable workspace-cleanup-wsp_ID
+praxismesh automation worker --poll-interval 5
+praxismesh workspace cleanup-status wsp_ID
 # 首次登记时明确 --apply 才会实际清理派生地图；--enable 可同时启用：
-# agentos workspace cleanup-schedule wsp_ID --apply --enable
-agentos workspace maintain --workspace-id wsp_ID --dry-run  # 无需周期计划的一次预览
+# praxismesh workspace cleanup-schedule wsp_ID --apply --enable
+praxismesh workspace maintain --workspace-id wsp_ID --dry-run  # 无需周期计划的一次预览
 ```
 
 SDK 为 `Platform.schedule_cleanup()`；周期 callback `workspace_maintenance` 复用 `WorkspaceManager.maintain/recycle`，没有第二套 GC 状态或 Shell 删除器。默认阈值为 1 天闲置、7 天归档、30 天回收；参数须有限、非负且单调递增。自动操作仅作用于 job 的明确 Workspace；持久和外部 Workspace 不自动回收。
@@ -145,7 +145,7 @@ python3 -m pytest tests/test_automation.py -q
 
 ## 参考与复用取舍
 
-- 已检查旧 `AgentOS/coop/scheduling.py`：它处理 Agent 认领与项目协作排期，不是通用持久触发器；不把旧登记／角色约束复制到普通定时任务。
+- 已检查旧 `legacy/AgentOS/coop/scheduling.py`：它处理 Agent 认领与项目协作排期，不是通用持久触发器；不把旧登记／角色约束复制到普通定时任务。
 - [APScheduler persistent data stores 与 coalescing](https://apscheduler.readthedocs.io/en/master/userguide.html)：参考稳定 schedule ID、持久化和合并错过任务机制。当前仅需显式 interval tick，复用既有 SQLite 即可，暂不新增 cron、broker 或后台服务依赖。
 - [OWASP Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html)：参考原始 body 签名、签名中绑定 ID／时间、恒时比较和持久去重；不声称 HMAC 单独保证副作用恰好一次。
 

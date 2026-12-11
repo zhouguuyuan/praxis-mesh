@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 mcp = pytest.importorskip('mcp')
 stdio_client = pytest.importorskip('mcp.client.stdio').stdio_client
@@ -27,10 +27,10 @@ def test_collaboration_survives_stdio_restart_and_fences_revoked_source(tmp_path
         execution = service.claim(lease.id, lease.token, task.id)
 
     parameters = mcp.StdioServerParameters(command=sys.executable, args=[
-        '-m', 'agentos', '--data-home', str(home), 'org', 'mcp',
+        '-m', 'praxismesh', '--data-home', str(home), 'org', 'mcp',
         '--workspace-id', workspace.id, '--role-id', source.id,
         '--execution-id', execution.id, '--token', str(lease.token), '--enable-execution',
-    ], env={'PYTHONPATH': str(Path(__file__).resolve().parents[1] / 'src')})
+    ], env={'PYTHONPATH': str(Path(__file__).resolve().parents[1])})
     arguments = {'target_role_id': target.id, 'content': '只共享此专业问题',
                  'request_id': 'stdio-restart-request', 'mode': 'assistance'}
 

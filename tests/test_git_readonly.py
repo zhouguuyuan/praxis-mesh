@@ -4,8 +4,8 @@ import shlex
 
 import pytest
 
-from agentos.git_integration import GitError
-from agentos.cli import dispatch, parser
+from praxismesh.git_integration import GitError
+from praxismesh.cli import dispatch, parser
 from test_git_integration import git, project as project
 
 

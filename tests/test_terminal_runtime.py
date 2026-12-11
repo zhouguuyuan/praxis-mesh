@@ -11,9 +11,9 @@ import time
 
 import pytest
 
-from agentos.runtime.process import RuntimeRequest
-from agentos.runtime.terminal import MAX_TERMINAL_CHUNK, TerminalRuntime
-from agentos.runtime.environments import ContainerEnvironment, WorktreeEnvironment
+from praxismesh.runtime.process import RuntimeRequest
+from praxismesh.runtime.terminal import MAX_TERMINAL_CHUNK, TerminalRuntime
+from praxismesh.runtime.environments import ContainerEnvironment, WorktreeEnvironment
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="PTY 需要 POSIX")
 
@@ -239,11 +239,11 @@ def test_native_interactive_argv_and_capabilities_do_not_enable_bypass(tmp_path)
 
 
 def test_batch_terminal_opt_in_is_declared_not_inferred_from_runtime_name(tmp_path):
-    from agentos.runtime.acp import ACPRuntime
-    from agentos.runtime.claude_code import ClaudeCodeRuntime
-    from agentos.runtime.codex import CodexRuntime
-    from agentos.runtime.opencode import OpenCodeRuntime
-    from agentos.runtime.process import ProcessRuntime
+    from praxismesh.runtime.acp import ACPRuntime
+    from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+    from praxismesh.runtime.codex import CodexRuntime
+    from praxismesh.runtime.opencode import OpenCodeRuntime
+    from praxismesh.runtime.process import ProcessRuntime
 
     for adapter in (ClaudeCodeRuntime, CodexRuntime, OpenCodeRuntime):
         assert adapter(tmp_path).capabilities()["terminal_opt_in"] is True
@@ -257,8 +257,8 @@ def test_batch_terminal_opt_in_is_declared_not_inferred_from_runtime_name(tmp_pa
 
 
 def test_default_registry_discovers_acp_without_confusing_resume_negotiation(tmp_path):
-    from agentos.runtime import RuntimeRegistry, discover_runtimes
-    from agentos.runtime.acp import ACPRuntime
+    from praxismesh.runtime import RuntimeRegistry, discover_runtimes
+    from praxismesh.runtime.acp import ACPRuntime
 
     registry = RuntimeRegistry()
     registry.register("acp", lambda home, **options: ACPRuntime(home, **options))
@@ -312,7 +312,7 @@ def test_pty_works_in_real_worktree_without_copying_dirty_source(tmp_path, termi
 
 
 def test_missing_program_records_launch_failure_not_fake_success(tmp_path):
-    runtime = TerminalRuntime(tmp_path / "state", native_runtime="custom", executable="agentos-missing-terminal-program")
+    runtime = TerminalRuntime(tmp_path / "state", native_runtime="custom", executable="praxismesh-missing-terminal-program")
     assert not runtime.capabilities()["installed"]
     with pytest.raises(FileNotFoundError):
         runtime.start(RuntimeRequest("missing_terminal", "goal", tmp_path))

@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from agentos.intelligence import Limits, SCHEMA, analyze, render_markdown
+from praxismesh.intelligence import Limits, SCHEMA, analyze, render_markdown
 
 
 def write(root: Path, path: str, text: str = "") -> Path:
@@ -139,7 +139,7 @@ def test_syntax_error_is_not_empty_success(tmp_path):
 def test_other_language_remains_unsupported_not_fake_semantics(tmp_path, monkeypatch):
     def unavailable(name):
         raise ImportError("可选依赖未安装")
-    monkeypatch.setattr("agentos.intelligence_parsers._installed", unavailable)
+    monkeypatch.setattr("praxismesh.intelligence_parsers._installed", unavailable)
     write(tmp_path, "src/app.ts", "export function start() { return 1; }")
     result = analyze(tmp_path)
     assert by_path(result)["src/app.ts"]["language"] == "typescript"
@@ -196,7 +196,7 @@ def test_invalid_limits_rejected(value):
 
 
 def test_file_growth_cannot_overrun_total_read_budget(tmp_path, monkeypatch):
-    import agentos.intelligence as intelligence
+    import praxismesh.intelligence as intelligence
     source = write(tmp_path, "growing.py", "pass\n")
     original_read = os.read
     grew = False
@@ -216,7 +216,7 @@ def test_file_growth_cannot_overrun_total_read_budget(tmp_path, monkeypatch):
 
 
 def test_file_growth_between_stat_and_open_never_parses_a_prefix(tmp_path, monkeypatch):
-    import agentos.intelligence as intelligence
+    import praxismesh.intelligence as intelligence
     source = write(tmp_path, "growing.py", "pass\n")
     original_open = os.open
     grew = False

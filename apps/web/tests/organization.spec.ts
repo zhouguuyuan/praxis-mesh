@@ -69,6 +69,22 @@ test('职责、任职、直接人机输入、实际执行与空缺收件箱完�
     await expect(panel.getByRole('status')).toContainText('本地验收知识');
     const inputs=await (await page.request.get(`/api/organizations/${org.id}/snapshot`,{headers})).json();
     expect(inputs.directives.some((item:{intent:string;received_by:string|null})=>item.intent==='question'&&!!item.received_by)).toBe(true);
+    // 公共事实通过同一Agent/Role入口回答，不误建专业协助任务。
+    for(const [scope,owner,marker] of [
+      ['organization',org.id,'PublicOrganizationBrowserFact'],
+      ['workspace',workspace.id,'PublicWorkspaceBrowserFact'],
+    ]){
+      const source=`实际公共知识来源-${scope}`;
+      const memory=await page.request.post(`/api/organizations/${org.id}/memories`,{
+        headers,data:{scope,owner_id:owner,content:marker,source},
+      });
+      expect(memory.status()).toBe(201);
+      await panel.getByLabel('原始内容',{exact:true}).fill(marker);
+      await panel.getByRole('button',{name:'保存并交给此职责',exact:true}).click();
+      await expect(panel.getByRole('status')).toContainText(source);
+    }
+    const publicAnswers=await (await page.request.get(`/api/organizations/${org.id}/snapshot`,{headers})).json();
+    expect(publicAnswers.tasks.length).toBe(inputs.tasks.length);
     await panel.getByLabel('人类输入意图').selectOption('');
     await panel.getByLabel('原始内容',{exact:true}).fill('  尚未明确职责的原始输入\n');
     const unresolvedResponse=page.waitForResponse(response=>response.url().endsWith('/interact')&&response.request().method()==='POST');

@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentos.cli import main
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

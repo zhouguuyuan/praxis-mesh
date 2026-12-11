@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from agentos.server import create_app
+from praxismesh.server import create_app
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def test_github_subdirectory_rejected_before_network(client, monkeypatch, subdir
     pytest.importorskip("packaging")
     def forbidden(*args, **kwargs):
         raise AssertionError("不安全子目录不能发起下载")
-    monkeypatch.setattr("agentos.plugins.manager.fetch_github", forbidden)
+    monkeypatch.setattr("praxismesh.plugins.manager.fetch_github", forbidden)
     response = client.post("/api/plugins/install-github", json={"repository": "example/example", "revision": "a" * 40,
                                                                "subdirectory": subdirectory})
     assert response.status_code == 400

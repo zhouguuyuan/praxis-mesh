@@ -5,10 +5,10 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
-from agentos.server import create_app
-from agentos.runtime import register_runtime
-from agentos.runtime.claude_code import ClaudeCodeRuntime
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from praxismesh.server import create_app
+from praxismesh.runtime import register_runtime
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
 
 
 class OrganizationFixture(ClaudeCodeRuntime):

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('显式 PTY、双向输入、断连后同进程回放与正常退出',async({page},testInfo)=>{
-  const root=await mkdtemp(join(tmpdir(),'agentos-browser-terminal-'));
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-browser-terminal-'));
   const headers={Authorization:'Bearer browser-integration-test-only'};
   let runId='';
   const socketUrls:string[]=[];

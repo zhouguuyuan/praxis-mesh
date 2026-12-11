@@ -8,10 +8,10 @@ import time
 
 import pytest
 
-from agentos.context import ContextEngine
-from agentos.runtime.claude_code import ClaudeCodeRuntime
-from agentos.sdk import Platform
-from agentos.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
+from praxismesh.context import ContextEngine
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
+from praxismesh.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
 
 
 QUERY = '如何避免把访问密钥泄漏到代码仓库？'
@@ -20,7 +20,7 @@ POLICY = 'Never commit API keys or access tokens to version control.'
 
 @pytest.fixture(scope='module')
 def real_embedder():
-    selected = os.environ.get('AGENTOS_BGE_M3_ONNX_MODEL_PATH')
+    selected = os.environ.get('PRAXISMESH_BGE_M3_ONNX_MODEL_PATH')
     if not selected:
         pytest.skip('未显式选择已有官方 BGE-M3 ONNX 权重；没有实测语义模型')
     import importlib.metadata

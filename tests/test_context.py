@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from agentos.context import ContextEngine, ContextScope, reciprocal_rank_fusion
-from agentos.core.store import Store
+from praxismesh.context import ContextEngine, ContextScope, reciprocal_rank_fusion
+from praxismesh.core.store import Store
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ def test_total_serialized_context_stays_within_budget(memory):
     for index in range(12):
         engine.write(scope, "模型路由 " + "资料" * 200 + str(index), source="fixture:budget")
     built = engine.build("run-task-a", query="模型路由", max_chars=1000)
-    from agentos.core.store import encode
+    from praxismesh.core.store import encode
     assert len(encode(built)) <= 1000
     assert built["truncated"] is True
     assert built["task"]["goal"] == "优化模型路由"

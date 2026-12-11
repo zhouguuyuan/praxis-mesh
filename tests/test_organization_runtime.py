@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 def setup(tmp_path, body):
@@ -192,8 +192,8 @@ def test_killed_platform_owner_cleans_native_group_and_recovers_artifacts(tmp_pa
     source = '''
 import json,sys
 from pathlib import Path
-from agentos.sdk import Platform
-from agentos.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
+from praxismesh.runtime import ClaudeCodeRuntime
 factory=lambda name,home,**options:ClaudeCodeRuntime(home,executable=sys.argv[2])
 with Platform(sys.argv[1],runtime_factory=factory) as p:
  w=p.workspaces.attach(sys.argv[3])
@@ -208,7 +208,7 @@ with Platform(sys.argv[1],runtime_factory=factory) as p:
  Path(sys.argv[4]).write_text(json.dumps({'org':o.id,'role':r.id,'agent':a.id,'workspace':w.id,'task':task.id,'execution':execution.id,'appointment':lease.id}))
  p.run_execution(execution.id,lease.token)
 '''
-    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1] / 'src'))
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
     host = subprocess.Popen([sys.executable, '-c', source, str(home), str(executable), str(project), str(identity)], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     child_handles = []

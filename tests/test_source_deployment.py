@@ -11,16 +11,21 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+LEGACY_ROOT = ROOT / "legacy"
+sys.path.insert(0, str(LEGACY_ROOT))
 spec = importlib.util.spec_from_file_location("source_deploy_host", ROOT / "scripts/deploy_host.py")
 deploy_host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(deploy_host)
 
 from AgentOS.integrations.claude_code import user_host_install
+from AgentOS.environment.deployment import user_host
 from AgentOS.environment.deployment.user_host import DeploymentRefused
 
 
 def test_plan_never_creates_target(tmp_path):
+    assert deploy_host.SOURCE_ROOT == ROOT
+    assert deploy_host.LEGACY_SOURCE_ROOT == LEGACY_ROOT
+    assert user_host._source_package_root(str(ROOT)) == str(LEGACY_ROOT / "AgentOS")
     host = tmp_path / "not-created" / "AgentOS"
     result = deploy_host.deploy(host)
     assert result["status"] == "PLAN_READY"

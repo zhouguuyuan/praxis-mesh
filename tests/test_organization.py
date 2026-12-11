@@ -3,8 +3,8 @@ import sqlite3
 
 import pytest
 
-from agentos.core.store import _SCHEMA
-from agentos.sdk import Platform
+from praxismesh.core.store import _SCHEMA
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

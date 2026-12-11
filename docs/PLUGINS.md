@@ -19,9 +19,9 @@ python - <<'PY'
 import asyncio
 import tempfile
 from pathlib import Path
-from agentos.plugins import PluginManager
+from praxismesh.plugins import PluginManager
 
-with tempfile.TemporaryDirectory(prefix="agentos-plugin-example-") as home:
+with tempfile.TemporaryDirectory(prefix="praxismesh-plugin-example-") as home:
     manager = PluginManager(home)
     manager.install_directory(Path("examples/plugin"))
     manager.enable("example.context")
@@ -40,7 +40,7 @@ PY
 
 ## Manifest
 
-包根文件名为 `agentos-plugin.toml`。完整最小示例见 [examples/plugin](../examples/plugin/agentos-plugin.toml)。字段由 `Manifest.parse()` 校验：
+包根文件名为 `praxismesh-plugin.toml`。完整最小示例见 [examples/plugin](../examples/plugin/praxismesh-plugin.toml)。字段由 `Manifest.parse()` 校验：
 
 | 字段 | 要求 |
 | --- | --- |
@@ -48,7 +48,7 @@ PY
 | `id` | 小写字母数字，以点或连字符分段的稳定标识 |
 | `name`、`description` | 有界非空文本 |
 | `version` | PEP 440 版本；不是 Git 分支名 |
-| `requires_agentos` | PEP 440 兼容范围；预发布版本遵循 `packaging` 的原生规则 |
+| `requires_praxismesh` | PEP 440 兼容范围；预发布版本遵循 `packaging` 的原生规则 |
 | `permissions` | 显式权限数组；不接受未知值或通配符 |
 | `profiles` | `developer/team/researcher/automation` 中的标签；不是授权 |
 | `extensions` | 1–64 个不重复扩展，每个有 `id/point/kind` |
@@ -74,7 +74,7 @@ PY
 宿主可信代码可以注册能力，**不得从安装包自动 import 回调**：
 
 ```python
-from agentos.plugins import HostServices
+from praxismesh.plugins import HostServices
 
 host = HostServices()
 
@@ -92,7 +92,7 @@ host.register("project.summary", project_summary,
 
 ### 直接绑定平台只读能力
 
-`agentos.plugins.platform_host.platform_host(platform, workspace_id=... | run_id=...)` 是现成的可信宿主绑定器，复用同一个 Platform 的公开服务。两个身份必须且只能选一个；Run 必须真实存在，其 Task、Workspace、任务片和 Session 由平台推导。插件参数不能覆盖这些身份，绑定器不读取内部 SQL、不创建任务或 Run、不扫描、不执行模型、不写记忆。宿主负责选择允许该插件读取的范围，并在 SQLite 所属线程内使用；不要把绑定器缓存为不同请求共享的权限上下文。
+`praxismesh.plugins.platform_host.platform_host(platform, workspace_id=... | run_id=...)` 是现成的可信宿主绑定器，复用同一个 Platform 的公开服务。两个身份必须且只能选一个；Run 必须真实存在，其 Task、Workspace、任务片和 Session 由平台推导。插件参数不能覆盖这些身份，绑定器不读取内部 SQL、不创建任务或 Run、不扫描、不执行模型、不写记忆。宿主负责选择允许该插件读取的范围，并在 SQLite 所属线程内使用；不要把绑定器缓存为不同请求共享的权限上下文。
 
 | 能力 | 参数 | 所需插件权限 | 结果与边界 |
 | --- | --- | --- | --- |
@@ -102,18 +102,18 @@ host.register("project.summary", project_summary,
 
 输出始终是 `data_only`。记忆正文/来源分别至多 3072/1024 UTF-8 字节，区域职责/路径分别至多 2048/1024 字节，任务目标至多 4096 字节；截断均带独立 `*_truncated` 标记，不回写原始内容。静态观察、模型推断及运行验证状态原样区分；地图缺少运行验证字段时返回 `null`，不推断成功。读取不刷新地图或修改 Task 状态；要停止读取，宿主丢弃绑定器即可，停用或卸载插件仍走同一 Manager。
 
-下面从仓库根直接使用源码运行完整示例，仅使用新建临时工程和临时状态，不联网、不启动 Runtime；已安装开发版时可省略 `PYTHONPATH=src`：
+下面从仓库根直接使用源码运行完整示例，仅使用新建临时工程和临时状态，不联网、不启动 Runtime；一级包可直接导入，不需要 `PYTHONPATH=src`：
 
 ```bash
-PYTHONPATH=src python - <<'PY'
+PYTHONPATH=. python - <<'PY'
 import asyncio
 import tempfile
 from pathlib import Path
-from agentos.sdk import Platform
-from agentos.plugins import PluginManager
-from agentos.plugins.platform_host import platform_host
+from praxismesh.sdk import Platform
+from praxismesh.plugins import PluginManager
+from praxismesh.plugins.platform_host import platform_host
 
-with tempfile.TemporaryDirectory(prefix="agentos-platform-plugin-") as temporary:
+with tempfile.TemporaryDirectory(prefix="praxismesh-platform-plugin-") as temporary:
     home = Path(temporary)
     project = home / "project"
     project.mkdir()
@@ -173,8 +173,8 @@ print(json.dumps({"received": request["arguments"]}))
 ```python
 import asyncio
 from pathlib import Path
-from agentos.plugins import PluginManager
-from agentos.plugins.sandbox import BubblewrapSandbox, SandboxLimits
+from praxismesh.plugins import PluginManager
+from praxismesh.plugins.sandbox import BubblewrapSandbox, SandboxLimits
 
 sandbox = BubblewrapSandbox(limits=SandboxLimits())
 print(sandbox.support())  # 真实启动系统 true；不会执行插件或调用模型。
@@ -209,7 +209,7 @@ result = await manager.invoke(
 
 ## 安装、版本与回退
 
-公开生命周期入口为 `agentos.plugins.PluginManager`，CLI/API 应薄调用这些方法，不读其内部表：
+公开生命周期入口为 `praxismesh.plugins.PluginManager`，CLI/API 应薄调用这些方法，不读其内部表：
 
 - `install_directory(path, expected_id=None, expected_version=None)`：复制受预算约束的本地快照，不修改原始目录。
 - `install_github(repository, revision, subdirectory=None, ...)`：只接受 `owner/repository` 与完整 40 位 Git commit。分支和可移动 tag 被拒绝。默认包位于仓库根；显式 `subdirectory="examples/plugin"` 可选择单仓中的插件包，来源记录保留该路径。
@@ -221,7 +221,7 @@ result = await manager.invoke(
 
 `disable()` 阻止后续调用；已经进入可信宿主服务的操作由该服务的 Task/Run 生命周期管理，不能把禁用登记冒充已取消运行。
 
-状态目录是 `<平台数据根>/plugins/`；默认平台数据根遵循 `AGENTOS_DATA_HOME`、`XDG_DATA_HOME/agentos`、`~/.local/share/agentos`。包快照、注册数据与下载暂存由插件服务拥有；源项目、凭据和旧生产安装不迁移进来。
+状态目录是 `<平台数据根>/plugins/`；默认平台数据根遵循 `PRAXISMESH_DATA_HOME`、`XDG_DATA_HOME/praxismesh`、`~/.local/share/praxismesh`。包快照、注册数据与下载暂存由插件服务拥有；源项目、凭据和旧生产安装不迁移进来。
 
 ### GitHub 下载边界
 
@@ -242,10 +242,10 @@ result = await manager.invoke(
 现有 CLI 入口复用这些公共方法：
 
 ```bash
-./agentos plugin registry --index /explicit/index.json
-./agentos plugin install-index example.context --index /explicit/index.json
-./agentos plugin enable example.context
-./agentos plugin invoke example.context summary --arguments /explicit/arguments.json
+python -m praxismesh plugin registry --index /explicit/index.json
+python -m praxismesh plugin install-index example.context --index /explicit/index.json
+python -m praxismesh plugin enable example.context
+python -m praxismesh plugin invoke example.context summary --arguments /explicit/arguments.json
 ```
 
 `arguments.json` 是明确的输入数据；仓库示例模板需要 `workspace_name` 与 `task_goal`。索引中的 revision 必须是真实、已选定的完整 commit，不要用未来 SHA 或移动分支占位。安装不会自动启用。直接 SDK 选择子目录：
@@ -257,7 +257,7 @@ manager.install_github(repository, revision, subdirectory="examples/plugin")
 
 CLI 的声明式平台能力必须显式加 `plugin invoke ... --platform-context`，并在 `--workspace-id` 与 `--run-id` 中恰选一个。前者仅公共 Global/Workspace 上下文，后者从真实 Run 推导 Task/任务片/Session。不开该开关时不提供 HostServices；单独传 `--run-id` 会拒绝，JSON 参数不能覆盖绑定身份。`--access read-write` 仍不使这三个只读能力可写。
 
-下面从仓库根通过实际 `./agentos` 进程运行临时示例；Workspace ID 从 CLI 返回值取得，不要求复制身份或修改用户全局配置：
+下面从仓库根通过实际 `python -m praxismesh` 进程运行临时示例；Workspace ID 从 CLI 返回值取得，不要求复制身份或修改用户全局配置：
 
 ```bash
 python - <<'PY'
@@ -266,13 +266,13 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-with tempfile.TemporaryDirectory(prefix="agentos-plugin-cli-") as temporary:
+with tempfile.TemporaryDirectory(prefix="praxismesh-plugin-cli-") as temporary:
     home = Path(temporary)
     project = home / "project"
     project.mkdir()
     (project / "main.py").write_text("def hello():\n    return 1\n")
     def cli(*arguments):
-        result = subprocess.run(["./agentos", "--data-home", str(home / "state"), *arguments],
+        result = subprocess.run(["python3", "-m", "praxismesh", "--data-home", str(home / "state"), *arguments],
                                 check=True, capture_output=True, text=True)
         return json.loads(result.stdout)
     workspace = cli("workspace", "attach", str(project))
@@ -292,7 +292,7 @@ PY
 
 Run 绑定只改变宿主能力读取范围，不挂载 Workspace，也不创建或启动 Run；例如对已有、明确选定的 Run 使用 `--platform-context --run-id "$RUN_ID"`。该方式支持 `task.get`，但仍不接受任意 Task ID。
 
-进程插件需要宿主额外明确提供沙箱；CLI 使用 `./agentos plugin --process-sandbox enable PLUGIN_ID --grant process.execute`，执行也必须带 `--process-sandbox invoke ...`。Workspace 挂载通过实际登记的 `--workspace-id` 选择，权限和只读/写策略仍校验。该开关不是网络请求或 Manifest 可以自动设置的批准。当前进程不支持 HostServices RPC，CLI 拒绝将 `--platform-context` 与 `--process-sandbox` 混用，避免默默忽略平台能力或把公共上下文绑定误当文件挂载。
+进程插件需要宿主额外明确提供沙箱；CLI 使用 `python -m praxismesh plugin --process-sandbox enable PLUGIN_ID --grant process.execute`，执行也必须带 `--process-sandbox invoke ...`。Workspace 挂载通过实际登记的 `--workspace-id` 选择，权限和只读/写策略仍校验。该开关不是网络请求或 Manifest 可以自动设置的批准。当前进程不支持 HostServices RPC，CLI 拒绝将 `--platform-context` 与 `--process-sandbox` 混用，避免默默忽略平台能力或把公共上下文绑定误当文件挂载。
 
 本模块提供索引读取和固定来源安装，**未创建官方 GitHub 索引仓库，也未完成社区 PR 发布流程**。
 

@@ -9,11 +9,11 @@ import sys
 
 import pytest
 
-from agentos.runtime import ACPRuntime, OpenCodeRuntime, RuntimeRequest, runtime_for
-from agentos.runtime.environments import (
+from praxismesh.runtime import ACPRuntime, OpenCodeRuntime, RuntimeRequest, runtime_for
+from praxismesh.runtime.environments import (
     ContainerEnvironment, LocalEnvironment, SSHEnvironment, WorktreeEnvironment,
 )
-from agentos.runtime.process import ProcessRuntime
+from praxismesh.runtime.process import ProcessRuntime
 
 
 @pytest.fixture
@@ -160,7 +160,7 @@ def test_container_is_offline_unprivileged_and_owned_cleanup(tmp_path, monkeypat
 
     def fake_run(argv, **kwargs):
         calls.append(argv)
-        output = json.dumps({"agentos.run-owner": label}) if "inspect" in argv else "removed"
+        output = json.dumps({"praxismesh.run-owner": label}) if "inspect" in argv else "removed"
         return subprocess.CompletedProcess(argv, 0, output, "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)

@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from agentos.runtime.owner_worker import close_owned, read_owned, spawn_owned
+from praxismesh.runtime.owner_worker import close_owned, read_owned, spawn_owned
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"),
@@ -80,10 +80,10 @@ def test_owned_preserves_real_exit_seven_and_stdio(tmp_path):
         assert out == b"actual native stdin\n" and err == b"native stderr\n"
         assert stat.S_IMODE((directory / "owner.json").stat().st_mode) == 0o600
         # 读侧必须绑定本 Run，而不是信任另一个同目录的 JSON/退出码。
-        process._agentos_owner_run_id = "different-run"
+        process._praxismesh_owner_run_id = "different-run"
         with pytest.raises(ValueError, match="run_id"):
             read_owned(process)
-        process._agentos_owner_run_id = "exit-seven"
+        process._praxismesh_owner_run_id = "exit-seven"
         raw = (directory / "owner.json").read_text()
         (directory / "owner.json").write_text(json.dumps({**facts, "scope": "process_group"}))
         with pytest.raises(ValueError, match="清理确认"):
@@ -127,8 +127,8 @@ def test_owner_host_sigkill_cleans_native_and_stubborn_grandchild(tmp_path):
     host.write_text(
         "import json,os,sys,time\n"
         "from pathlib import Path\n"
-        f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1] / 'src')!r})\n"
-        "from agentos.runtime.owner_worker import spawn_owned\n"
+        f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1])!r})\n"
+        "from praxismesh.runtime.owner_worker import spawn_owned\n"
         "with open(os.devnull,'rb') as stdin:\n"
         "    process=spawn_owned([sys.executable,'-I',sys.argv[1],sys.argv[2],sys.argv[3]],\n"
         "                        Path(sys.argv[1]).parent,stdin,directory=sys.argv[4],run_id='host-crash')\n"
@@ -244,8 +244,8 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
     host.write_text(
         "import json,os,sys,time\n"
         "from pathlib import Path\n"
-        f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1] / 'src')!r})\n"
-        "from agentos.runtime.owner_worker import spawn_owned\n"
+        f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1])!r})\n"
+        "from praxismesh.runtime.owner_worker import spawn_owned\n"
         "with open(os.devnull,'rb') as stdin:\n"
         "    process=spawn_owned([sys.executable,'-I',*sys.argv[1:6]],Path(sys.argv[1]).parent,\n"
         "        stdin,directory=sys.argv[6],run_id='nested-owner')\n"

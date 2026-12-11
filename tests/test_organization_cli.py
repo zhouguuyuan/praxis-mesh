@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from agentos.cli import main, parser
-from agentos.organization_cli import _object
+from praxismesh.cli import main, parser
+from praxismesh.organization_cli import _object
 
 
 @pytest.fixture
@@ -304,7 +304,7 @@ def test_cli_adopts_legacy_task_without_copying_its_goal_or_history(cli):
     invoke, workspace, organization, role, _, temporary = cli
     # 历史记录由兼容底层创建；普通用户 task create 已走 canonical Role 路径，不提供绕过开关。
     from dataclasses import asdict
-    from agentos.sdk import Platform
+    from praxismesh.sdk import Platform
     with Platform(temporary / "state") as platform:
         legacy = asdict(platform.tasks.create(workspace["id"], "保留旧任务成果", acceptance=("原验收保持",)))
     assert legacy["owner_role_id"] is None

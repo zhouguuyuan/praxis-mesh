@@ -1,8 +1,8 @@
 """HTTP 过期记忆更新拒绝后，当前有效版本与检索结果保持不变。"""
 from fastapi.testclient import TestClient
 
-from agentos.sdk import Platform
-from agentos.server import create_app
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
 
 
 def test_http_stale_replacement_is_rejected_and_current_revision_remains_editable(tmp_path):

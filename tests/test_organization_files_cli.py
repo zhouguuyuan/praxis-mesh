@@ -1,7 +1,7 @@
 """CLI 逐次重开数据库，组织目录不成为实时状态的第二真源。"""
 import json
 
-from agentos.cli import main
+from praxismesh.cli import main
 
 
 def test_cli_definition_import_and_explicit_role_start(tmp_path, capsys):

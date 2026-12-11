@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agentos.runtime import RuntimeRequest
-from agentos.runtime.environments import WorktreeEnvironment
+from praxismesh.runtime import RuntimeRequest
+from praxismesh.runtime.environments import WorktreeEnvironment
 from test_runtime_extensions import FixtureRuntime, git_project  # noqa: F401
 
 

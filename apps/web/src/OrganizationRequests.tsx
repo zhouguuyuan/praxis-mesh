@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api';
 import { formatTime } from './data';
+import { MessageIdentityDetails } from './OrganizationMessageIdentity';
+import type { MessageIdentity } from './OrganizationMessageIdentity';
 
 type Role = {id:string;name:string;status:string};
 type Binding = {executionId:string;token:number};
 type Draft = {request_id:string;target_role_id:string;content:string;mode:'assistance'|'collaboration'};
 type TaskEvent = {seq:number;kind:string;payload:Record<string,unknown>};
-type Reply = {id:string;content:string;sender:string;reply_to:string;created_at:number};
+type Reply = MessageIdentity & {id:string;content:string;sender:string;reply_to:string;created_at:number};
 type Result = {request_id:string;target_task_id:string;target_role_id:string;message_id:string;mode:string;content:string;status:string;target_task_status:string;replies:Reply[];observed_at:number;data_only:boolean};
 
 function post<T>(path:string,body:unknown):Promise<T> {
@@ -30,7 +32,7 @@ function RequestResult({binding,requestId,roles}:{binding:Binding;requestId:stri
         <p>目标职责：{roles.find(role=>role.id===data.target_role_id)?.name??data.target_role_id}</p>
         <p>{data.content}</p><small>任务 {data.target_task_id} / 请求消息 {data.message_id}</small>
         <p className="hint">观测于 {formatTime(data.observed_at)}。回复是参考资料，不自动成为正式指令；目标 Task 完成不等于已有答案。</p>
-        {data.replies.map(reply=><article className="org-message" key={reply.id}><p>{reply.content}</p><small>发送者 {reply.sender} / 消息 {reply.id} / reply_to {reply.reply_to} / {formatTime(reply.created_at)}</small></article>)}
+        {data.replies.map(reply=><article className="org-message" key={reply.id}><p>{reply.content}</p><MessageIdentityDetails message={reply}/><small>发送者 {reply.sender} / 消息 {reply.id} / reply_to {reply.reply_to} / {formatTime(reply.created_at)}</small></article>)}
       </section>}
       <button type="button" className="quiet-button" disabled={result.isFetching} onClick={()=>void result.refetch()}>读取此请求最新回复</button>
     </>}

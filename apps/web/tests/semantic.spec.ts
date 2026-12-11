@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 test('显式 Sub/Super 分析、真实 Task/Run、语义图区划与缓存复用',async({page},testInfo)=>{
-  const root=await mkdtemp(join(tmpdir(),'agentos-semantic-browser-'));
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-semantic-browser-'));
   const headers={Authorization:'Bearer browser-integration-test-only'};
   let requests=0;
   page.on('request',request=>{if(new URL(request.url()).pathname.endsWith('/map/understand'))requests++;});

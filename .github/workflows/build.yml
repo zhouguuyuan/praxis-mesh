@@ -26,7 +26,6 @@ jobs:
           /tmp/praxismesh-wheel-check/bin/python -m pip install dist/*.whl
           cd /tmp
           /tmp/praxismesh-wheel-check/bin/praxismesh --help
-          /tmp/praxismesh-wheel-check/bin/agentos --help
       - uses: actions/upload-artifact@v4
         with:
           name: python-distributions

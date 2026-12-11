@@ -1,8 +1,8 @@
 """公开 harness 契约的 CLI 薄接线；不查询账号、不调用 SeatMux 或模型。"""
 import pytest
 
-from agentos.cli import parser
-from agentos.integrations import SEATMUX_AGENTS
+from praxismesh.cli import parser
+from praxismesh.integrations import SEATMUX_AGENTS
 
 
 @pytest.mark.parametrize('agent', ['antigravity', 'agy', 'claude', 'cc', 'claude-code', 'codex'])

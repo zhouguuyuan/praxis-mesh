@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from agentos.intelligence_models import SemanticBudget
-from agentos.intelligence_service import SemanticMapConflict, semantic_service
-from agentos.runtime.process import ProcessResult, RuntimeEvent
-from agentos.sdk import Platform
+from praxismesh.intelligence_models import SemanticBudget
+from praxismesh.intelligence_service import SemanticMapConflict, semantic_service
+from praxismesh.runtime.process import ProcessResult, RuntimeEvent
+from praxismesh.sdk import Platform
 
 
 class FixtureRuntime:

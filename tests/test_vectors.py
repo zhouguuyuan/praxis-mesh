@@ -7,10 +7,10 @@ import pytest
 
 pytest.importorskip("qdrant_client")
 
-from agentos.context import ContextEngine
-from agentos.runtime import ClaudeCodeRuntime
-from agentos.sdk import Platform
-from agentos.vectors import QdrantMemoryIndex
+from praxismesh.context import ContextEngine
+from praxismesh.runtime import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
+from praxismesh.vectors import QdrantMemoryIndex
 
 
 class Encoder:

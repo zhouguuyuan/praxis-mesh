@@ -9,18 +9,18 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     browserName: 'chromium',
-    launchOptions: process.env.AGENTOS_BROWSER_EXECUTABLE
-      ? {executablePath: process.env.AGENTOS_BROWSER_EXECUTABLE} : {},
+    launchOptions: process.env.PRAXISMESH_BROWSER_EXECUTABLE
+      ? {executablePath: process.env.PRAXISMESH_BROWSER_EXECUTABLE} : {},
     trace: 'retain-on-failure',
   },
   webServer: [{
-    command: `${process.env.AGENTOS_TEST_PYTHON ?? 'python3'} tests/api_backend.py`,
+    command: `${process.env.PRAXISMESH_TEST_PYTHON ?? 'python3'} tests/api_backend.py`,
     url: 'http://127.0.0.1:58765/api/capabilities',
     reuseExistingServer: false,
     timeout: 20_000,
   }, {
     command: 'npm run dev -- --port 4173',
-    env: {AGENTOS_API_TARGET:'http://127.0.0.1:58765'},
+    env: {PRAXISMESH_API_TARGET:'http://127.0.0.1:58765'},
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: false,
     timeout: 20_000,

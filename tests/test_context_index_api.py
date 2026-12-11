@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 
 pytest.importorskip("qdrant_client")
 
-from agentos.sdk import Platform
-from agentos.server import create_app
-from agentos.vectors import QdrantMemoryIndex
+from praxismesh.sdk import Platform
+from praxismesh.server import create_app
+from praxismesh.vectors import QdrantMemoryIndex
 
 
 class Encoder:

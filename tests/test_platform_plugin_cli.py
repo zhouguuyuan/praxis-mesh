@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from agentos.cli import main
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -88,12 +88,12 @@ def test_map_cli_reuses_saved_document_with_unknown_understanding(state, capsys)
 def test_task_cli_reads_current_run_task_not_user_supplied_id(state, capsys):
     source = state["tmp_path"] / "task-plugin"
     source.mkdir()
-    (source / "agentos-plugin.toml").write_text('''schema_version=1
+    (source / "praxismesh-plugin.toml").write_text('''schema_version=1
 id="example.task"
 name="只读任务"
 description="通过真实Run绑定"
 version="1.0.0"
-requires_agentos=">=2.0.0a1,<3"
+requires_praxismesh=">=2.0.0a1,<3"
 permissions=["context.read"]
 profiles=[]
 [[extensions]]

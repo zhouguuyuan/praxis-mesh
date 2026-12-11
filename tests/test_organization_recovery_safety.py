@@ -1,7 +1,7 @@
 """恢复与取消的真实持久状态回归；不启动外部模型或业务动作。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

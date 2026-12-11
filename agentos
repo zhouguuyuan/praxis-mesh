@@ -1,9 +1,0 @@
-#!/usr/bin/env python3
-"""源码检出的便捷入口；全局安装使用 pyproject 的 console script。"""
-from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
-from agentos.cli import main
-
-raise SystemExit(main())

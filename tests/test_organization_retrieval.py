@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentos.organization_retrieval import OrganizationRetrieval
-from agentos.sdk import Platform
-from agentos.vectors import QdrantMemoryIndex
+from praxismesh.organization_retrieval import OrganizationRetrieval
+from praxismesh.sdk import Platform
+from praxismesh.vectors import QdrantMemoryIndex
 
 
 class TinyEmbedding:
@@ -91,14 +91,15 @@ def test_remember_index_semantic_query_and_question_share_current_sqlite_memory(
     # 英文查询没有词法命中，确由注入的向量通道消费中文知识。
     assert [item.id for item in service.memories(org.id, 'role', role.id, query='execution friction')] == [memory.id]
     assert bridge.status['status'] == 'available'
+    # 在 Router 继续查询公共范围前，验证这次 Role 检索的完整向量过滤器。
+    filters = {item.key: item.match.value for item in backend.client.last_filter.must}
+    assert filters == {'record_type': 'organization_memory', 'organization_id': org.id,
+                       'memory_scope': 'role', 'owner_id': role.id, 'embedding_model': backend.model_id}
     response = platform.organization_router().receive(org.id, 'execution friction', 'semantic-question',
                    received_by=agent.id, intent='question', role_id=role.id, workspace_id=workspace.id)
     assert response['response']['status'] == 'knowledge'
     assert response['response']['knowledge'] == [{'id': memory.id, 'content': memory.content, 'source': memory.source}]
     assert response['response']['instruction_priority'] == 'data_only'
-    filters = {item.key: item.match.value for item in backend.client.last_filter.must}
-    assert filters == {'record_type': 'organization_memory', 'organization_id': org.id,
-                       'memory_scope': 'role', 'owner_id': role.id, 'embedding_model': backend.model_id}
 
 
 @pytest.mark.parametrize('scope', ['organization', 'workspace', 'role', 'task', 'agent'])

@@ -4,10 +4,10 @@ import sys
 
 import pytest
 
-from agentos.orchestration import (Failure, ModelProfile, ProgramBinding, RuntimeBinding,
+from praxismesh.orchestration import (Failure, ModelProfile, ProgramBinding, RuntimeBinding,
                                    TaskFeatures, execute_proposal)
-from agentos.runtime.claude_code import ClaudeCodeRuntime
-from agentos.sdk import Platform
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

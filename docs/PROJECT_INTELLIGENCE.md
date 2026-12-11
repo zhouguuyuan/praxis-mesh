@@ -1,19 +1,19 @@
 # Project Intelligence
 
-`Platform.scan()`、`agentos map scan` 与工作台读取同一份结构化地图；确定性提取不调用模型、不运行项目代码，地图缺失或过期不是普通任务的门禁。
+`Platform.scan()`、`praxismesh map scan` 与工作台读取同一份结构化地图；确定性提取不调用模型、不运行项目代码，地图缺失或过期不是普通任务的门禁。
 
 ## 使用
 
 ```bash
-./agentos map scan WSP_ID
-./agentos map show WSP_ID --markdown
+python -m praxismesh map scan WSP_ID
+python -m praxismesh map show WSP_ID --markdown
 ```
 
 Python 使用标准库 AST，Core 无第三方依赖。可选 JS/JSX、TS/TSX、MJS/CJS、MTS/CTS 提取使用 Tree-sitter：
 
 ```bash
 python -m pip install -e '.[intelligence]'
-./agentos map scan WSP_ID
+python -m praxismesh map scan WSP_ID
 ```
 
 可复现依赖组合为 `tree-sitter==0.26.1`、`tree-sitter-javascript==0.25.0`、`tree-sitter-typescript==0.23.2`。未安装、版本不兼容或依赖无法加载时，文件仍进入 Physical Map，`analysis.status=unsupported`，`semantic.parser_capabilities` 给出原因，不伪造空 AST 成功。

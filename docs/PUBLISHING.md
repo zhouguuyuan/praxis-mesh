@@ -10,9 +10,9 @@
 | GitHub 目标仓库名 | `praxis-mesh` |
 | 本地 `origin` | `git@github.com:zhouguuyuan/praxis-mesh.git` |
 | 安装后品牌 CLI | `praxismesh` |
-| 兼容 CLI／Python import | `agentos`，继续有效 |
-| Python distribution | `agentos-local-platform`，不创建覆盖同一 import 的第二份发行包 |
-| 数据目录／环境变量 | 保持兼容；更名不自动搬迁生产实例 |
+| Python import／唯一 CLI | `praxismesh`；旧平台 `agentos` 导入与命令已移除 |
+| Python distribution | `praxismesh`，不是指向旧包的品牌别名 |
+| 数据目录／环境变量 | `PRAXISMESH_DATA_HOME` 或 XDG 默认 `praxismesh/`；旧数据和生产实例不自动搬迁 |
 
 活跃 checkout 的目录名可以仍是 `AgentOS`；它不是产品名称或 GitHub 仓库名。不要为了改目录名移动其他会话正在使用的源码，或重命名已经部署的数据目录。以后新 clone 可自然使用 `praxis-mesh/`。
 
@@ -41,7 +41,7 @@ GitHub CI 的首个 job 使用完整 checkout 执行同一入口，随后运行�
 
 ## 项目整理原则
 
-- 公开源码包括 `src/agentos/`、`apps/web/`、测试、文档、可选兼容框架和独立 `llm_gateway/` 源码；不要因清理名称而删除成熟兼容接口。
+- 公开源码包括 `praxismesh/`、`apps/web/`、测试、文档、旧版可选框架 `legacy/AgentOS/` 和独立 `llm_gateway/` 源码；旧平台包／命令不再导出，但不因改名删除旧框架、网关或用户成果。
 - 不加入 live/candidate provider 配置、认证文件、模型权重、会话、账本、运行日志、业务数据、下载的第三方源码树、构建产物或本机环境。
 - `.gitignore` 只限制未来默认添加，不会移除已经跟踪的秘密。任何被忽略但已跟踪的文件仍需检查。
 - 保留所有未提交代码、用户成果与真实版权。不用 `git clean`、`reset --hard`、重新建仓或一键 `git add -A` 代替公开范围判断。

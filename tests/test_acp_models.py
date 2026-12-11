@@ -8,9 +8,9 @@ import sys
 
 import pytest
 
-from agentos.runtime.acp import ACPRuntime
-from agentos.runtime.process import RuntimeRequest
-from agentos.runtime.environments import WorktreeEnvironment
+from praxismesh.runtime.acp import ACPRuntime
+from praxismesh.runtime.process import RuntimeRequest
+from praxismesh.runtime.environments import WorktreeEnvironment
 
 
 @pytest.fixture(scope="module")

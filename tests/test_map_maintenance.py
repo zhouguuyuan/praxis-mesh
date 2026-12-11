@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from agentos.cli import main
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_interval_disabled_default_and_restart_consumes_same_queue(scope):
 
 def test_partial_scan_is_not_relabelled_complete(scope, monkeypatch):
     api, workspace, source = scope
-    from agentos import intelligence
+    from praxismesh import intelligence
     original = intelligence.analyze
     (source / "other.py").write_text("value = 2\n")
     monkeypatch.setattr(intelligence, "analyze", lambda root, previous=None: original(root, previous, limits=intelligence.Limits(max_files=1)))

@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 
 import uvicorn
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
-from agentos.server import create_app
-from agentos.runtime import register_runtime
-from agentos.runtime.terminal import TerminalRuntime
-from agentos.runtime.claude_code import ClaudeCodeRuntime
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from praxismesh.server import create_app
+from praxismesh.runtime import register_runtime
+from praxismesh.runtime.terminal import TerminalRuntime
+from praxismesh.runtime.claude_code import ClaudeCodeRuntime
 
 
 class BrowserAnalysisRuntime(ClaudeCodeRuntime):
@@ -43,7 +43,7 @@ def browser_terminal(home, *, terminal=False):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(prefix="agentos-browser-state-") as home, ExitStack() as resources:
+    with TemporaryDirectory(prefix="praxismesh-browser-state-") as home, ExitStack() as resources:
         Path(home, "browser_pty_fixture.py").write_text(
             'import sys\n'
             'print("PTY_READY", flush=True)\n'
@@ -57,8 +57,8 @@ if __name__ == "__main__":
         register_runtime("browser-pty", browser_terminal)
         register_runtime("browser-analysis-fixture", lambda home: BrowserAnalysisRuntime(home, executable=sys.executable))
         index = None
-        if os.environ.get("AGENTOS_TEST_CONTEXT_INDEX") == "1":
-            from agentos.vectors import QdrantMemoryIndex
+        if os.environ.get("PRAXISMESH_TEST_CONTEXT_INDEX") == "1":
+            from praxismesh.vectors import QdrantMemoryIndex
             class BrowserEncoder:
                 # 仅验证浏览器消费真实本地索引，不是 BGE 质量实验。
                 dimension = 2

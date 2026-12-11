@@ -6,8 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from agentos.organization_collaboration import OrganizationCollaboration
-from agentos.sdk import Platform
+from praxismesh.organization_collaboration import OrganizationCollaboration
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

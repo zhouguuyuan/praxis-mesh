@@ -1,8 +1,8 @@
 """CLI 显式跨职责请求与 SDK 回复读取同一持久记录，不调用模型。"""
 import json
 
-from agentos.cli import main
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.sdk import Platform
 
 
 def test_cli_request_result_and_explicit_source_identity(tmp_path, capsys):

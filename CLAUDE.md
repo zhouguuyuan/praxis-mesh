@@ -1,15 +1,16 @@
 # PraxisMesh development
 
-This checkout is the canonical PraxisMesh source repository. The `agentos` Python package, distribution name, legacy CLI and data paths remain compatibility interfaces. GitHub is the upstream; user installations, including `~/.claude/AgentOS`, are deployment instances, never source authorities.
+This checkout is the canonical PraxisMesh source repository. The platform distribution, Python package and CLI are named `praxismesh`; the former `agentos` platform command and Python import are removed, not aliases. Versioned persisted schema identifiers are not package names and remain stable. GitHub is the upstream; user installations, including `~/.claude/AgentOS`, are deployment instances, never source authorities.
 
 ## Scope and boundaries
 
-- `src/agentos/`: provider-neutral AgentOS 2 platform. Core requires only Python and SQLite.
-- `AgentOS/`: imported framework and opt-in legacy integrations. Do not make its governance a prerequisite for the platform.
+- `praxismesh/`: flat-layout, provider-neutral PraxisMesh Python package. Core requires only Python and SQLite. Use `python -m praxismesh` or the installed `praxismesh` command.
+- `scripts/praxismesh`: optional source-checkout convenience launcher, separate from the package.
+- `legacy/AgentOS/`: imported framework and opt-in legacy integrations. Do not make its governance a prerequisite for the platform or include it in the platform wheel.
 - `llm_gateway/`: independently installable gateway, with its own configuration producer and model pools.
 - SeatMux is an external integration, not vendored into this repository.
 - `apps/web/`: workbench source. API, CLI and MCP consume the same platform services.
-- New platform state belongs under `AGENTOS_DATA_HOME` (default `$XDG_DATA_HOME/agentos` or `~/.local/share/agentos`). Legacy `AGENTOS_HOME` and deployment state stay separate and in place.
+- New platform state belongs under `PRAXISMESH_DATA_HOME` (default `$XDG_DATA_HOME/praxismesh` or `~/.local/share/praxismesh`); project configuration is `.praxismesh.toml`. Legacy `AGENTOS_HOME`, old platform state and deployment state stay separate and in place. Do not move or import them automatically; an existing platform database can be selected explicitly with `--data-home`.
 
 ## Non-negotiable rules
 

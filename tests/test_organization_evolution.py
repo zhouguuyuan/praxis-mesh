@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from agentos.organization_evolution import OrganizationEvolution
-from agentos.sdk import Platform
+from praxismesh.organization_evolution import OrganizationEvolution
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture

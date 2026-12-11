@@ -81,6 +81,9 @@ test('有效执行向空缺职责请求，实际回复跨页面重载及继任�
     await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(reply.content);
     await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(reply.id);
     await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(specialist.id);
+    await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(`发送时职责：${target.id}`);
+    await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(`执行：${targetExecution.id}`);
+    await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(`任职：${targetLease.id}`);
 
     await connect(page,workspace.id);
     await panel.getByRole('button',{name:new RegExp(source.name)}).click();
@@ -105,6 +108,35 @@ test('有效执行向空缺职责请求，实际回复跨页面重载及继任�
     await expect(requests.getByRole('region',{name:'专业请求结果'})).toContainText(reply.content);
     expect((await read(page,`/roles/${target.id}/tasks`)).tasks).toHaveLength(1);
     expect((await read(page,`/tasks/${targetTask.id}/runs`)).runs).toEqual([]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('专业回复显示发送时职责，不随发送Agent后续切换而改变',async({page})=>{
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-message-identity-'));
+  try {
+    const {workspace,org,target,execution,lease,panel}=await setup(page,root);
+    const created=await post(page,`/executions/${execution.id}/requests`,{
+      token:lease.token,request_id:'historical-sender',target_role_id:target.id,
+      content:'核实这条有来源的专业意见',mode:'assistance',
+    });
+    const specialist=await post(page,`/organizations/${org.id}/agents`,{workspace_id:workspace.id,runtime:'manual'});
+    const appointment=await post(page,`/agents/${specialist.id}/appointments`,{role_id:target.id,ttl:300});
+    const senderExecution=await post(page,`/appointments/${appointment.id}/claim`,{
+      token:appointment.token,task_id:created.target_task_id,
+    },200);
+    await post(page,`/executions/${senderExecution.id}/reply`,{
+      token:appointment.token,message_id:created.message_id,content:'这条回复属于原专业职责',
+    });
+    const later=await post(page,`/organizations/${org.id}/roles`,{name:'发送者后来的职责'});
+    await post(page,`/agents/${specialist.id}/switch`,{role_id:later.id,ttl:300},200);
+    await panel.getByText('跨职责请求与实际回复',{exact:true}).click();
+    const requests=panel.getByRole('region',{name:'跨职责专业请求'});
+    await requests.getByText(`查看请求 ${created.request_id}`,{exact:true}).click();
+    const result=requests.getByRole('region',{name:'专业请求结果'});
+    await expect(result).toContainText(`发送时职责：${target.id}`);
+    await expect(result).toContainText(`执行：${senderExecution.id}`);
+    await expect(result).toContainText(`任职：${appointment.id}`);
+    await expect(result).not.toContainText(`发送时职责：${later.id}`);
   } finally {await rm(root,{recursive:true,force:true});}
 });
 

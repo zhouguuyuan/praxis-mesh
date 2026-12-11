@@ -3,9 +3,9 @@ import json
 
 import pytest
 
-from agentos.cli import main
-from agentos.context import ContextEngine
-from agentos.sdk import Platform
+from praxismesh.cli import main
+from praxismesh.context import ContextEngine
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -136,7 +136,7 @@ def test_recycle_without_automation_does_not_create_extension_tables(scope):
 
 
 def test_recycle_hook_failure_rolls_back_cache_state_and_jobs(scope):
-    from agentos.workspaces import WorkspaceManager
+    from praxismesh.workspaces import WorkspaceManager
     api, workspace, _ = scope
     job = api.schedule_map(workspace.id, enabled=True)
     api.workspaces.set_status(workspace.id, "idle")

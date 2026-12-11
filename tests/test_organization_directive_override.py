@@ -1,7 +1,7 @@
 """替代关系必须指向有效指令且保留原历史，不能靠换指针伪造连续性。"""
 import pytest
 
-from agentos.sdk import Platform
+from praxismesh.sdk import Platform
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_repeated_revoke_is_idempotent_and_new_context_loads_actual_successor(or
 def test_http_invalid_successor_is_rejected_without_losing_old_constraint(organization):
     pytest.importorskip('fastapi')
     from fastapi.testclient import TestClient
-    from agentos.server import create_app
+    from praxismesh.server import create_app
 
     platform, service, workspace, org, role = organization
     previous = directive(service, workspace, org, role, 'HTTP旧约束')

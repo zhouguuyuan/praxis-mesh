@@ -1,13 +1,13 @@
 # MCP：固定作用域的本机 stdio 适配
 
-`agentos.mcp_server` 使用官方 `modelcontextprotocol/python-sdk` 的 FastMCP，不手写 JSON-RPC，也不维护另一套 Workspace、Task、Run、Events 或 Memory。实际测试版本为 `mcp==1.30.0`，可选依赖范围为 `mcp>=1.30,<2`；Core 不依赖 MCP。
+`praxismesh.mcp_server` 使用官方 `modelcontextprotocol/python-sdk` 的 FastMCP，不手写 JSON-RPC，也不维护另一套 Workspace、Task、Run、Events 或 Memory。实际测试版本为 `mcp==1.30.0`，可选依赖范围为 `mcp>=1.30,<2`；Core 不依赖 MCP。
 
 ## 启动
 
 安装项目的 `mcp` extra 后，可以运行：
 
 ```bash
-python -m agentos.mcp_server \
+python -m praxismesh.mcp_server \
   --data-home /path/to/platform-state \
   --workspace-id wsp_SELECTED \
   --task-id task_SELECTED
@@ -18,8 +18,8 @@ python -m agentos.mcp_server \
 SDK 接入可以直接消费 ID，而不要求用户手抄：
 
 ```python
-from agentos.sdk import Platform
-from agentos.mcp_server import create_server
+from praxismesh.sdk import Platform
+from praxismesh.mcp_server import create_server
 
 with Platform() as platform:
     workspace = platform.workspaces.attach("/path/to/project")
@@ -52,13 +52,13 @@ server.run(transport="stdio")
 可信宿主也可使用与 `serve` 一致的参数：
 
 ```bash
-agentos --data-home /path/to/platform-state mcp \
+praxismesh --data-home /path/to/platform-state mcp \
   --workspace-id wsp_SELECTED \
   --context-model /path/to/trusted-bge-m3-onnx \
   --context-index /path/to/local-qdrant-index
 ```
 
-`python -m agentos.mcp_server` 同样支持这两个参数。须显式安装 `mcp,vectors,embeddings-onnx` extras，模型结构见 [Context 配置](CONTEXT.md)；两个参数必须同时提供，缺参、非法模型目录或不可用依赖在创建服务前明确失败，不自动下载或回退到其他模型。省略两者不加载可选模型依赖，仍仅用 FTS5。CLI 是唯一索引资源 owner，关闭 stdio 或启动／运行异常时释放索引；stdout 仍仅用于 MCP 协议。
+`python -m praxismesh.mcp_server` 同样支持这两个参数。须显式安装 `mcp,vectors,embeddings-onnx` extras，模型结构见 [Context 配置](CONTEXT.md)；两个参数必须同时提供，缺参、非法模型目录或不可用依赖在创建服务前明确失败，不自动下载或回退到其他模型。省略两者不加载可选模型依赖，仍仅用 FTS5。CLI 是唯一索引资源 owner，关闭 stdio 或启动／运行异常时释放索引；stdout 仍仅用于 MCP 协议。
 
 使用既有 SDK `.index` 或 API 显式索引选定记录作为数据 producer；MCP 不增加记忆写入工具。Qdrant 本地目录由单进程独占，不能同时交给运行中的 API 与另一个 MCP 进程；应先正常停止原宿主再切换使用，锁冲突保持失败，不复制数据、另起网络服务或绕过锁。此 CLI 配置连接四级 Context，不代表组织五层检索配置。
 
@@ -83,7 +83,7 @@ agentos --data-home /path/to/platform-state mcp \
 宿主既选择 Task、显式启用执行，又提供非空 `routing_bindings` 时，才额外注册 `task_run_adaptive(features)`。它在线程内调用同一 `Platform.run_adaptive()` **一次**，不维护模型池、调度状态或重试循环。`capabilities_get.adaptive_execution_enabled` 报告实际注册状态。
 
 ```python
-from agentos.orchestration import RuntimeBinding
+from praxismesh.orchestration import RuntimeBinding
 
 server = create_server(
     home, workspace_id=workspace.id, task_id=task.id,
@@ -102,11 +102,11 @@ server = create_server(
 ```
 
 ```bash
-agentos mcp --data-home /path/to/platform-state \
+praxismesh mcp --data-home /path/to/platform-state \
   --workspace-id wsp_SELECTED --task-id task_SELECTED \
   --routing-bindings /path/to/bindings.json --enable-execution
 # 如已有公开元数据快照，再显式添加 --routing-profiles /path/to/profiles.json。
-# python -m agentos.mcp_server 接受同样的参数。
+# python -m praxismesh.mcp_server 接受同样的参数。
 ```
 
 `profiles` 文件是 [公开 ModelProfile](ORCHESTRATION.md) 对象数组，提供后保持目录顺序；没有目录时保留未知，不把未知价格当零。每个宿主文件最多 1 MiB，启动时只读并固定快照；提供文件本身**不启用执行**。JSON bindings 只接受 `sub/super`，其 `options` 只允许 `timeout / access / config / gateway_url / agent / account`；后四项是宿主明确选择的既有集成参数，不导入其配置到源码、不复制凭证或重建模型池。不接受 executable、agent_command、callable 或升级批准。
