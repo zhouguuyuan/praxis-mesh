@@ -89,8 +89,42 @@ jobs:
       - if: always()
         run: free -h && uptime
 
-  intelligence-and-plugins:
+  organization-core:
     needs: runtime-and-services
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: lscpu && free -h && uptime && df -h .
+      - run: python -m pip install -e '.[dev,api,mcp]'
+      - name: Check role ownership, appointment competition and queue availability
+        run: python -m pytest tests/test_organization.py tests/test_organization_concurrency.py tests/test_organization_queue_availability.py -q
+      - name: Check lifecycle, human recovery and native process ownership
+        run: python -m pytest tests/test_organization_lifecycle.py tests/test_organization_human_recovery.py tests/test_organization_runtime.py -q
+      - name: Check message isolation and cancellation cleanup
+        run: python -m pytest tests/test_organization_message_scope.py tests/test_organization_message_scope_api.py tests/test_organization_cancellation.py -q
+      - name: Check intent routing and deterministic human directives
+        run: python -m pytest tests/test_organization_routing.py tests/test_organization_directive_targets.py tests/test_organization_directive_targets_api.py -q
+      - name: Check role evolution, inherited clauses and effective seat capacity
+        run: python -m pytest tests/test_organization_evolution.py tests/test_organization_directive_evolution.py tests/test_organization_resize.py -q
+      - name: Check durable cross-role requests through SDK, HTTP and MCP
+        run: python -m pytest tests/test_organization_collaboration.py tests/test_organization_collaboration_api.py tests/test_organization_collaboration_mcp.py -q
+      - name: Check explicit role files and stale file publication fencing
+        run: python -m pytest tests/test_organization_role_files.py tests/test_organization_role_files_cli.py tests/test_organization_file_fencing.py -q
+      - name: Check memory retrieval and observed usage attribution
+        run: python -m pytest tests/test_organization_retrieval.py tests/test_organization_retrieval_api.py tests/test_organization_usage.py -q
+      - name: Check organization CLI, HTTP and fixed-role MCP contracts
+        run: python -m pytest tests/test_organization_cli.py tests/test_organization_api.py tests/test_organization_mcp.py -q
+      - name: Check synchronous program fencing and interrupted resource recovery
+        run: python -m pytest tests/test_organization_program.py tests/test_organization_recovery_safety.py tests/test_runtime_owner.py -q
+      - if: always()
+        run: free -h && uptime
+
+  intelligence-and-plugins:
+    needs: organization-core
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
