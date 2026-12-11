@@ -28,6 +28,29 @@ def _name(value):
     return isinstance(value, str) and 0 < len(value) <= 256 and not any(ord(c) < 32 or ord(c) == 127 for c in value)
 
 
+def _members(source, canonical, catalog):
+    mapping = source.get('model_pools')
+    if isinstance(mapping, dict) and canonical in mapping:
+        return mapping[canonical], 'target_ids'
+    aliases = source.get('aliases')
+    rows = aliases.get(canonical) if isinstance(aliases, dict) else None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+        _failure(502, 'Super/Sub 模型池未就绪；请先在网关配置执行目标。')
+    members = []
+    for row in rows:
+        if not isinstance(row, dict) or not all(_name(row.get(key)) for key in ('provider', 'model')):
+            _failure(502, '网关兼容模型池格式不兼容；请检查网关版本。')
+        # 历史 HTTP 池没有执行目标 ID，以带来源前缀的界面 ID 保留原有成员。
+        target_id = f"legacy:{row['provider']}/{row['model']}"
+        if not _name(target_id):
+            _failure(502, '网关兼容模型池名称过长；请检查配置。')
+        if not any(target['id'] == target_id for target in catalog):
+            catalog.append({'id': target_id, 'provider': row['provider'], 'model': row['model'],
+                            'agent': None, 'channel': 'gateway', 'capabilities': [], 'legacy': True})
+        members.append(target_id)
+    return members, 'provider_models'
+
+
 def _project(data, url):
     candidate, running = data.get('candidate'), data.get('running')
     if not isinstance(candidate, dict) or not isinstance(running, dict):
@@ -46,21 +69,20 @@ def _project(data, url):
                         for key in ('id', 'model', 'provider', 'agent')}
                        | {'channel': target.get('channel') if target.get('channel') in {'gateway', 'seatmux', 'claude-official'} else None,
                           'capabilities': [value for value in ('native_session', 'native_task') if isinstance(target.get('capabilities'), list) and value in target['capabilities']]})
-    ids = {target['id'] for target in catalog}
     pools = []
     for role, canonical in _POOLS.items():
         snapshots = []
+        target_format = 'target_ids'
         for source in (running, candidate):
-            mapping = source.get('model_pools')
-            members = mapping.get(canonical) if isinstance(mapping, dict) else None
+            members, target_format = _members(source, canonical, catalog)
             if (not isinstance(members, list) or not members or len(members) > 200
                     or any(not _name(item) for item in members) or len(set(members)) != len(members)):
                 _failure(502, 'Super/Sub 模型池未就绪；请先在网关配置执行目标。')
             snapshots.append(members)
-        if any(member not in ids for member in snapshots[1]):
+        if any(member not in {target['id'] for target in catalog} for member in snapshots[1]):
             _failure(502, '候选池引用了不存在的执行目标；请先修复网关候选。')
         pools.append({'id': role, 'label': role.capitalize() if role == 'super' else 'Sub',
-                      'running': snapshots[0], 'candidate': snapshots[1]})
+                      'running': snapshots[0], 'candidate': snapshots[1], 'target_format': target_format})
     return {'schema': SCHEMA, 'configured': True, 'available': True, 'url': url,
             'revision': revision, 'catalog': catalog, 'pools': pools,
             'pending_changes': any(pool['running'] != pool['candidate'] for pool in pools),
@@ -111,7 +133,19 @@ def replace_pool(url: str | None, *, pool: str, targets: list[str], revision: st
     if pool == 'sub' and any(target['id'] in targets and 'native_session' in target['capabilities'] and 'native_task' not in target['capabilities']
                              for target in current['catalog']):
         _failure(422, '原生会话目标仅用于 Super，不能作为 Sub 无头执行目标。')
-    body = json.dumps({'pool': _POOLS[pool], 'targets': targets, 'revision': revision}).encode()
+    selected = [next(item for item in current['catalog'] if item['id'] == target) for target in targets]
+    target_format = next(item['target_format'] for item in current['pools'] if item['id'] == pool)
+    if target_format == 'provider_models':
+        if any(item['provider'] is None for item in selected):
+            _failure(422, '当前兼容 HTTP 池只能添加 HTTP 目标；原生目标需使用网关统一执行池。')
+        outgoing = [{'provider': item['provider'], 'model': item['model']} for item in selected]
+        if len({(item['provider'], item['model']) for item in outgoing}) != len(outgoing):
+            _failure(422, '兼容池不能重复添加同一个 Provider/Model。')
+    else:
+        if any(item.get('legacy') for item in selected):
+            _failure(422, '此成员尚未登记为统一执行目标，请在网关登记后添加。')
+        outgoing = targets
+    body = json.dumps({'pool': _POOLS[pool], 'targets': outgoing, 'revision': revision}).encode()
     request = Request(base + '/admin/model-config/pools', data=body, method='PUT',
                       headers={'Content-Type': 'application/json', 'Accept': 'application/json',
                                'Origin': base, 'User-Agent': 'local-candidate-client'})

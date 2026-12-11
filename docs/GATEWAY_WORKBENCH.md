@@ -17,6 +17,8 @@ praxismesh serve --port 8766 --gateway-url http://127.0.0.1:8000 --open-browser
 
 池至少保留一个成员，这是网关 producer 的既有约束。仅具备 `native_session` 的目标只用于 Super；同时具备 `native_task` 的原生目标也可加入 Sub。界面据网关公开能力过滤，不从模型名猜接入方式。目标认证、Provider 登记及原生会话启动仍由网关负责，本页面不收凭据，也不冒充这些能力已经通过验证。
 
+既有实例可以是混合形态：Sub 使用统一 `model_pools`，Super 仍使用 HTTP `model_aliases`。工作台保留真实成员与格式：兼容 HTTP 池按 Provider/Model 保存，只提供 HTTP 成员；统一池按执行目标 ID 保存，不把历史显示 ID 当作已登记目标，也不自动迁移配置。
+
 发生版本冲突时，刷新配置后检查草稿再保存；页面保留尚未保存的成员编辑，不自动重放写请求。请求超时或响应不兼容时，刷新确认候选实际状态，不能由一次失败响应推断服务端未落盘。
 
 ## 数据与状态

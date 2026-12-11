@@ -58,7 +58,8 @@ test('真实票据登录后一次接入即识别模块，旧部署和安装环�
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
-test('Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷新恢复',async({page},testInfo)=>{
+for(const legacySuper of [false,true]) {
+test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷新恢复（${legacySuper?'兼容 HTTP 池':'统一执行池'}）`,async({page},testInfo)=>{
   let revision='a'.repeat(64);
   let conflict=true;
   const writes:Array<{pool:string;targets:string[];revision:string}>=[];
@@ -68,7 +69,8 @@ test('Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
     {id:'third',model:'Third model',provider:'other-channel',agent:'claude_code'},
     {id:'official',model:'Official session',provider:null,agent:'claude_code',channel:'claude-official',capabilities:['native_session']},
     {id:'official-task',model:'Official task',provider:null,agent:'claude_code',channel:'claude-official',capabilities:['native_session','native_task']},
-  ],pools:[{id:'super',label:'Super',running:['first'],candidate:['first']},{id:'sub',label:'Sub',running:['first','second'],candidate:['first','second']}],pending_changes:false,published:false};
+    {id:'legacy:channel/historical',model:'Historical HTTP',provider:'channel',agent:null,legacy:true},
+  ],pools:[{id:'super',label:'Super',running:['first'],candidate:['first'],target_format:legacySuper?'provider_models':'target_ids'},{id:'sub',label:'Sub',running:['first','second'],candidate:['first','second']}],pending_changes:false,published:false};
   await page.route('**/api/gateway',route=>route.fulfill({json:{schema:'praxismesh.gateway-view/1',configured:true,url:'http://127.0.0.1:8000',sampled_at:1,status:'online',health:{status:'ok',error:null,active:[],recent:[],usage:[]},models:{status:'ok',error:null,providers:[],pools:[]},quota:{status:'ok',error:null,providers:[]}}}));
   await page.route('**/api/gateway/pools',async route=>{
     if(route.request().method()==='PUT') {
@@ -88,7 +90,8 @@ test('Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
   const sub=page.getByRole('region',{name:'Sub 模型池',exact:true});
   await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="official"]')).toHaveCount(0);
   await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="official-task"]')).toHaveCount(1);
-  await expect(page.getByRole('region',{name:'Super 模型池'}).getByLabel('添加到 Super',{exact:true}).locator('option[value="official"]')).toHaveCount(1);
+  await expect(page.getByRole('region',{name:'Super 模型池'}).getByLabel('添加到 Super',{exact:true}).locator('option[value="official"]')).toHaveCount(legacySuper?0:1);
+  await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="legacy:channel/historical"]')).toHaveCount(0);
   await sub.getByLabel('添加到 Sub',{exact:true}).selectOption('third');
   await sub.getByRole('button',{name:'添加成员',exact:true}).click();
   await sub.getByRole('button',{name:'上移 third',exact:true}).click();
@@ -110,6 +113,8 @@ test('Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
   await sub.scrollIntoViewIfNeeded();
   await page.screenshot({path:testInfo.outputPath('gateway-pools-phone.png')});
 });
+
+}
 
 test('真实项目扫描结果的桌面与手机阅读验收',async({page},testInfo)=>{
   test.skip(!process.env.PRAXISMESH_REVIEW_MAP,'仅在本机明确提供真实只读扫描结果时运行');

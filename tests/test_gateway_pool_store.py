@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from praxismesh.server import create_app
 
 
-def test_platform_pool_edit_persists_only_real_gateway_candidate(tmp_path, monkeypatch):
+@pytest.mark.parametrize('legacy_super', [False, True])
+def test_platform_pool_edit_persists_only_real_gateway_candidate(tmp_path, monkeypatch, legacy_super):
     # 独立网关是可选安装；CI 为本项明确安装，不从用户运行根导入配置。
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'llm_gateway'))
     yaml = pytest.importorskip('yaml')
@@ -31,6 +32,9 @@ def test_platform_pool_edit_persists_only_real_gateway_candidate(tmp_path, monke
                               'second': target | {'model': 'second-model'}},
         'model_pools': {'agentos-superior': ['first'], 'agentos-subordinate': ['first', 'second']},
     }
+    if legacy_super:
+        del config['model_pools']['agentos-superior']
+        config['model_aliases'] = {'agentos-superior': ['fixture/first-model', 'fixture/second-model']}
     (tmp_path / 'absent.env').write_text('', encoding='utf-8')
     source.write_text(yaml.safe_dump(config), encoding='utf-8')
     original = source.read_bytes()
@@ -69,6 +73,24 @@ def test_platform_pool_edit_persists_only_real_gateway_candidate(tmp_path, monke
             })
             assert conflict.status_code == 409
             assert candidate.read_bytes() == saved
+            if legacy_super:
+                super_pool = result['pools'][0]
+                assert super_pool['target_format'] == 'provider_models'
+                legacy_id = super_pool['candidate'][1]
+                rejected = client.put('/api/gateway/pools', json={
+                    'pool': 'sub', 'targets': [legacy_id], 'revision': result['revision'],
+                })
+                assert rejected.status_code == 422
+                assert candidate.read_bytes() == saved
+                response = client.put('/api/gateway/pools', json={
+                    'pool': 'super', 'targets': [legacy_id], 'revision': result['revision'],
+                })
+                assert response.status_code == 200, response.text
+                loaded = GatewayConfig.load(candidate)
+                assert loaded.aliases['agentos-superior'].targets == (('fixture', 'second-model'),)
+                assert 'agentos-superior' not in loaded.model_pools
+                assert cfg.aliases['agentos-superior'].targets == (('fixture', 'first-model'), ('fixture', 'second-model'))
+                assert source.read_bytes() == original
     finally:
         server.should_exit = True
         worker.join(timeout=5)
