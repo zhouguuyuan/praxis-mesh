@@ -8,7 +8,7 @@
 
 GitHub 源码仓库为 [**`zhouguuyuan/praxis-mesh`**](https://github.com/zhouguuyuan/praxis-mesh)，自有源码采用 [MIT License](LICENSE)。第三方组件保留各自许可，见 [第三方声明](THIRD_PARTY_NOTICES.md)。公开前检查与实际发布边界见 [公开仓准备](docs/PUBLISHING.md)。
 
-产品现名 **PraxisMesh**。这是一次 breaking change：真实发行包名为 `praxismesh`，Python 导入为 `praxismesh`，CLI 与 `python -m` 入口只保留 `praxismesh`；新平台不提供 `agentos` 别名或薄兼容层。新平台环境变量使用 `PRAXISMESH_*`，默认状态位于 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置文件为 `.praxismesh.toml`；旧数据和配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，`legacy/AgentOS/` 是保留原名及自身接口的 legacy/opt-in 旧框架，不是新 Core 的前置；旧生产安装 `~/.claude/AgentOS` 保持不动。名称不代表已完成公开发布、商标或包索引清权。
+产品现名 **PraxisMesh**。这是一次 breaking change：真实发行包名为 `praxismesh`，Python 导入为 `praxismesh`，CLI 与 `python -m` 入口只保留 `praxismesh`；新平台不提供 `agentos` 别名或薄兼容层。新平台环境变量使用 `PRAXISMESH_*`，默认状态位于 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置文件为 `.praxismesh.toml`；旧数据和配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，旧框架及其专属部署、治理技能和测试源码已直接删除，不再保留并行的旧架构；旧生产安装 `~/.claude/AgentOS` 保持不动。名称不代表已完成公开发布、商标或包索引清权。
 
 **当前是开发版，不是完整 P0–P7 验收或生产迁移完成证明。** 已实现全局 Workspace、统一 Task/Run/Events、公开 Runtime 注册、自适应显式派工、周期地图／安全回收、可选 JS/TS AST 与本地向量检索、受限插件进程及双向终端工作台。真实模型／Embedding 表现、跨 Provider 成本收益、生产兼容和公开发布仍须分别验收。
 
@@ -17,7 +17,6 @@ GitHub 源码仓库为 [**`zhouguuyuan/praxis-mesh`**](https://github.com/zhougu
 ```text
 PraxisMesh/
 ├── praxismesh/        # 当前平台 Python 包，不再套 src/
-├── legacy/AgentOS/    # 显式隔离的旧框架（可选，不进入新平台 wheel）
 ├── llm_gateway/       # 独立网关
 ├── apps/              # 工作台等应用
 ├── tests/
@@ -26,7 +25,22 @@ PraxisMesh/
 └── pyproject.toml
 ```
 
-常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。旧框架的显式用法见 [legacy/README.md](legacy/README.md)。
+常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。独立网关保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
+
+## Agent 一条命令部署
+
+拿到源码后，Agent 或人都可以运行：
+
+```bash
+# 平台和工作台；不改客户端配置
+python3 scripts/bootstrap.py
+# 同时部署配套网关包、Claude Code skill 和受支持 hooks
+python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
+```
+
+它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认不改客户端；显式 `--client` 才向选定目录安全合并接入，不覆盖已有权限或无关 hooks。不会接管已有服务或调用真实模型，网关安装也不等于已配置或启用 Provider。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+
+Agent 的发现入口是 [AGENTS.md](AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](docs/AGENT_DEPLOYMENT.md)。
 
 ## 快速开始
 
@@ -117,7 +131,7 @@ praxismesh run task_ID --runtime claude-code --environment worktree --worktree-p
 ```bash
 python -m pip install './praxismesh-2.0.0a1-py3-none-any.whl[api]'
 praxismesh serve --port 8766
-# 浏览器打开 http://127.0.0.1:8766，将本机终端显示的 Bearer token 输入工作台
+# 浏览器打开 http://127.0.0.1:8766，从终端提示的私有 token 文件读取后输入工作台
 # token 只交给本机工作台，不放 URL、日志或仓库
 ```
 

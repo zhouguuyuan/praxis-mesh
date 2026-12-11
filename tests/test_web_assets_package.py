@@ -17,6 +17,9 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
     assets = package / "_web" / "assets" / "nested"
     assets.mkdir(parents=True)
     (package / "__init__.py").write_text('"""打包数据测试夹具，不是运行实现。"""\n')
+    (package / "_client").mkdir()
+    skill = (source / "praxismesh" / "_client" / "SKILL.md").read_bytes()
+    (package / "_client" / "SKILL.md").write_bytes(skill)
     (package / "_web" / "index.html").write_text("<!doctype html><div>asset fixture</div>")
     (assets / "chunk.js").write_text("export const fixture=1;")
     (assets.parent / "third-party-licenses.txt").write_text("Synthetic license fixture.")
@@ -26,6 +29,7 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
         "benchmarks/runner.py", "benchmarks/summarize.py", "benchmarks/README.md",
         "tests/test_benchmark_runner.py", "tests/test_benchmark_metrics.py",
         "tools/check_public_source.py", "tests/test_public_source.py", "docs/PUBLISHING.md",
+        "scripts/bootstrap.py", "AGENTS.md", "docs/AGENT_DEPLOYMENT.md", "docs/CLIENT_INTEGRATION.md",
     )
     for relative in benchmark_files:
         target = project / relative
@@ -39,6 +43,7 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
     wheel = next((project / "dist").glob("*.whl"))
     sdist = next((project / "dist").glob("*.tar.gz"))
     with zipfile.ZipFile(wheel) as archive:
+        assert archive.read("praxismesh/_client/SKILL.md") == skill
         assert archive.read("praxismesh/_web/index.html").startswith(b"<!doctype html>")
         assert archive.read("praxismesh/_web/assets/nested/chunk.js") == b"export const fixture=1;"
         assert archive.read("praxismesh/_web/assets/third-party-licenses.txt") == b"Synthetic license fixture."
@@ -52,6 +57,7 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
         assert "PraxisMesh contributors (formerly AgentOS)" in license_text
     with tarfile.open(sdist) as archive:
         names = archive.getnames()
+        assert any(name.endswith("/praxismesh/_client/SKILL.md") for name in names)
         for relative in ("index.html", "assets/nested/chunk.js", "assets/third-party-licenses.txt"):
             assert any(name.endswith("/praxismesh/_web/" + relative) for name in names)
         root = names[0].split("/", 1)[0]

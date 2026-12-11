@@ -5,6 +5,8 @@ include benchmarks/README.md
 include tests/test_benchmark_runner.py
 include tests/test_benchmark_metrics.py
 include scripts/praxismesh
+include scripts/bootstrap.py
+include AGENTS.md
 include CLAUDE.md
 include PHILOSOPHY.md
 include CONTRIBUTING.md

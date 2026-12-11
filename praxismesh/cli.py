@@ -31,6 +31,8 @@ def parser():
     commands.add_parser("runtimes")
     from .git_cli import configure as configure_git
     configure_git(commands)
+    from .client_install import configure as configure_integration
+    configure_integration(commands)
     hook = commands.add_parser("hook", help="可选 SessionStart 接入；不安装或修改用户 Hook 配置")
     hook.add_argument("--client", choices=["generic", "claude-code"], default="generic")
     ws = commands.add_parser("workspace").add_subparsers(dest="action", required=True)
@@ -232,6 +234,7 @@ def parser():
     mcp.add_argument("--context-index", type=Path, help="已有本地 Qdrant 索引目录；不自动索引记忆")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8766)
+    serve.add_argument("--token-file", type=Path, help="读取或创建当前用户的 0600 Bearer 文件；不向日志输出 token")
     serve.add_argument("--allow-origin", action="append", default=[], help="显式允许的本地开发前端 Origin")
     serve.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
     serve.add_argument("--context-index", type=Path, help="本地 Qdrant 索引目录；仅显式选择的记忆会被索引")
@@ -510,6 +513,13 @@ def dispatch(args, platform):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == "integration":
+            from .client_install import manage
+            from .core.store import data_home
+            result = manage(args.action, client=args.client, client_home=args.client_home,
+                            scope=args.scope, data_home=data_home(args.data_home), apply=args.apply)
+            output(result)
+            return 2 if result["status"] == "conflict" else 0
         if args.command == "mcp":
             from .mcp_server import main as mcp_main
             arguments = ["--workspace-id", args.workspace_id]
@@ -538,8 +548,16 @@ def main(argv=None):
                 raise ValueError("Web API 需要可选依赖：pip install 'praxismesh[api]' 或源码 pip install -e '.[api]'") from exc
             from .context_host import open_context_index
             with open_context_index(model_path=args.context_model, index_path=args.context_index) as index:
-                app = create_app(home=args.data_home, allowed_origins=tuple(args.allow_origin), context_index=index)
-                print(f"本地 API http://127.0.0.1:{args.port}；Bearer token（仅本机使用）：{app.state.access_token}", file=sys.stderr)
+                from .core.store import data_home
+                from .serve_credentials import load_or_create_token
+                token_file = args.token_file
+                if token_file is None:
+                    home = data_home(args.data_home)
+                    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    token_file = home / "api-token"
+                app = create_app(home=args.data_home, allowed_origins=tuple(args.allow_origin), context_index=index,
+                                 token=load_or_create_token(token_file))
+                print(f"本地 API http://127.0.0.1:{args.port}；Bearer 文件：{token_file}", file=sys.stderr)
                 uvicorn.run(app, host="127.0.0.1", port=args.port, ws_max_size=65536)
             return 0
         with Platform(args.data_home) as platform:

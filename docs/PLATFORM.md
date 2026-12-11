@@ -1,6 +1,6 @@
 # 平台核心与实施边界
 
-新平台正式名称为 **PraxisMesh**，发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动；`legacy/AgentOS/` 仅是保留原名及自身接口的 legacy/opt-in 旧框架，不是新 Core 的前置。旧生产安装 `~/.claude/AgentOS` 不在本平台源码迁移范围内。
+新平台正式名称为 **PraxisMesh**，发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动；旧框架及其专属部署、治理技能和测试源码已删除，不再保留并行的旧架构。旧生产安装 `~/.claude/AgentOS` 不在本平台源码迁移范围内。
 
 ## 单一运行链路
 
@@ -43,7 +43,7 @@ Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护
 
 | 阶段 | 可运行交付 | 未验收或尚未实现 |
 |---|---|---|
-| P0 | 旧源码独立保留、生产实例不变、关键链路与终态缺陷定位 | 三工程逐文件全面审查未完成；未删除旧生产治理 |
+| P0 | 旧框架源码及专属入口已删除，源码清理不改生产实例 | 三工程逐文件全面审查未完成；未删除旧生产治理 |
 | P1 | 六抽象契约、SQLite Workspace/Task/Run/Context/Events、CLI/SDK/API、公开 RuntimeRegistry、显式孤儿状态认领 | 可选扩展而非本轮承诺：跨服务附着及原持有者退出后的旧 PTY 保活未实现；不与已验收的服务内 WebSocket 重连／偏移回放混同 |
 | P2 | 有界地图、增量、Python AST、可选 JS/TS Tree-sitter、周期维护、模型语义契约 | 其他语言 AST、真实 Sub/Super 理解与成本收益待验收 |
 | P3 | 原生 Runtime、ACP 模型协商及 Worktree、PTY、自适应显式绑定到真实 Run/program；显式 OpenSSH 配置及本机 loopback 实传／主机密钥拒绝 | 真实各 Provider 连接、成本对照、异机 SSH／容器实机仍未验收；本机 Docker socket 权限拒绝，未绕过 |
@@ -56,4 +56,4 @@ Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护
 
 ## 迁移与回退
 
-新开发目录与旧部署实例分离，不自动修改用户全局 settings、Hook、Provider 配置、运行服务或资金授权。开发版新状态使用 `PRAXISMESH_DATA_HOME`，默认目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，不用旧 `AGENTOS_HOME`，项目配置使用 `.praxismesh.toml`。新平台不提供 `agentos` 兼容入口；卸下 `praxismesh` 开发版入口或停止新服务即可回到旧系统，旧实例数据无需回滚。旧框架部署仍由原部署生产者负责，参见 MIGRATION 文档。
+新开发目录与旧部署实例分离，不自动修改用户全局 settings、Hook、Provider 配置、运行服务或资金授权。开发版新状态使用 `PRAXISMESH_DATA_HOME`，默认目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，不用旧 `AGENTOS_HOME`，项目配置使用 `.praxismesh.toml`。新平台不提供 `agentos` 兼容入口；卸下 `praxismesh` 开发版入口或停止新服务即可回到旧系统，旧实例数据无需回滚。本仓不再提供旧框架部署入口；已有实例的退役需独立授权和保留数据，参见 MIGRATION 文档。

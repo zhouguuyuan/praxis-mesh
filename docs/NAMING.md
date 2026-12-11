@@ -16,7 +16,7 @@
 ## 当前工程选择
 
 - 用户于 2026-12-10 明确项目现名为 **PraxisMesh**；这取代此前沿用 `AgentOS` 产品名的工程选择。上文保留旧名称的有界检索事实，不把它当作 PraxisMesh 的名称或商标清权。
-- 用户于 2026-12-11 明确选择正式改名并移除旧平台接口：Python distribution、import package 与唯一 CLI 均为 `praxismesh`，不提供 `agentos` 别名。项目配置为 `.praxismesh.toml`，数据根由 `PRAXISMESH_DATA_HOME` 或默认 XDG 路径下的 `praxismesh/` 选择；旧配置、数据和生产安装不自动搬迁。旧版可选框架 `legacy/AgentOS/` 与网关保留自身独立契约，已版本化的持久 schema 标识不因包改名而重写。
+- 用户于 2026-12-11 明确选择正式改名并移除旧平台接口：Python distribution、import package 与唯一 CLI 均为 `praxismesh`，不提供 `agentos` 别名。项目配置为 `.praxismesh.toml`，数据根由 `PRAXISMESH_DATA_HOME` 或默认 XDG 路径下的 `praxismesh/` 选择；旧配置、数据和生产安装不自动搬迁。同日用户进一步要求直接删除旧架构：旧框架源码及其专属入口已移除，独立网关仍保留自己的契约；已版本化的持久 schema 标识不因删除旧源码而重写。
 - 与其他同名 CLI 同机安装时优先使用隔离虚拟环境或 pipx；同名 import 不能在一个环境里通过安装顺序可靠区分。
 - GitHub 目标仓库统一为 [`zhouguuyuan/praxis-mesh`](https://github.com/zhouguuyuan/praxis-mesh)，本地 `origin` 已同步到 `git@github.com:zhouguuyuan/praxis-mesh.git`。旧远端 `zhouguuyuan/AgentOS` 不再作为目标名称；当前活跃 checkout 的目录名不强行移动，以免破坏其他会话和开发工具的工作路径。
 - 2026-12-10 初次查询时旧仓库不可解析、目标新仓返回 `404`；随后经维护者明确授权，GitHub 实际成功创建公开仓 [`zhouguuyuan/praxis-mesh`](https://github.com/zhouguuyuan/praxis-mesh)。这是创建已选定的新名称，不冒充已对不可访问旧仓库完成远端更名。准备与发布边界见 [公开仓准备](PUBLISHING.md)；提交上传、可访问性及 CI 仍须分别核实。

@@ -21,9 +21,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-# 用户级 AgentOS 宿主是**生产**网关：代码、配置、账本都在 ~/.claude/AgentOS 下，
-# 与其它 AgentOS 基础设施同一个根。业务源仓只做开发与验收，不再是服务运行目录。
-NEW_GATEWAY_DIR = os.path.expanduser("~/.claude/AgentOS/llm_gateway")
+# 网关作为独立组件随平台部署；开发仓不直接承担生产配置或账本。
+_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", "~/.local/share")).expanduser()
+NEW_GATEWAY_DIR = str(Path(os.environ.get(
+    "PRAXISMESH_GATEWAY_HOME", str(_DATA_HOME / "praxismesh" / "gateway"),
+)).expanduser().absolute())
 OLD_GATEWAY_DIR = os.path.expanduser(os.environ.get(
     "GW_LEGACY_HOME", "~/.local/share/llm-gateway-legacy"))
 
@@ -395,7 +397,7 @@ def print_status() -> int:
     print(f"=======================================================")
 
     mode_label = {
-        "new": "🆕 用户级网关 (~/.claude/AgentOS/llm_gateway)",
+        "new": f"🆕 PraxisMesh 配套网关 ({NEW_GATEWAY_DIR})",
         "old": "👴 老网关 (Toolbox 聚合网关)",
         "source": "🛠 源码仓运行中（不是生产模式）",
     }.get(mode, "❓ 未知网关")

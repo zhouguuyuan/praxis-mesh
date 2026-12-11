@@ -1,6 +1,6 @@
 # 组织核心
 
-本文解释实体—角色解耦组织（ERDO）的使用方式、旧部署边界与验证方法。设计原则见 [PHILOSOPHY.md](../PHILOSOPHY.md)。新平台正式名称为 PraxisMesh，这是一次 breaking change：发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`，不提供新平台 `agentos` 兼容层；新平台环境变量使用 `PRAXISMESH_*`，默认数据目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置为 `.praxismesh.toml`，旧数据与配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，`legacy/AgentOS/` 是保留原名及自身接口的 legacy/opt-in 旧框架，不是新 Core 的前置；旧生产安装 `~/.claude/AgentOS` 保持不动。
+本文解释实体—角色解耦组织（ERDO）的使用方式、旧部署边界与验证方法。设计原则见 [PHILOSOPHY.md](../PHILOSOPHY.md)。新平台正式名称为 PraxisMesh，这是一次 breaking change：发行包、Python 导入、CLI 与 `python -m` 入口均为 `praxismesh`，不提供新平台 `agentos` 兼容层；新平台环境变量使用 `PRAXISMESH_*`，默认数据目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置为 `.praxismesh.toml`，旧数据与配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，旧框架及其专属部署、治理技能和测试源码已删除，不再保留并行的旧架构；旧生产安装 `~/.claude/AgentOS` 保持不动。
 
 **开发边界：组织重构不能等同于完整目标架构或生产迁移验收。** SDK、CLI、API、前端、原生 Runtime、模型资源和操作系统隔离分别具有自己的验证范围；某一层成功不能证明其他层也已经具备能力。
 

@@ -6,7 +6,7 @@
 #   ./gw.sh off         只把 Claude Code 还原（⛔ 不动服务）
 #   ./gw.sh sub --cwd 项目目录   stdin任务 → 按完整 Sub 池选择执行器；--model 目标ID仅固定单目标，--status只读
 #   ./gw.sh status      服务 / CC 现在指着哪 / 账本有没有待迁的旧键
-#   ./gw.sh switch new  一键安全切换至用户级 AgentOS 网关 (~/.claude/AgentOS/llm_gateway)
+#   ./gw.sh switch new  切换至 PraxisMesh 配套网关（PRAXISMESH_GATEWAY_HOME 或 XDG 默认目录）
 #   ./gw.sh switch old  一键安全回退至 Toolbox 老网关 (toolbox)
 #   ./gw.sh switch [status] 查看生效网关拓扑与模型角色隔离状态
 #   ./gw.sh restart     重启网关

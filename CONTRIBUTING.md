@@ -6,19 +6,19 @@ PraxisMesh 是人类主导型 Agent 组织框架，采用模块化单体。Agent
 
 - `praxismesh/`：2.0 平台核心、服务与 CLI。
 - `apps/web/`：React 工作台，消费同一平台 API，不保存独立业务状态。
-- `legacy/AgentOS/`：可选兼容框架，不是新平台的运行前置。
 - `llm_gateway/`：独立网关，其生产配置与模型池由实例管理。
 
 源码改动在本仓完成，验证后部署到实例。不要把用户目录安装副本当开发真源，也不要把业务项目或 SeatMux 的规则搬成全局平台权限。
 
 ## 开发与验证
 
-平台安装和实际 CLI 命令以根 README 为准。兼容部署与隔离测试：
+平台安装和实际 CLI 命令以根 README 为准。包布局、入口和 Core 的针对性测试：
 
 ```bash
-python3 -m pytest -o pythonpath=. -q \
-  tests/test_source_deployment.py legacy/AgentOS/tests/test_user_host_install.py
+python3 -m pytest tests/test_praxismesh_naming.py tests/test_core.py -q
 ```
+
+旧框架及其专属部署、技能和测试源码已删除；源码清理不卸载已有实例或删除用户数据。
 
 前端：
 

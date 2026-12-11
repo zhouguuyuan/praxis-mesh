@@ -6,7 +6,7 @@ This checkout is the canonical PraxisMesh source repository. The platform distri
 
 - `praxismesh/`: flat-layout, provider-neutral PraxisMesh Python package. Core requires only Python and SQLite. Use `python -m praxismesh` or the installed `praxismesh` command.
 - `scripts/praxismesh`: optional source-checkout convenience launcher, separate from the package.
-- `legacy/AgentOS/`: imported framework and opt-in legacy integrations. Do not make its governance a prerequisite for the platform or include it in the platform wheel.
+- The retired framework, its deployment script and repository-local governance skills are removed. Do not reintroduce a parallel organization core; historical schema identifiers remain stable data contracts.
 - `llm_gateway/`: independently installable gateway, with its own configuration producer and model pools.
 - SeatMux is an external integration, not vendored into this repository.
 - `apps/web/`: workbench source. API, CLI and MCP consume the same platform services.

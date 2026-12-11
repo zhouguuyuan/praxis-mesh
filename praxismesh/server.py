@@ -268,6 +268,15 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     async def missing_path(request: Request, exc: FileNotFoundError):
         return JSONResponse({"detail": str(exc)}, status_code=404)
 
+    @app.get("/api/health")
+    def health():
+        # 经过与其他 API 相同的认证；真实打开持久库，不把进程存活当作可用。
+        from . import __version__
+        with platform() as service:
+            service.store.connection.execute("SELECT 1").fetchone()
+        return {"status": "ready", "version": __version__, "database": "ok",
+                "workbench_bundled": app.state.web_workbench["enabled"]}
+
     @app.get("/api/workspaces")
     def workspaces():
         with platform() as service:

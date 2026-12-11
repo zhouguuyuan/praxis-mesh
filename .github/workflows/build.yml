@@ -17,7 +17,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
       - run: free -h && uptime && df -h .
+      - run: npm --prefix apps/web ci
+      - run: npm --prefix apps/web run build
+      - run: python3 -I tools/prepare_web.py --dist apps/web/dist --package-root praxismesh
       - run: python -m pip install build
       - run: python -m build
       - name: Install wheel outside checkout
@@ -26,6 +34,14 @@ jobs:
           /tmp/praxismesh-wheel-check/bin/python -m pip install dist/*.whl
           cd /tmp
           /tmp/praxismesh-wheel-check/bin/praxismesh --help
+          /tmp/praxismesh-wheel-check/bin/python -I - <<'PY'
+          from importlib.resources import files
+
+          web = files("praxismesh").joinpath("_web")
+          assert web.joinpath("index.html").is_file()
+          assets = web.joinpath("assets")
+          assert assets.is_dir() and any(item.is_file() for item in assets.iterdir())
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: python-distributions

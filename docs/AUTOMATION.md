@@ -145,7 +145,7 @@ python3 -m pytest tests/test_automation.py -q
 
 ## 参考与复用取舍
 
-- 已检查旧 `legacy/AgentOS/coop/scheduling.py`：它处理 Agent 认领与项目协作排期，不是通用持久触发器；不把旧登记／角色约束复制到普通定时任务。
+- 旧框架的协作排期不是通用持久触发器，相关源码现已删除；普通定时任务不继承旧登记或角色约束。
 - [APScheduler persistent data stores 与 coalescing](https://apscheduler.readthedocs.io/en/master/userguide.html)：参考稳定 schedule ID、持久化和合并错过任务机制。当前仅需显式 interval tick，复用既有 SQLite 即可，暂不新增 cron、broker 或后台服务依赖。
 - [OWASP Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html)：参考原始 body 签名、签名中绑定 ID／时间、恒时比较和持久去重；不声称 HMAC 单独保证副作用恰好一次。
 

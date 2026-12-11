@@ -41,7 +41,7 @@ GitHub CI 的首个 job 使用完整 checkout 执行同一入口，随后运行�
 
 ## 项目整理原则
 
-- 公开源码包括 `praxismesh/`、`apps/web/`、测试、文档、旧版可选框架 `legacy/AgentOS/` 和独立 `llm_gateway/` 源码；旧平台包／命令不再导出，但不因改名删除旧框架、网关或用户成果。
+- 公开源码包括 `praxismesh/`、`apps/web/`、测试、文档和独立 `llm_gateway/` 源码；新平台不依赖旧框架，不导出旧平台包／命令，也不自动接管安装实例或用户成果。
 - 不加入 live/candidate provider 配置、认证文件、模型权重、会话、账本、运行日志、业务数据、下载的第三方源码树、构建产物或本机环境。
 - `.gitignore` 只限制未来默认添加，不会移除已经跟踪的秘密。任何被忽略但已跟踪的文件仍需检查。
 - 保留所有未提交代码、用户成果与真实版权。不用 `git clean`、`reset --hard`、重新建仓或一键 `git add -A` 代替公开范围判断。
@@ -58,7 +58,20 @@ python3 -m pytest tests/test_public_source.py tests/test_web_assets_package.py -
 
 其他模块沿用各自已经有效的针对性结果，只在相关源码改变或实际失败时重开验证。Ruff 或其他工具缺失时记录未运行，不伪造绿色结果。
 
-如需包含工作台的发行包，按根 README 的 Web 构建与 `tools/prepare_web.py` 步骤生成；不直接把本机 `node_modules/` 或个人浏览器状态塞入源码。已有 [.github/workflows/build.yml](../.github/workflows/build.yml) 仅构建产物，不自动发布 PyPI，也不授予生产部署权限。
+## GitHub Actions 发行构建（仅可下载产物）
+
+[`.github/workflows/build.yml`](../.github/workflows/build.yml) 从源码构建包含工作台的 wheel 与 sdist，然后上传 `dist/*` 供 GitHub Actions 下载。Node 版本按 `apps/web/package.json` 与 lock 文件的最低要求固定为 `22.12.0`；构建顺序不可省略：
+
+```bash
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+python3 -I tools/prepare_web.py --dist apps/web/dist --package-root praxismesh
+python -m build
+```
+
+`prepare_web.py` 将已完成的 `apps/web/dist` 复制为 `praxismesh/_web/`，并保留第三方许可证；`_web/` 是构建中间产物，不提交 Git。工作流在 checkout 外的独立虚拟环境中安装 wheel，既保留 CLI 隔离检查，也用 `importlib.resources` 实际确认安装包包含 `_web/index.html` 与至少一个 `assets` 文件，不以 grep 源码代替验收。
+
+当前版本仍是 `Development Status :: 3 - Alpha`：工作台随包存在只证明发行构建和静态资源打包，不证明真实模型质量、生产兼容、全部目标平台或正式发布准备。该工作流只生成可下载资产，不发布 PyPI／GitHub Release，不部署服务；这些动作及生产授权仍需维护者另行决定。
 
 ## 从准备到真正公开
 

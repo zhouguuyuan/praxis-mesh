@@ -4,36 +4,16 @@
 
 - 本仓是 PraxisMesh 的唯一开发源；GitHub 是正式上游。
 - `~/.claude/AgentOS` 是用户级部署实例；不能在安装副本中修复后忘记回写源码。
-- `praxismesh/` 是当前平台，`python -m praxismesh` 是源码入口，`scripts/praxismesh` 仅是便捷脚本；`legacy/AgentOS/` 是保留的旧版可选框架，不是嵌套的新平台，`llm_gateway/` 是独立网关源码。
+- `praxismesh/` 是当前平台，`python -m praxismesh` 是源码入口，`scripts/praxismesh` 仅是便捷脚本；旧框架及其专属部署、技能和测试源码已删除，`llm_gateway/` 是独立网关源码。
 - SeatMux 是外部依赖，通过其已有官方 CLI／ACP 契约适配；账号、状态与源码不被吞并。
 
-新平台的发行包、Python 包和 CLI 统一为 `praxismesh`，旧 `agentos` 平台命令和导入不再提供别名。配置使用 `.praxismesh.toml` 和 `PRAXISMESH_DATA_HOME`，默认 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`。旧 `.agentos.toml`、`AGENTOS_DATA_HOME` 与 `AGENTOS_HOME` 不再作为新平台配置入口；旧文件、数据库和生产安装不自动搬迁或删除。需要继续访问已有平台数据库时，显式使用 `praxismesh --data-home /path/to/existing-platform-state ...`，先备份并遵守实际数据库版本约束；这不是导入旧框架或生产实例数据的授权。角色、地图、运行收据等已版本化的 `agentos.* /1` schema 标识保持原值，它们不是 Python 导入或 CLI 兼容层。旧框架与网关的独立接口、配置和部署路径仍按其原契约保留。
+新平台的发行包、Python 包和 CLI 统一为 `praxismesh`，旧 `agentos` 平台命令和导入不再提供别名。配置使用 `.praxismesh.toml` 和 `PRAXISMESH_DATA_HOME`，默认 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`。旧 `.agentos.toml`、`AGENTOS_DATA_HOME` 与 `AGENTOS_HOME` 不再作为新平台配置入口；旧文件、数据库和生产安装不自动搬迁或删除。需要继续访问已有平台数据库时，显式使用 `praxismesh --data-home /path/to/existing-platform-state ...`，先备份并遵守实际数据库版本约束；这不是导入旧框架或生产实例数据的授权。角色、地图、运行收据等已版本化的 `agentos.* /1` schema 标识保持原值，它们不是 Python 导入或 CLI 兼容层。独立网关保留自己的接口和部署边界；旧框架源码删除不自动改变已有安装、凭据、服务或用户数据。
 
-## 本次源提取边界
+## 源码清理与安装边界
 
-从已安装实例提取通用 Python 源码、JSON Schema、兼容操作文档、网关代码与测试、发布脚本和技能源。旧 `coop/` 仅提取根 Python 文件与 `tools/`、`agentos/` 下源码。
+旧框架源码、旧宿主部署脚本、仓库内旧治理／交接技能和对应测试已直接删除，不保留另一份可执行旧架构；历史源码可从 Git 历史恢复。新平台按根 README 安装，本仓不再提供旧框架的部署或兼容入口。
 
-没有提取：
-
-- 业务项目配置、源码数据、运行成果、会话和任务记录；
-- live／candidate provider 配置、账号池、token、vault、账本与缓存；
-- 旧 `.git` 历史、venv、下载的第三方仓库、构建面板和历史验收结果；
-- 用户全局 settings、个人 CLAUDE.md 和其他项目的规则。
-
-旧宿主中的业务包位置只用于向后兼容。安装器现在优先 `shared/AgentOS`，然后才考虑旧布局。默认账号材料位置也改为 XDG 配置目录，可通过实例环境变量指定，源码不携带开发者机器路径。
-
-## 安装与更新
-
-新平台按根 README 安装。需要旧宿主兼容能力时，在源码仓运行：
-
-```bash
-python3 scripts/deploy_host.py --home ~/.claude/AgentOS
-python3 scripts/deploy_host.py --home ~/.claude/AgentOS --apply
-```
-
-第一条计划不写目标；第二条只部署共享兼容包。不修改旧入口、settings、项目注册、网关服务、生产配置或业务状态。
-
-入口／Skill／Hook 切换属于独立安装步骤，见 `legacy/AgentOS/docs/USER-HOST-DEPLOYMENT.md`。它会生成带备份和漂移保护的宿主安装记录。不要以“源码已部署”推断“正在运行的实例已加载”。
+源码仓不携带业务项目、会话、任务记录、凭据、账号池、账本、下载的第三方仓库或用户全局设置。旧安装中的这些材料不自动导入、搬迁或删除；删除源码也不构成停服、切换 Hook／Skill 或删除旧数据的授权。
 
 网关仍从其实际部署实例运行，不从开发工作树启动生产进程。变更源码后先测试，再通过既有发布流程更新实例。不要把本仓示例配置覆盖到 live 配置，也不要重新导入旧实例的 Git 历史。
 
@@ -48,32 +28,13 @@ python3 scripts/deploy_host.py --home ~/.claude/AgentOS --apply
 - 验证安装后的 CLI、工作台静态资源、未认证 API 拒绝和认证后的只读接口；这些检查不调用模型、不制造示例业务任务，也不宣称真实模型或业务迁移成功。
 - 回退只停止新服务、移除新工具安装，保留新旧数据。若本次使用用户级 systemd 与 uv，可执行 `systemctl --user disable --now praxismesh.service` 和 `uv tool uninstall praxismesh`；它们不应删除数据目录、改写旧入口或重启网关。新 unit 文件由其实际部署者单独管理。
 
-## 一级包与旧框架隔离
+## 一级包与分发边界
 
-当前结构采用 flat layout：`praxismesh/` 直接位于仓库根，原 `src/` 源码层已去除；同名根启动文件迁到 `scripts/praxismesh`，避免与包目录冲突。正常使用 `python -m praxismesh` 或安装后的 `praxismesh`；旧框架只在显式选择 `PYTHONPATH=legacy` 时通过 `python -m AgentOS` 使用。旧生成元数据保留在忽略的迁移目录，不作为有效源码。
+当前结构采用 flat layout：`praxismesh/` 直接位于仓库根，原 `src/` 源码层已去除；同名根启动文件迁到 `scripts/praxismesh`，避免与包目录冲突。正常使用 `python -m praxismesh` 或安装后的 `praxismesh`，不再有旧框架源码目录或额外导入根。
 
-Setuptools 从 `.` 显式发现且仅包含 `praxismesh` 与 `praxismesh.*`，关闭隐式 namespace 发现；`legacy/`、`llm_gateway/`、应用与测试不混入新平台 wheel。pytest 的 `legacy` 导入根仅供显式旧框架回归使用，不是新 Core 的运行依赖。验证发行物必须在仓库外的独立环境进行，避免 flat layout 的当前目录导入掩盖漏打包。wheel 从新 sdist 构建，不复用历史 `build/lib` 残留。
+Setuptools 从 `.` 显式发现且仅包含 `praxismesh` 与 `praxismesh.*`，关闭隐式 namespace 发现；独立网关、应用与测试不混入新平台 wheel。pytest 的源码导入根仅为 `.`。验证发行物必须在仓库外的独立环境进行，避免 flat layout 的当前目录导入掩盖漏打包。wheel 从新 sdist 构建，不复用历史 `build/lib` 残留。
 
-采用依据：[PyPA：src layout 与 flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/) 说明一级包可用及源码导入遮蔽问题；[Setuptools：显式包发现](https://setuptools.pypa.io/en/latest/userguide/pyproject_config.html) 提供发现范围与 namespace 配置。选择一级明确包而非根目录散铺模块，满足源码可见性，同时隔离旧框架和独立网关。
-
-旧框架部署的 `source_root` 始终是仓库根，包根解析优先使用 `legacy/AgentOS/`，并保留旧源码布局解析；符号链接、路径包含关系、显式 apply／rollback 边界不放宽。源码结构调整不改变生产包名、服务、用户设置或数据位置。
-
-## 已核对的旧框架复用边界
-
-- `python -m praxismesh` 直接进入 `praxismesh/cli.py`，不先运行旧 Mission／CAP／协作治理。旧 `python -m AgentOS` 通过 `legacy/AgentOS/interfaces/cli/agentos.py` 独立进入兼容框架；保留源码不等于把它变成新平台的前置条件。
-- `legacy/AgentOS/core/process_output.py` 的 `OutputCapture`／`BoundedLog` 保留有界诊断、预算超限和采集失败事实，进程启动、期限及进程组回收仍由调用方拥有。该模块可作为成熟实现参考，不为复用它把整个旧框架引入只依赖 Python／SQLite 的 Core。
-- `legacy/AgentOS/knowledge/context.py` 的显式来源、同 scope 降级、来源非验收权威及上下文预算语义保留在兼容路径。其 Mission／CAP／合同／经验／记忆 producer 不与新四级 Context 同时充当同一任务的真源；不批量导入旧记忆、来源台账或交接正文。
-- 旧 `legacy/AgentOS/coop.py` 的入口使用独立 LEASE.log／会话登记，其角色标签不承担动作授权。新平台不把这些登记或旧固定角色标签映射为通用工具权限，也不为精简而删除仍有兼容消费者的旧源文件。
-- 已核对 `legacy/AgentOS/coop/runner.py` 的终态校验、失败分类、验收与重试分支，以及 `subordinate.py` 的结果出口：进程退出码零不足以交付成功；结构化终态、权限拒绝与独立验收分别消费，权限拒绝／预算终态／外部等待不得换会话重试。旧收据区分 `execution_ok` 与 `acceptance`；不把兼容模式的执行成功映射为新 Task 已验收，也不让旧 Runner 接管新平台原生运行时。已补修流式进程出口：即使未启用可选资源准入，CLI 退出后仍检查并尝试回收本次同进程组后代；发现遗留后代不计成功，不能因后代已关闭 stdio 而漏检。复现与回归使用 `python3 -m pytest legacy/AgentOS/tests/test_runner_process_cleanup.py`，只运行临时本地 Python 进程，不调用模型。
-- `legacy/AgentOS/coop/git_workspace.py` 提供 detached worktree 准备及显式文件级 CAS 回源，不是任务验收后的 Git 快照。保留其原有消费者、冲突／部分应用事实及失败候选；不以多文件回源冒充事务或自动提交。新平台隔离 ref 存档不移动工作文件，且保留原生 ref hook，不能直接复用旧模块关闭 hook／全局配置的 Git 命令策略；两者用途和副作用边界不同，见 [Git Integration](GIT.md)。
-- `legacy/AgentOS/coop/handoff.py` 的 `RESUMED` 仅记录交接接收，不证明任务完成或获得业务授权；`integrations/claude_code/adapter.py` 的 Agent 标识也不承担授权。保留兼容交接文件，不将其正文自动导入新 Context 或提升为高优先级指令。
-- `integrations/claude_code/execution_hooks.py` 的 Stop 适配只处理显式绑定的会话，继续次数有界，读取异常和预算耗尽保留未完成；不把无就绪任务当成验收成功，也不将它安装成新平台的默认 Stop 门禁。`session_brief.py` 仅输出同任务片的 Mission 摘要，未知归属不注入全局进度，身份登记不证明存活。
-- `integrations/claude_code/mission_execution.py` 保留旧 Mission 的租约／fencing 发布与文件级 CAS；结果保存及可重建知识投影不自动推进 DONE，未知启动状态不自动重派。其 `verify_only` 只消费已有工件、执行显式独立验收命令，不启动模型。已补修独立命令出口：主进程退出后若仍有同组后代，收据保留真实 `exit_code`，但以 `descendants_at_exit=true`／`PROCESS_GROUP_REMAINED` 返回 FAIL；尝试回收后代不能反向证明验收已完成。原 PolicyEngine 审批、输出预算及输入漂移校验保持不变。
-- `integrations/claude_code/communication_hook.py` 的普通入口将 `ListAgents`／`SendMessage` 交还原生协作；只有验证过的显式任务片入口才能启用 `strict_slice`。保留私有上下文路径保护，不把片登记变成所有普通消息的前置条件；返回放行时不输出 `permissionDecision=allow`，避免覆盖原生权限。`pre_tool_use_hook.py` 的旧领域动作分类及 PolicyEngine 仍属可选兼容集成，不充当新 Core 的通用权限引擎，也不是 OS 沙箱。
-
-以上是上述模块的源码链路与保留／隔离决定，不代表三工程已经逐文件全面审查，也不授权部署、迁移业务数据或删除旧生产机制。
-
-旧 Runner 的 `TaskSpec(allowed_tools=[])` 现在保留空集合并可往返序列化；省略或传 None 仍使用既有四工具默认值。Runner 对空集合显式发送 `--tools ""` 并拒绝 `mcp__*`，不派生无用自动审批规则；非空工具面和原有仅权限规则的回退语义保留。`make_sanitized_env` 继承宿主 `CLAUDECODE`，不再清空原生保护；拒绝时不能靠删除标记重试。语义参考 [官方 CLI reference](https://code.claude.com/docs/en/cli-reference)：`--tools` 限制内置工具，`--allowedTools` 是自动审批而非工具白名单，MCP 需另行限制。新增 `legacy/AgentOS/tests/test_runner_tool_scope.py` 初批 9 failed、1 passed 中六项只是夹具未创建显式 state_root；修正夹具后，真实构造／argv／环境反例为 5 failed、5 passed。修后与已有进程清理两文件 14 passed，日志为 `.migration/legacy-runner-tool-scope-before.log`／`legacy-runner-tool-scope-repro.log`／`legacy-runner-tool-scope-fixed.log`。复现命令：`python -m pytest legacy/AgentOS/tests/test_runner_tool_scope.py legacy/AgentOS/tests/test_runner_process_cleanup.py -o addopts= -q`。argv 测试经过实际旧执行器和临时状态，在公开 executor 接缝停止，禁止 Popen，不伪造模型或任务成功；环境只用合成值。没有执行官方 CLI、真实模型、修改用户设置／角色权限或部署，不以参数验证声称实际原生权限或 OS 沙箱验收。
+采用依据：[PyPA：src layout 与 flat layout](https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/) 说明一级包可用及源码导入遮蔽问题；[Setuptools：显式包发现](https://setuptools.pypa.io/en/latest/userguide/pyproject_config.html) 提供发现范围与 namespace 配置。选择一级明确包而非根目录散铺模块，满足源码可见性，并保持独立网关边界。
 
 ## 新平台原生收据消费修复
 
@@ -192,15 +153,13 @@ Setuptools 从 `.` 显式发现且仅包含 `praxismesh` 与 `praxismesh.*`，�
 
 ## 回滚与数据保护
 
-共享包使用现有部署生产者的冲突拒绝、覆盖备份与当前版本回滚。没有为迁移添加另一个复制器或验收账本。安装器的入口／settings 回退与包回退分属各自现有记录。
+新平台的回退按上文“本机和平交接”执行，只管理本次新安装和新服务，不重建旧部署器或另一套验收账本。旧实例的服务、入口与用户设置不因源码清理而自动改变。
 
 旧项目登记、协作产物及 `.deployment` 保持原位。本轮没有安排自动删除旧业务目录。即使工作空间归档，也不能自动删除用户源文件、未提交修改或未交付成果。
 
-## 已验证与未验证
+## 验证范围
 
-`tests/test_source_deployment.py` 和 `legacy/AgentOS/tests/test_user_host_install.py` 已在临时宿主通过，验证共享布局优先、旧布局兼容、计划零写、幂等、资源导入、原实例哨兵保留及包回滚。
-
-旧执行器的权限／发现与进程出口回归可用 `python3 -m pytest legacy/AgentOS/tests/test_dispatch_boundaries.py legacy/AgentOS/tests/test_runner_process_cleanup.py legacy/AgentOS/tests/test_mission_verifier_cleanup.py` 复验：权限拒绝不重试、不转交父验证器；发现文案不按角色授予权限；有／无资源准入的同组后代均不能遗留并计成功；独立验收命令的零退出码不能掩盖尚存同组后代。夹具不读取真实 Provider 配置、不调用模型，不代表生产宿主已加载该修复。已退役的 `hierarchy_guard` 不再是这些测试的导入依赖，也不恢复旧 Super 禁编码断言。
+旧框架的历史测试结果不再作为当前源码的验收，也不保留指向已删除测试的运行命令。当前包布局、入口与源码边界可运行 `python3 -m pytest tests/test_praxismesh_naming.py tests/test_public_source.py -q`；它们不调用模型，不证明生产退役或业务迁移完成。
 
 网关的账号导入、CPA runtime 和 WorkBuddy 移除测试已在本地隔离夹具通过；需要本地私有账号材料的测试明确跳过，不作为生产验收。
 

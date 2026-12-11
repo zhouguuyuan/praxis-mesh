@@ -19,7 +19,10 @@ def test_distribution_only_exposes_canonical_package_and_command():
     }
     assert not (ROOT / 'src').exists()
     assert not (ROOT / 'AgentOS').exists()
-    assert (ROOT / 'legacy' / 'AgentOS' / '__init__.py').is_file()
+    assert metadata['tool']['pytest']['ini_options']['pythonpath'] == ['.']
+    for retired in ('legacy', 'scripts/deploy_host.py', 'tests/test_source_deployment.py',
+                    '.claude/skills/agentos', '.claude/skills/handoff'):
+        assert not (ROOT / retired).exists(), retired
     assert (ROOT / 'praxismesh' / '__init__.py').is_file()
     assert not (ROOT / 'src' / 'agentos').exists()
     assert importlib.util.find_spec('agentos') is None

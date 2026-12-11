@@ -43,9 +43,9 @@ include = ["praxismesh", "praxismesh.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-praxismesh = ["_web/index.html", "_web/assets/*", "_web/assets/**/*"]
+praxismesh = ["_web/index.html", "_web/assets/*", "_web/assets/**/*", "_client/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "legacy"]
+pythonpath = ["."]
 addopts = "-q"
