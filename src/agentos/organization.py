@@ -422,6 +422,13 @@ class OrganizationService:
                 raise ValueError('仅能将未归属任务迁入有效角色，既有角色任务使用 reassign_task')
             if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
                 raise ValueError('旧任务仍有活跃或孤儿 Run，须先核实停止并恢复状态')
+            if db.execute(
+                'SELECT 1 FROM task_dependencies d LEFT JOIN role_tasks rt ON rt.task_id=d.source_task_id '
+                'LEFT JOIN roles r ON r.id=rt.role_id WHERE d.task_id=? '
+                'AND (r.organization_id IS NULL OR r.organization_id!=?) LIMIT 1',
+                (task_id, role.organization_id),
+            ).fetchone():
+                raise ValueError('迁移任务的依赖必须属于同一组织；请先显式迁移未归属依赖')
             status = {'succeeded': 'done', 'awaiting_acceptance': 'interrupted', 'unknown': 'interrupted'}.get(task.status, task.status)
             db.execute('INSERT INTO role_tasks VALUES(?,?,0,1)', (task_id, role_id))
             db.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=?', (status, self.clock(), task_id))
@@ -696,6 +703,8 @@ class OrganizationService:
                 previous = self._row('organization_memories', supersedes)
                 if (previous['organization_id'], previous['scope'], previous['owner_id']) != (org_id, scope, owner_id):
                     raise ValueError('只能在同一记忆归属内更新')
+                if previous['valid'] != 1:
+                    raise ValueError('被更新的记忆已失效或已被替代；请读取当前有效版本后再更新')
                 db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (supersedes,))
             db.execute('INSERT INTO organization_memories VALUES(?,?,?,?,?,?,?,?,?,?)', (identity, org_id, scope, owner_id, content, source, kind, 1, supersedes, self.clock()))
             db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))

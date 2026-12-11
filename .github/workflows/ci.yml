@@ -118,6 +118,8 @@ jobs:
         run: python -m pytest tests/test_organization_collaboration.py tests/test_organization_collaboration_api.py tests/test_organization_collaboration_mcp.py -q
       - name: Check explicit role files and stale file publication fencing
         run: python -m pytest tests/test_organization_role_files.py tests/test_organization_role_files_cli.py tests/test_organization_file_fencing.py -q
+      - name: Check memory update conflicts and organization-scoped dependencies
+        run: python -m pytest tests/test_organization_memory_updates.py tests/test_organization_memory_updates_api.py tests/test_organization_dependency_scope.py -q
       - name: Check memory retrieval and observed usage attribution
         run: python -m pytest tests/test_organization_retrieval.py tests/test_organization_retrieval_api.py tests/test_organization_usage.py -q
       - name: Check organization CLI, HTTP and fixed-role MCP contracts

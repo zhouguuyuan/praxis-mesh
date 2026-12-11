@@ -178,7 +178,7 @@ class TaskManager:
             "SELECT d.source_task_id,d.summary,t.status FROM task_dependencies d JOIN tasks t ON t.id=d.source_task_id WHERE d.task_id=? ORDER BY d.source_task_id", (task_id,))]
 
     def depend(self, task_id: str, source_task_id: str, summary: str) -> dict:
-        """Coordinator 显式转交必要契约，不自动复制源任务上下文或跨片广播。"""
+        """显式声明公开依赖；保留正式任务的组织归属，不复制私有上下文或广播。"""
         summary = text(summary, "公开依赖摘要")
         if len(summary) > 4000:
             raise ValueError("依赖摘要不能超过 4000 字符；不要转交完整私有 transcript")
@@ -188,6 +188,11 @@ class TaskManager:
                 raise ValueError("依赖必须是同工作空间中的另一个任务")
             if target.status != "pending":
                 raise ValueError("只在任务执行前声明依赖，不能追改已运行任务的契约")
+            if target.owner_role_id is not None and not db.execute(
+                "SELECT 1 FROM roles t JOIN roles s ON s.organization_id=t.organization_id "
+                "WHERE t.id=? AND s.id=?", (target.owner_role_id, source.owner_role_id),
+            ).fetchone():
+                raise ValueError("角色任务的依赖必须属于同一组织；未归属任务须先显式迁移")
             cycle = db.execute("WITH RECURSIVE ancestors(id) AS (SELECT source_task_id FROM task_dependencies WHERE task_id=? UNION SELECT d.source_task_id FROM task_dependencies d JOIN ancestors a ON d.task_id=a.id) SELECT 1 FROM ancestors WHERE id=?", (source.id, target.id)).fetchone()
             if cycle:
                 raise ValueError("任务依赖不能形成循环")
