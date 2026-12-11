@@ -16,6 +16,7 @@ import re
 import shlex
 import stat
 import subprocess
+import tempfile
 import time
 import tomllib
 from typing import Any
@@ -32,6 +33,12 @@ _EXCLUDED_DIRS = {
 }
 _ALLOWED_HIDDEN = {".github", ".gitignore", ".gitattributes", ".editorconfig", ".praxismesh.toml"}
 _SECRET_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".sqlite", ".sqlite3", ".db"}
+_ARTIFACT_SUFFIXES = {
+    ".log", ".jsonl", ".csv", ".tsv", ".parquet", ".arrow", ".feather", ".npz", ".npy",
+    ".pkl", ".pickle", ".pt", ".pth", ".safetensors", ".onnx", ".gz", ".zip", ".tar", ".7z",
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".mp4", ".woff", ".woff2",
+}
+_RECORD_DIRECTORIES = {"audit", "audits", "审计", "evidence", "证据", "results", "reports", "logs", "sessions", "runs"}
 _TEXT_SUFFIXES = {
     ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs", ".go", ".rs",
     ".java", ".c", ".h", ".cpp", ".hpp", ".sh", ".md", ".rst", ".txt", ".toml",
@@ -50,8 +57,8 @@ _LANGUAGE = {
 class Limits:
     """限制实际读取/提取的工作量；超限必须保留 partial，而不是声称全量。"""
 
-    max_files: int = 4000
-    max_entries: int = 12000
+    max_files: int = 8000
+    max_entries: int = 24000
     max_file_bytes: int = 256 * 1024
     max_total_bytes: int = 16 * 1024 * 1024
     max_depth: int = 24
@@ -73,7 +80,7 @@ def _excluded(name: str, *, directory: bool) -> bool:
         return True
     if name.startswith(".") and name not in _ALLOWED_HIDDEN:
         return True
-    if PurePosixPath(low).suffix in _SECRET_SUFFIXES:
+    if PurePosixPath(low).suffix in _SECRET_SUFFIXES or (not directory and PurePosixPath(low).suffix in _ARTIFACT_SUFFIXES):
         return True
     if (low in {"id_rsa", "id_ed25519", "auth.json", "accounts.json"}
             or re.search(r"(^|[._-])(secret|secrets|credential|credentials|token|tokens)([._-]|$)", low)
@@ -86,9 +93,107 @@ def _region(path: str) -> str:
     parts = PurePosixPath(path).parts
     if len(parts) == 1:
         return "."
-    if parts[0] == "src" and len(parts) > 2:
+    if parts[0] in {"src", "apps", "packages", "services", "modules"} and len(parts) > 2:
         return "/".join(parts[:2])
     return parts[0]
+
+
+def _source_inventory(root: Path, limit: int) -> tuple[set[str] | None, dict]:
+    """Git 负责忽略规则；本模块仍负责文件描述符边界与读取预算。"""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    argv = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+            "-C", str(root), "ls-files", "-z", "--cached", "--", "."]
+    metadata = {"source": "filesystem", "policy_revision": 2, "excluded": [], "truncated": False}
+    try:
+        # 临时文件避免把巨大仓库的完整路径清单留在内存；不读 Git 对象或运行项目代码。
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(argv, env=env, stdout=output, stderr=subprocess.DEVNULL,
+                                    timeout=3, check=False)
+            if result.returncode != 0:
+                return None, metadata
+            output.seek(0)
+            cap = min(max(65536, limit * 1024), 16 * 1024 * 1024)
+            raw = output.read(cap + 1)
+        truncated = len(raw) > cap
+        if truncated:
+            raw = raw[:cap].rsplit(b"\0", 1)[0] + b"\0"
+        blocked = set()
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with os.scandir(root_fd) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False) and not _excluded(entry.name, directory=True):
+                        fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+                        try:
+                            reason = _installation_boundary(fd)
+                        finally:
+                            os.close(fd)
+                        if reason:
+                            blocked.add(entry.name)
+                            metadata["excluded"].append({"path": entry.name, "reason": reason})
+        finally:
+            os.close(root_fd)
+        names = []
+        for item in raw.split(b"\0"):
+            if not item:
+                continue
+            name = os.fsdecode(item)
+            path = PurePosixPath(name)
+            if path.is_absolute() or ".." in path.parts:
+                continue
+            if (path.parts[0] in blocked
+                    or any(_excluded(part, directory=True) for part in path.parts[:-1])
+                    or _excluded(path.name, directory=False)):
+                continue
+            names.append(name)
+            if len(names) > limit:
+                truncated = True
+                break
+        metadata.update(source="git", truncated=truncated)
+        return set(names[:limit]), metadata
+    except (OSError, subprocess.TimeoutExpired):
+        metadata["fallback_reason"] = "git_unavailable"
+        return None, metadata
+
+
+def _git_ignored(root: Path, paths: list[str]) -> set[str]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    result = subprocess.run(
+        ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+         "-C", str(root), "check-ignore", "-z", "--stdin"],
+        input=b"\0".join(os.fsencode(path) for path in paths) + b"\0",
+        capture_output=True, env=env, timeout=2, check=False,
+    )
+    if result.returncode not in {0, 1}:
+        raise OSError("Git ignore rules unavailable")
+    return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
+
+
+def _installation_boundary(directory_fd: int) -> str | None:
+    def present(name, *, directory=False):
+        try:
+            mode = os.stat(name, dir_fd=directory_fd, follow_symlinks=False).st_mode
+            return stat.S_ISDIR(mode) if directory else stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+        except FileNotFoundError:
+            return False
+    if present(".git"):
+        return "nested_repository"
+    if present("pyvenv.cfg"):
+        return "python_environment"
+    # 识别旧部署的组合标记，不靠目录名误伤一个恰好叫 AgentOS 的正常源码包。
+    if all(present(name, directory=True) for name in (".agentos", "core", "governance", "interfaces")):
+        return "legacy_installation"
+    return None
+
+
+def _structure_summary(path: str, files: list[dict]) -> str:
+    languages = sorted({row["language"] for row in files if row["language"] != "unknown"})
+    name = "项目说明与配置" if path == "." else path
+    kinds = "/".join(languages) if languages else "文档与配置"
+    tests = sum(row["test"] for row in files)
+    return f"{name}：{len(files)} 个{kinds}文件" + (f"，含 {tests} 个测试文件" if tests else "")
 
 
 def _is_test(path: str) -> bool:
@@ -319,19 +424,30 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
     files: list[dict] = []
     directories: set[str] = {"."}
     diagnostics: list[dict] = []
+    diagnostic_kinds: set[str] = set()
     incomplete = False
+    inventory_complete = True
     exhausted = False
+    inventory, discovery = _source_inventory(root, limits.max_entries)
+    ancestors = {str(parent) for name in (inventory or ()) for parent in PurePosixPath(name).parents}
     counts = {"entries": 0, "bytes_read": 0, "parsed_files": 0, "reused_files": 0,
-              "excluded": 0, "symlinks": 0}
+              "excluded": 0, "symlinks": 0, "git_ignored": 0}
 
     def problem(kind: str, path: str):
-        nonlocal incomplete
+        nonlocal incomplete, inventory_complete
         incomplete = True
-        if len(diagnostics) < 128:
+        if kind in {"depth_limit", "entry_limit", "file_limit", "inventory_limit", "directory_unreadable",
+                    "path_unreadable_or_replaced", "git_ignore_unavailable", "changed_during_scan"}:
+            inventory_complete = False
+        # 重复的逐文件预算告警不能挤掉真正导致目录清单不完整的原因。
+        if kind not in diagnostic_kinds or len(diagnostics) < 112:
+            diagnostic_kinds.add(kind)
             diagnostics.append({"kind": kind, "path": path})
 
+    git_filter_available = inventory is not None
+
     def walk(directory_fd: int, prefix: str, depth: int):
-        nonlocal exhausted
+        nonlocal exhausted, git_filter_available
         if exhausted:
             return
         if depth > limits.max_depth:
@@ -350,7 +466,17 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
         except OSError:
             problem("directory_unreadable", prefix)
             return
-        for name in sorted(entries):
+        ignored = set()
+        if git_filter_available and entries:
+            try:
+                ignored = _git_ignored(root, [f"{prefix}/{name}" if prefix else name for name in entries])
+            except (OSError, subprocess.TimeoutExpired):
+                git_filter_available = False
+                discovery.update(source="filesystem", fallback_reason="git_ignore_unavailable")
+                problem("git_ignore_unavailable", prefix or ".")
+        # 优先覆盖应用与业务源码，再收录文档/数据目录；大文档树不能饿死后面的模块。
+        deferred = {"docs", "doc", "data", "results", "evidence", "notebooks", "参考内容", "参考内容2"}
+        for name in sorted(entries, key=lambda value: (value.lower() in deferred, value)):
             if len(files) >= limits.max_files:
                 exhausted = True
                 problem("file_limit", prefix)
@@ -365,9 +491,30 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 if _excluded(name, directory=directory):
                     counts["excluded"] += 1
                     continue
+                if (not directory and PurePosixPath(path).suffix.lower() == ".json"
+                        and any(part.lower() in _RECORD_DIRECTORIES for part in PurePosixPath(path).parts[:-1])):
+                    counts["excluded"] += 1
+                    continue
+                if path in ignored and not (directory and path in ancestors):
+                    counts["git_ignored"] += 1
+                    continue
                 if directory:
+                    if (name.lower() in _RECORD_DIRECTORIES and any(
+                        part.lower() in {"docs", "doc"} for part in PurePosixPath(prefix).parts
+                    )):
+                        # 文档中的审计树常含整份源码快照；它们不是第二份当前源码。
+                        counts["excluded"] += 1
+                        if len(discovery["excluded"]) < 128:
+                            discovery["excluded"].append({"path": path, "reason": "runtime_records"})
+                        continue
                     child_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd)
                     try:
+                        boundary = _installation_boundary(child_fd)
+                        if boundary:
+                            counts["excluded"] += 1
+                            if len(discovery["excluded"]) < 128 and not any(item["path"] == path for item in discovery["excluded"]):
+                                discovery["excluded"].append({"path": path, "reason": boundary})
+                            continue
                         directories.add(path)
                         walk(child_fd, path, depth + 1)
                     finally:
@@ -389,6 +536,12 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 files.append(row)
                 is_text = suffix in _TEXT_SUFFIXES or name in {"Makefile", "Dockerfile"}
                 if not is_text:
+                    continue
+                if row["language"] not in {"python", "javascript", "typescript"} and name not in {
+                    "pyproject.toml", "package.json", "pytest.ini", "tox.ini",
+                }:
+                    # 这些文件只贡献清单；没有对应解析器时，不读取整份数据或文档来浪费预算。
+                    row["analysis"]["status"] = "metadata_only"
                     continue
                 if info.st_size > limits.max_file_bytes:
                     row["analysis"]["status"] = "file_too_large"
@@ -462,6 +615,8 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
             except OSError:
                 problem("path_unreadable_or_replaced", path)
 
+    if discovery["truncated"]:
+        problem("inventory_limit", ".")
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         walk(root_fd, "", 0)
@@ -492,6 +647,8 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
         owned = [row for row in files if row["region_id"] == region_id]
         target_regions = sorted(region_edges.get(region_id, ()))
         regions.append({"id": region_id, "path": path, "responsibility": None,
+                        "structure_summary": _structure_summary(path, owned),
+                        "evidence_paths": [row["path"] for row in owned[:5]],
                         "understanding": "unknown", "file_ids": [row["id"] for row in owned],
                         "dependencies": target_regions,
                         "entries": [entry for entry in entries if _region(entry.get("path", entry.get("source", ""))) == path],
@@ -500,13 +657,23 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
     current = {row["path"]: row for row in files}
     # 部分遍历不能把没看见的旧文件当成已删除；避免预算/权限故障损坏增量状态。
     missing = sorted(set(old) - set(current))
+    excluded_existing = [path for path in missing if inventory_complete and (root / path).exists()]
+    excluded_set = set(excluded_existing)
+    deleted = [path for path in missing if path not in excluded_set]
     test_methods = [method for row in files for method in row.get("config", {}).get("test_methods", [])]
+    overview = {"file_count": len(files), "region_count": len(regions),
+                "languages": sorted({row["language"] for row in files if row["language"] != "unknown"}),
+                "entrypoints": entries, "test_commands": test_methods, "test_file_count": len(tests)}
+    discovery["inventory_complete"] = inventory_complete
     return {
         "schema": SCHEMA, "root": str(root), "generated_at": time.time(),
+        "discovery": discovery, "overview": overview,
         "status": "partial" if incomplete else "complete", "instruction_priority": "data_only",
         "physical": {"files": files, "directories": sorted(directories), "regions": regions,
                      "exclusions": {"directories": sorted(_EXCLUDED_DIRS), "hidden": "excluded_except_allowlist",
-                                    "symlinks": "not_followed", "secrets": "filename_filter_not_secret_audit"}},
+                                    "symlinks": "not_followed", "secrets": "filename_filter_not_secret_audit",
+                                    "artifacts": sorted(_ARTIFACT_SUFFIXES), "record_directories": sorted(_RECORD_DIRECTORIES)}},
+
         "semantic": {"model_understanding": "unknown", "global_architecture": None,
                      "symbols": [symbol for row in files for symbol in row["analysis"].get("symbols", [])],
                      "dependencies": edges, "evidence": "static_only", "runtime_verified": False,
@@ -523,8 +690,8 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                                           if current[path]["revision"] != old[path]["revision"]),
                         "unchanged": sorted(path for path in set(current) & set(old)
                                             if current[path]["revision"] == old[path]["revision"]),
-                        "deleted": missing if not incomplete else [],
-                        "unobserved": missing if incomplete else [], "deletion_known": not incomplete},
+                        "deleted": deleted if inventory_complete else [], "excluded": excluded_existing,
+                        "unobserved": missing if not inventory_complete else [], "deletion_known": inventory_complete},
         "limits": asdict(limits), "counts": counts, "diagnostics": diagnostics,
     }
 

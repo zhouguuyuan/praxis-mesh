@@ -131,20 +131,23 @@ def _conflicts(settings):
                     raise ValueError("发现未归属本安装的旧框架或重复平台 Hook；请先由其安装者退役")
 
 
-def _paths(client, root, scope):
+def _paths(client, root, scope, bundle="platform"):
     base = root / (".claude" if client == "claude-code" else ".agents")
-    settings = base / ("settings.json" if scope == "user" else "settings.local.json") if client == "claude-code" else None
-    return base, base / "skills" / "praxismesh" / "SKILL.md", settings, base / ".praxismesh-integration.json"
+    settings = base / ("settings.json" if scope == "user" else "settings.local.json") if client == "claude-code" and bundle == "platform" else None
+    name = "praxismesh" if bundle == "platform" else "praxismesh-skills"
+    receipt = ".praxismesh-integration.json" if bundle == "platform" else ".praxismesh-skills.json"
+    return base, base / "skills" / name / "SKILL.md", settings, base / receipt
 
 
-def _project_guard(root, client):
+def _project_guard(root, client, bundle="platform"):
     """只忽略本接入的机器文件，不把其他技能或用户配置藏起来。"""
-    base, _, settings, _ = _paths(client, root, "project")
-    patterns = ["skills/praxismesh/", ".praxismesh-integration.json", ".praxismesh-integration.lock",
+    base, skill, settings, receipt = _paths(client, root, "project", bundle)
+    patterns = [f"skills/{skill.parent.name}/", receipt.name, ".praxismesh-integration.lock",
                 ".praxismesh-settings-backup-*", ".praxismesh-write-*"]
     if settings:
         patterns.append("settings.local.json")
-    fallback = f"# PraxisMesh local integration {client} / begin".encode() in (_read(base / ".gitignore") or b"")
+    tag = client + (" skills" if bundle == "skills" else "")
+    fallback = f"# PraxisMesh local integration {tag} / begin".encode() in (_read(base / ".gitignore") or b"")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["LC_ALL"] = "C"
 
@@ -176,22 +179,22 @@ def _project_guard(root, client):
         prefix = "/"
     if fallback:
         path, prefix = base / ".gitignore", "/"
-    marker = f"# PraxisMesh local integration {client} {prefix}"
+    marker = f"# PraxisMesh local integration {tag} {prefix}"
     block = ("\n" + marker + " begin\n" + "\n".join(prefix + p for p in patterns)
              + "\n" + marker + " end\n").encode()
     return path, block, marker.encode()
 
 
-def _plan(action, client, root, scope, home, python):
-    base, skill, settings_path, receipt_path = _paths(client, root, scope)
-    report = {"status": "planned", "client": client, "scope": scope, "client_home": str(root),
+def _plan(action, client, root, scope, home, python, bundle="platform"):
+    base, skill, settings_path, receipt_path = _paths(client, root, scope, bundle)
+    report = {"status": "planned", "client": client, "bundle": bundle, "scope": scope, "client_home": str(root),
               "data_home": str(home), "activation": "next_session", "client_loaded": "unverified",
               "hook_registered": False, "hook_support": "SessionStart" if settings_path else "not_supported",
               "changes": [], "conflicts": [], "model_calls": 0}
     snapshots = {p: _read(p) for p in (skill, receipt_path)}
     if settings_path:
         snapshots[settings_path] = _read(settings_path)
-    guard = _project_guard(root, client) if scope == "project" else None
+    guard = _project_guard(root, client, bundle) if scope == "project" else None
     if guard:
         snapshots[guard[0]] = _read(guard[0])
     receipt = _object(snapshots[receipt_path]) if snapshots[receipt_path] is not None else None
@@ -246,7 +249,8 @@ def _plan(action, client, root, scope, home, python):
         changes.append((receipt_path, snapshots[receipt_path], None))
     else:
         command = shlex.join([python, "-I", "-m", "praxismesh", "--data-home", str(home)])
-        content = files("praxismesh").joinpath("_client/SKILL.md").read_text(encoding="utf-8").replace("{{command}}", command)
+        resource = "SKILL.md" if bundle == "platform" else "DISCOVERY.md"
+        content = files("praxismesh").joinpath(f"_client/{resource}").read_text(encoding="utf-8").replace("{{command}}", command)
         hook = {"type": "command", "command": command + " hook --client claude-code", "timeout": 10} if settings_path else None
         desired = {"schema": SCHEMA, "client": client, "scope": scope, "data_home": str(home),
                    "python": python, "skill_content": content, "hook": hook}
@@ -307,9 +311,9 @@ def _lock(base):
         yield
 
 
-def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None):
+def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None, bundle="platform"):
     """plan/status 无写入；安装和卸载须显式 apply，目标必须由调用者选择。"""
-    if client not in CLIENTS or scope not in ("user", "project") or action not in ("plan", "install", "status", "uninstall"):
+    if client not in CLIENTS or bundle not in ("platform", "skills") or scope not in ("user", "project") or action not in ("plan", "install", "status", "uninstall"):
         raise ValueError("未知接入动作、客户端或作用域")
     root = Path(client_home).expanduser().absolute()
     home = Path(data_home).expanduser().resolve()
@@ -320,12 +324,12 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
         raise ValueError("客户端根目录不能包含控制字符，以免破坏本地配置和 Git 忽略规则")
     _safe(root)
     def planned():
-        return _plan(action, client, root, scope, home, python)
+        return _plan(action, client, root, scope, home, python, bundle)
     try:
         report, changes = planned()
         if not apply or action in ("plan", "status") or not changes:
             return report
-        with _lock(_paths(client, root, scope)[0]):
+        with _lock(_paths(client, root, scope, bundle)[0]):
             report, changes = planned()
             if not changes:
                 return report
@@ -352,7 +356,7 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
                 detail = f"；补偿恢复未完成，请保留现场：{unrestored}" if unrestored else "；本次已写内容已补偿恢复"
                 raise ValueError(f"接入写入失败：{type(exc).__name__}: {exc}{detail}") from exc
             report["status"] = "removed" if action == "uninstall" else "installed"
-            report["hook_registered"] = bool(client == "claude-code" and action != "uninstall")
+            report["hook_registered"] = bool(client == "claude-code" and bundle == "platform" and action != "uninstall")
             report["settings_backups"] = backups
             return report
     except (TypeError, ValueError) as exc:
@@ -367,3 +371,5 @@ def configure(commands):
     parser.add_argument("--client-home", type=Path, required=True, help="明确选择的用户目录或项目目录，不自动扫描 HOME")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
     parser.add_argument("--apply", action="store_true", help="实际安装/卸载；省略时只读计划")
+    parser.add_argument("--bundle", choices=("platform", "skills"), default="platform",
+                        help="platform 部署平台技能及受支持 Hook；skills 仅部署技能发现入口，不写 settings")

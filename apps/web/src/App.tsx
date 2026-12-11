@@ -8,6 +8,7 @@ import { collection, formatTime, mergeEvents, reportedCost, semanticRegions, sta
 import { clearBrowserSession, getAuthenticationError, request, setAccessToken, subscribeEvents } from './api';
 import { Activity } from './Activity';
 import { TaskList } from './TaskList';
+import './ProjectExperience.css';
 const ProjectGraph = lazy(() => import('./ProjectGraph').then(module => ({default: module.ProjectGraph})));
 const Extensions = lazy(() => import('./Extensions').then(module => ({default: module.Extensions})));
 const Automation = lazy(() => import('./Automation').then(module => ({default: module.Automation})));
@@ -23,7 +24,7 @@ const Changes = lazy(() => import('./Changes').then(module => ({default: module.
 
 const pages = [
   ['overview','概览',LayoutGrid], ['workspaces','工作空间',Folder], ['intelligence','项目认知',Network],
-  ['tasks','任务',ListTodo], ['agents','Agent',Bot], ['models','模型',Layers], ['gateway','网关',Network],
+  ['tasks','任务',ListTodo], ['agents','Agent',Bot], ['gateway','网关',Network],
   ['memory','记忆',Database], ['changes','代码变更',Folder], ['automation','自动化',Timer], ['extensions','扩展',Puzzle], ['settings','设置',Settings],
 ] as const;
 type Page = typeof pages[number][0];
@@ -32,8 +33,9 @@ type TaskTarget = {taskId:string; workspaceId:string};
 
 function readNavigation(): Navigation {
   const parameters=new URLSearchParams(window.location.search);
+  const requested=parameters.get('page')==='models'?'gateway':parameters.get('page');
   return {
-    page:pages.find(([key])=>key===parameters.get('page'))?.[0]??'overview',
+    page:pages.find(([key])=>key===requested)?.[0]??'overview',
     workspaceId:parameters.get('workspace')??'',
     taskId:parameters.get('task')??'',
   };
@@ -83,6 +85,8 @@ export default function App() {
   const [location,navigate] = useNavigation();
   const {page,workspaceId} = location;
   const [region,setRegion] = useState<Region>();
+  const [fileLimit,setFileLimit]=useState(50);
+  useEffect(()=>setFileLimit(50),[region?.id]);
   const [path,setPath] = useState('');
   const [workspaceDialog,setWorkspaceDialog] = useState(false);
   const [taskDialog,setTaskDialog] = useState(false);
@@ -114,11 +118,12 @@ export default function App() {
   const map = useQuery({queryKey:['map',id],queryFn:()=>request<ProjectMap>(`/workspaces/${id}/map`),enabled:!!id && ['overview','intelligence'].includes(page),retry:false});
   const runs = useQuery({queryKey:['runs',taskId],queryFn:async()=>collection<Run>(await request(`/tasks/${taskId}/runs`),'runs'),enabled:!!taskId,retry:false});
 
-  const addWorkspace = useMutation({mutationFn:()=>request<Workspace>('/workspaces',{method:'POST',body:JSON.stringify({path:path.trim(),kind:workspaceKind})}),
+  const addWorkspace = useMutation({mutationFn:(input:{path:string;kind:string})=>request<Workspace>('/workspaces',{method:'POST',body:JSON.stringify(input)}),
     onSuccess:(workspace)=>{
       cache.setQueryData<Workspace[]>(['workspaces'],current=>[workspace,...(current??[]).filter(item=>item.id!==workspace.id)]);
-      selectWorkspace(workspace.id);setPath('');setWorkspaceDialog(false);
+      navigate({page:'intelligence',workspaceId:workspace.id,taskId:''});setPath('');setWorkspaceDialog(false);
       void cache.invalidateQueries({queryKey:['workspaces']});
+      scan.mutate(workspace.id);
     }});
   const addTask = useMutation({mutationFn:()=>request<Task>('/tasks',{method:'POST',body:JSON.stringify({workspace_id:id,goal:goal.trim(),acceptance:acceptance.split('\n').map(value=>value.trim()).filter(Boolean),constraints:[]})}),
     onSuccess:(task)=>{
@@ -243,10 +248,11 @@ export default function App() {
           </form>
         </PanelDialog>
       </div></header>
-      <div className={`work-area ${page==='gateway'?'gateway-work-area':''}`}><main>
+      <div className={`work-area ${!['intelligence','tasks'].includes(page)?'gateway-work-area':''}`}><main>
         <div className="page-heading"><div><h1>{title}</h1><p>{page==='gateway'?'查看显式连接的本机网关；此页不是项目或任务的执行授权。':active ? active.root : '在任何目录开始工作，不需要向项目部署框架。'}</p></div>
           {page!=='gateway'&&<select aria-label="选择工作空间" value={id??''} onChange={e=>selectWorkspace(e.target.value)}><option value="" disabled>选择工作空间</option>{workspaces.data?.map(ws=><option value={ws.id} key={ws.id}>{ws.root.split('/').pop()} / {statusLabel(ws.kind)}</option>)}</select>}</div>
         <Failure error={authenticationError}/>
+        {!workspaceDialog&&<Failure error={addWorkspace.error}/>}
         {workspaces.isSuccess&&workspaceId&&!active&&<>
           <Failure error="此工作空间不可用，可能已移除或链接已失效。"/>
           <button className="secondary-button" onClick={()=>navigate({page:workspaces.data[0]?page:'workspaces',workspaceId:workspaces.data[0]?.id??'',taskId:''})}>返回可用工作空间</button>
@@ -257,11 +263,11 @@ export default function App() {
         {workspaces.isError&&<button className="secondary-button" disabled={workspaces.isFetching} onClick={()=>void workspaces.refetch()}>重试连接平台</button>}
         {(page==='overview'||page==='workspaces') && <>
           <div className="workspace-toolbar"><h2>{page==='overview'?'继续工作':'已登记的工作空间'}</h2><PanelDialog title="接入工作空间" open={workspaceDialog} onOpenChange={open=>{setWorkspaceDialog(open);if(open)addWorkspace.reset();}} pending={addWorkspace.isPending} button={<button className="secondary-button"><Plus size={15}/>接入目录</button>}>
-            <form onSubmit={event=>submit(event,()=>{if(!addWorkspace.isPending&&path.trim())addWorkspace.mutate();})}>
+            <form onSubmit={event=>submit(event,()=>{if(!addWorkspace.isPending&&path.trim())addWorkspace.mutate({path:path.trim(),kind:workspaceKind});})}>
               <fieldset className="dialog-fields" disabled={addWorkspace.isPending}>
                 <label>本机绝对路径<input value={path} onChange={e=>setPath(e.target.value)} required placeholder="/path/to/workspace"/></label>
                 <label>空间策略<select aria-label="空间策略" value={workspaceKind} onChange={event=>setWorkspaceKind(event.target.value)}><option value="persistent">持久项目</option><option value="temporary">临时工作</option><option value="external">外部空间（默认拒绝根外访问）</option></select></label>
-                <p className="hint">只登记目录，不复制、移动或删除源文件；持久状态保存在平台数据目录。</p>
+                <p className="hint">接入后自动识别项目结构。不复制、移动或删除源文件，不调用模型。</p>
                 <Failure error={addWorkspace.error}/><button className="primary-button" disabled={!path.trim()}>{addWorkspace.isPending?'登记中…':`登记${statusLabel(workspaceKind)}工作空间`}</button>
               </fieldset>
             </form>
@@ -271,20 +277,19 @@ export default function App() {
           {page==='workspaces'&&active&&<Suspense fallback={<p className="muted">正在读取生命周期…</p>}><WorkspaceLifecycle key={active.id} workspace={active}/></Suspense>}
           {page==='overview'&&active&&<><div className="section-title"><h2>当前任务</h2><button className="quiet-button" onClick={()=>setPage('tasks')}>查看任务</button></div><TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={value=>navigate({page:'tasks',workspaceId:id??'',taskId:value})} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/></>}
         </>}
-        {page==='intelligence'&&<><div className="workspace-toolbar"><div><h2>持续项目认知</h2><p className="muted">结构扫描无需模型。语义分析与实际运行分别记录。</p></div><button className="secondary-button" disabled={!id||scanPending} onClick={()=>{if(id)scan.mutate(id);}}><RefreshCw size={15}/>{scanPending?'扫描中':'扫描 / 增量更新'}</button></div><Failure error={scanStates.at(-1)?.error}/>{map.data?<Suspense fallback={<p className="muted">正在加载关系图…</p>}><ProjectGraph map={map.data} selected={region?.id} onSelect={setRegion}/></Suspense>:<Empty title="尚无可用的项目地图">选择工作空间后运行结构扫描。地图缺失或过时不会阻止任务。</Empty>}<Failure error={map.error}/>{id&&<Suspense fallback={<p className="muted">正在读取周期维护…</p>}><SemanticAnalysis key={`semantic/${id}`} workspaceId={id} runtimes={runtimes.data??[]} onTasks={()=>{void cache.invalidateQueries({queryKey:['tasks',id]});navigate({page:'tasks',taskId:''});}}/><MapMaintenance key={id} workspaceId={id} onAutomation={()=>setPage('automation')}/></Suspense>}</>}
+        {page==='intelligence'&&<><div className="workspace-toolbar"><div><h2>认识这个项目</h2><p className="muted">一键识别源码模块、启动入口和测试方式，无需填写模型参数。</p></div><button className="secondary-button" disabled={!id||scanPending} onClick={()=>{if(id)scan.mutate(id);}}><RefreshCw size={15}/>{scanPending?'正在识别项目…':'一键识别项目'}</button></div><Failure error={scanStates.at(-1)?.error}/>{map.data?<Suspense fallback={<p className="muted">正在加载关系图…</p>}><ProjectGraph map={map.data} selected={region?.id} onSelect={setRegion} connecting={addWorkspace.isPending} onConnect={root=>addWorkspace.mutate({path:root,kind:'persistent'})}/></Suspense>:<Empty title={scanPending?'正在识别项目':'还没有识别这个项目'}>点击“一键识别项目”即可生成模块、入口和测试概况；只读取本机文件。</Empty>}{!scanPending&&!map.data&&map.error&&!String(map.error.message).includes('还没有项目地图')&&<Failure error={map.error}/>}{id&&<Suspense fallback={<p className="muted">正在读取周期维护…</p>}><SemanticAnalysis key={`semantic/${id}`} workspaceId={id} runtimes={runtimes.data??[]} onTasks={()=>{void cache.invalidateQueries({queryKey:['tasks',id]});navigate({page:'tasks',taskId:''});}}/><details className="advanced-settings"><summary>自动更新与高级设置</summary><MapMaintenance key={id} workspaceId={id} onAutomation={()=>setPage('automation')}/></details></Suspense>}</>}
         {page==='tasks'&&<>{id?<TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>:<Empty title="先选择工作空间">在“工作空间”中接入本机目录，再创建任务。</Empty>}{task&&<section className="run-panel"><div className="section-title"><h2>实际执行</h2><Badge value={task.status}/></div><p>{task.goal}</p><div className="run-controls"><select aria-label="选择 Runtime" value={runtime} disabled={launchPending} onChange={e=>setRuntime(e.target.value)}><option value="">选择已安装的 Runtime</option>{runtimes.data?.map(rt=><option key={rt.id} value={rt.id} disabled={!rt.available}>{rt.id}{!rt.available?'（不可用）':''}</option>)}</select><label className="terminal-opt-in"><input type="checkbox" checked={terminalMode} disabled={launchPending||selectedRuntime?.capabilities?.terminal_opt_in!==true} onChange={event=>setTerminalMode(event.target.checked)}/>显式启用原生 PTY 交互</label><button className="primary-button" disabled={!selectedRuntime?.available||launchPending||!!executionBlocker} onClick={()=>launch.mutate({taskId,workspaceId:id!,runtime,terminal:terminalMode&&selectedRuntime?.capabilities?.terminal_opt_in===true})}>{launchPending?'执行请求处理中…':'开始执行'}</button></div><p className="hint">执行保留原生 Runtime 的权限与费用规则；退出码不单独证明任务成功。</p>{executionBlocker&&<p className="hint">{executionBlocker}</p>}{launchPending&&<p className="hint" role="status">请求尚未返回；运行是否开始以执行记录和事件为准。</p>}<Failure error={runtimes.error}/>{runtimes.isError&&<button className="secondary-button" disabled={runtimes.isFetching} onClick={()=>void runtimes.refetch()}>重试读取 Runtime</button>}<Failure error={launchStates.at(-1)?.error}/><Failure error={lastCancel?.error}/>{lastCancel?.status==='success'&&runs.data?.some(run=>run.id===cancelledRunId&&['pending','running'].includes(run.status))&&<p className="hint" role="status">取消请求已发送，等待 Runtime 确认；不代表运行已结束。</p>}<Failure error={completeStates.at(-1)?.error}/>{runs.isPending&&<p className="muted" role="status">正在读取执行记录…</p>}<Failure error={runs.error}/>{runs.isError&&<button className="secondary-button" disabled={runs.isFetching} onClick={()=>void runs.refetch()}>重试读取执行记录</button>}{(task.status==='awaiting_acceptance'||(task.status==='running'&&runs.data?.at(-1)?.status==='succeeded'))&&<form onSubmit={event=>submit(event,()=>{if(!completePending)complete.mutate({taskId,workspaceId:id!,evidence:{...evidence}});})}><h3>提交目标验收证据</h3><p className="hint">这是调用方验收声明，不代表平台独立验证了产物。请逐项填写实际证据，未验证时保持等待。</p>{task.acceptance?.map(criterion=><label key={criterion}>{criterion}<textarea required disabled={completePending} value={evidence[criterion]??''} onChange={event=>setEvidence(current=>({...current,[criterion]:event.target.value}))}/></label>)}<button className="primary-button" disabled={completePending||!task.acceptance?.length||!task.acceptance.every(criterion=>evidence[criterion]?.trim())}>{completePending?'提交中…':'提交验收声明'}</button></form>}{runs.data?.map(run=><div className="run-row" key={run.id}><span><strong>{run.runtime}</strong><small>{run.id}</small></span><Badge value={run.status}/><span>退出码 {run.process_exit_code??'未知'}</span>{run.result?.terminal===true&&<button className="quiet-button" onClick={()=>setTerminalRun(run.id)}>打开原生终端 / 回放</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={cancelPending} onClick={()=>cancel.mutate({taskId,workspaceId:id!,runId:run.id})}>{cancelPending?'取消请求中…':'取消'}</button>}</div>)}{terminalRun&&<Suspense fallback={<p className="muted">正在加载原生终端…</p>}><TerminalPanel key={`${taskId}/${terminalRun}/${connectionRevision}`} taskId={taskId} runId={terminalRun} onClose={()=>setTerminalRun('')}/></Suspense>}</section>}</>}
         {page==='agents'&&<><Suspense fallback={<p className="muted">正在读取组织职责与任职…</p>}><Organization key={id??'all'} workspaceId={id}/></Suspense><h2 className="section-title">可发现的 Runtime</h2><p className="muted">可执行程序存在不等于已认证、已授权或模型可用。</p><Failure error={runtimes.error}/><div className="runtime-list">{runtimes.data?.map(rt=><section className="runtime-row" key={rt.id}><Bot size={22}/><div><h3>{rt.id}</h3><p>{rt.executable??rt.reason??'未报告可执行路径'}</p><div className="capability-tags">{Object.entries(rt.capabilities??{}).map(([key,value])=><span key={key}>{key}: {String(value)}</span>)}</div></div><Badge value={rt.available?'available':'unavailable'}/></section>)}</div></>}
         {page==='memory'&&(id?<Suspense fallback={<p className="muted">正在读取工作空间记忆…</p>}><Memory key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">接入目录后，可以检索和管理有来源的工作空间记忆。</Empty>)}
         {page==='changes'&&(id?<Suspense fallback={<p className="muted">正在读取代码变更…</p>}><Changes key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">代码变更只读取已登记工作空间，不接受任意仓库路径。</Empty>)}
-        {page==='extensions'&&<Suspense fallback={<p className="muted">正在读取插件服务…</p>}><Extensions/></Suspense>}
+        {page==='extensions'&&<Suspense fallback={<p className="muted">正在读取插件服务…</p>}><Extensions key={id??'user'} workspaceId={id}/></Suspense>}
         {page==='automation'&&<Suspense fallback={<p className="muted">正在读取调度服务…</p>}><Automation key={id} workspaceId={id} runtimes={runtimes.data??[]}/></Suspense>}
-        {page==='gateway'&&<Suspense fallback={<p className="muted">正在读取网关快照…</p>}><Gateway/></Suspense>}
-        {page==='models'&&<Suspense fallback={<p className="muted">正在加载能力需求…</p>}><Models/></Suspense>}
+        {page==='gateway'&&<Suspense fallback={<p className="muted">正在读取网关快照…</p>}><Gateway/><details className="advanced-settings"><summary>高级：任务能力建议</summary><Models/></details></Suspense>}
         {page==='settings'&&<section className="settings-panel"><h2>连接与隐私</h2><dl><dt>API</dt><dd>当前服务的 /api，同源访问</dd><dt>数据</dt><dd>平台集中存储，不向项目写入会话和缓存</dd><dt>遥测</dt><dd>工作台不加载远程字体、CDN 或统计脚本</dd><dt>接管</dt><dd>不会自动修改原生 Agent settings 或权限</dd></dl><p>常规方式：使用本机启动器 <code>praxismesh open</code> 自动登录；刷新不需重复输入，长期 Bearer 不会交给页面。</p><form onSubmit={event=>submit(event,()=>{setAccessToken(accessToken);setConnectionRevision(value=>value+1);void cache.invalidateQueries();})}><label>高级/备用：本机平台访问令牌<input type="password" autoComplete="off" value={accessToken} onChange={e=>setToken(e.target.value)} /></label><p className="hint">仅保存在当前页面内存中；不会写入 URL、浏览器持久存储或发送给外部服务。</p><button className="primary-button">应用当前页面连接</button></form><button className="secondary-button" type="button" onClick={()=>logout.mutate()} disabled={logout.isPending}>退出本页登录</button><Failure error={logout.error}/></section>}
-      </main>{page!=='gateway'&&<aside className="inspector"><div className="inspector-title">检查器 <span>当前选择</span></div>
-        {region&&map.data?<><div className="inspector-icon"><Network size={24}/></div><h2>{region.path}</h2><p>{region.responsibility??'区域职责尚未经过语义分析。'}</p><dl><dt>职责认知</dt><dd>{region.understanding}</dd><dt>风险评估</dt><dd>{region.risk_assessment==='unknown'?'未知，不表示低风险':region.risk_assessment}</dd><dt>运行验证</dt><dd>{map.data.semantic.runtime_verified?'已报告验证':'未验证'}</dd></dl><h3>相关文件</h3><ul className="file-list">{region.file_ids.map(fileId=>{const file=map.data!.physical.files.find(item=>item.id===fileId);return <li key={fileId}>{file?.path??fileId}<small>{file?.analysis.status??'未知'}</small></li>;})}</ul><h3>静态入口</h3>{region.entries.length?region.entries.map((entry,index)=><code key={index}>{entry.command??entry.path??entry.source}</code>):<p>未提取到入口，不代表不存在。</p>}</>
+      </main>{['intelligence','tasks'].includes(page)&&<aside className="inspector"><div className="inspector-title">检查器 <span>当前选择</span></div>
+        {page==='intelligence'&&region&&map.data?<><div className="inspector-icon"><Network size={24}/></div><h2>{region.path==='.'?'项目说明与配置':region.path}</h2><p>{region.responsibility??region.structure_summary??`已收录 ${region.file_ids.length} 个文件，可在下方查看。`}</p><details className="inspector-evidence"><summary>分析依据</summary><dl><dt>结构来源</dt><dd>{region.understanding==='model_inferred'?'AI 分析，见关联源码':'本机文件扫描'}</dd><dt>风险评估</dt><dd>{region.risk_assessment==='unknown'?'尚未专项评估，不能据此判断低风险':region.risk_assessment}</dd><dt>运行依据</dt><dd>{map.data.semantic.runtime_verified?'已报告验证':'扫描未执行项目命令'}</dd></dl></details><h3>相关文件（{region.file_ids.length}）</h3><ul className="file-list">{region.file_ids.slice(0,fileLimit).map(fileId=>{const file=map.data!.physical.files.find(item=>item.id===fileId);return <li key={fileId}>{file?.path??fileId}<small>{statusLabel(file?.analysis.status)}</small></li>;})}</ul>{region.file_ids.length>fileLimit&&<button className="quiet-button" onClick={()=>setFileLimit(value=>value+100)}>继续显示文件（还有 {region.file_ids.length-fileLimit} 个）</button>}<h3>启动入口</h3>{region.entries.length?region.entries.map((entry,index)=><code key={index}>{entry.command??entry.path??entry.source}</code>):<p>此模块没有声明独立启动命令。</p>}</>
         :task?<><div className="inspector-icon"><ListTodo size={24}/></div><Badge value={task.status}/><h2>{task.goal}</h2><dl><dt>Task</dt><dd>{task.id}</dd><dt>任务片</dt><dd>{task.slice_id}</dd><dt>创建时间</dt><dd>{formatTime(task.created_at)}</dd><dt>费用</dt><dd>{cost===null?'未报告':`$${cost.toFixed(4)}（已报告部分）`}</dd></dl><p className="hint">此处仅显示已选任务的数据，不广播其他任务片的临时上下文。</p></>
-        :<><div className="inspector-icon"><Layers size={24}/></div><h2>让工作可见</h2><p>选择一个任务或项目区域，查看它的文件、运行事件与上下文。</p><div className="inspector-note"><span>数据的边界</span><p>未知保持未知。静态结构不等于语义理解，进程结束不等于目标完成。</p></div></>}
+        :<><div className="inspector-icon"><Layers size={24}/></div><h2>让工作可见</h2><p>选择一个任务或项目区域，查看它的文件、运行事件与上下文。</p><div className="inspector-note"><span>从这里开始</span><p>项目认知默认展示本机识别结果。点击模块可查看源码清单与启动入口；需要职责解释时，再运行可选的 AI 深入理解。</p></div></>}
       </aside>}</div>{page!=='gateway'&&<Activity events={events} connected={stream} error={streamError}/>}
     </div>
   </div>;

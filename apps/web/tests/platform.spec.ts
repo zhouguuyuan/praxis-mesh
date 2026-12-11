@@ -19,7 +19,7 @@ test('真实平台登记目录、创建含验收目标的任务并扫描项目',
     await page.getByLabel('本机绝对路径').fill(root);
     await page.getByRole('button',{name:'登记持久工作空间',exact:true}).click();
     await page.keyboard.press('Escape');
-    await expect(page.locator('.workspace-list')).toContainText(root);
+    await expect(page.getByRole('region',{name:'项目概况'})).toContainText(root.split('/').pop()!);
     await page.getByRole('button',{name:'新任务',exact:true}).click();
     await page.getByLabel('任务目标').fill('检查临时项目的结构');
     await page.getByLabel('验收条件（每行一项）').fill('结构扫描中包含 main.py');
@@ -28,13 +28,16 @@ test('真实平台登记目录、创建含验收目标的任务并扫描项目',
     await page.keyboard.press('Escape');
     await expect(page.locator('.run-panel')).toContainText('退出码不单独证明任务成功');
     await page.getByRole('button',{name:'项目认知',exact:true}).click();
-    await page.getByRole('button',{name:'扫描 / 增量更新',exact:true}).click();
+    await page.getByRole('button',{name:'一键识别项目',exact:true}).click();
+    await page.getByRole('button',{name:'关系图',exact:true}).click();
     await expect(page.locator('.react-flow__node')).toHaveCount(1);
     await page.locator('.react-flow__node').click();
     await expect(page.locator('.inspector')).toContainText('main.py');
-    await expect(page.locator('.inspector')).toContainText('未知，不表示低风险');
+    await page.locator('.inspector').getByText('分析依据',{exact:true}).click();
+    await expect(page.locator('.inspector')).toContainText('尚未专项评估，不能据此判断低风险');
     await page.screenshot({path:testInfo.outputPath('real-local-platform.png'),fullPage:true});
-    await page.getByRole('button',{name:'模型',exact:true}).click();
+    await page.getByRole('button',{name:'网关',exact:true}).click();
+    await page.getByText('高级：任务能力建议',{exact:true}).click();
     await page.getByRole('button',{name:'计算需求建议，不执行模型',exact:true}).click();
     await expect(page.getByRole('heading',{name:/建议等级/})).toBeVisible();
     await expect(page.locator('.memory-record')).toContainText('实际服务模型：未知；实际成本：未知');

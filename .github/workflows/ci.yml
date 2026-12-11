@@ -41,6 +41,10 @@ jobs:
         run: python -m pytest tests/test_store_transactions.py tests/test_task_queries.py tests/test_automation_initialization.py -q
       - name: Check read-only context initialization and gateway projection
         run: python -m pytest tests/test_context_initialization.py tests/test_gateway_view.py -q
+      - name: Check candidate pool HTTP connection and safe management
+        run: |
+          python -m pip install -e ./llm_gateway
+          python -m pytest tests/test_gateway_management.py tests/test_gateway_pool_store.py tests/test_gateway_view.py -q
       - name: Check persistent project onboarding and explicit runtime consumption
         run: python -m pytest tests/test_project_onboarding.py tests/test_project_onboarding_cli.py tests/test_project_onboarding_runtime.py -q
       - name: Check offline Core overhead plans, actual role tasks and failure evidence
@@ -59,6 +63,8 @@ jobs:
         run: python -m pytest tests/test_terminal_api.py tests/test_workspace_api.py tests/test_semantic_api.py -q
       - name: Check client integration lifecycle and wheel/sdist resources
         run: python -m pytest tests/test_client_install.py tests/test_web_assets_package.py tests/test_hook_startup.py -q
+      - name: Check client capability discovery and explicit skill bundle installation
+        run: python -m pytest tests/test_client_capabilities.py tests/test_client_capabilities_api.py tests/test_client_skills_install.py -q
       - run: python -m praxismesh --help
       - name: Measure final resources
         if: always()
@@ -160,8 +166,8 @@ jobs:
       - run: python -m pip install -e '.[dev,plugins,intelligence,vectors,embeddings-onnx]'
       - name: Check deterministic and semantic maps
         run: python -m pytest tests/test_intelligence.py tests/test_intelligence_models.py tests/test_intelligence_service.py -q
-      - name: Check static scan semantic cache preservation
-        run: python -m pytest tests/test_map_semantic_cache.py -q
+      - name: Check source discovery boundaries and static semantic cache preservation
+        run: python -m pytest tests/test_project_discovery.py tests/test_map_semantic_cache.py -q
       - name: Check plugin lifecycle and metric honesty
         run: python -m pytest tests/test_plugins.py tests/test_benchmark_metrics.py tests/test_benchmark_runner.py -q
       - name: Check optional parsers and persistent maintenance
@@ -212,6 +218,12 @@ jobs:
       - name: Check fixtures and actual local API connection
         working-directory: apps/web
         run: npx playwright test tests/workbench.spec.ts tests/platform.spec.ts --reporter=line
+      - name: Check one-click project recognition and candidate pool editing
+        working-directory: apps/web
+        run: npx playwright test tests/usability.spec.ts --reporter=line
+      - name: Check explicit client skills and hooks management
+        working-directory: apps/web
+        run: npx playwright test --config client-capabilities.playwright.config.ts --reporter=line
       - name: Check navigation, onboarding and task actions
         working-directory: apps/web
         run: npx playwright test tests/navigation.spec.ts tests/onboarding.spec.ts tests/task-actions.spec.ts --reporter=line

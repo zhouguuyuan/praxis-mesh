@@ -203,7 +203,7 @@ def test_file_growth_cannot_overrun_total_read_budget(tmp_path, monkeypatch):
 
     def grow_then_read(fd, size):
         nonlocal grew
-        if not grew:
+        if not grew and os.fstat(fd).st_ino == source.stat().st_ino:
             grew = True
             source.write_text("pass\n" * 100)
         return original_read(fd, size)

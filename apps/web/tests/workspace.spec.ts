@@ -20,7 +20,9 @@ test('临时策略、周期地图计划与显式保守回收的真实 UI',async(
     await page.keyboard.press('Escape');
     await page.getByLabel('选择工作空间').selectOption({label:root.split('/').pop()+' / 临时'});
     await page.getByRole('button',{name:'项目认知',exact:true}).click();
-    await page.getByRole('button',{name:'扫描 / 增量更新',exact:true}).click();
+    await page.getByRole('button',{name:'一键识别项目',exact:true}).click();
+    await page.getByRole('button',{name:'关系图',exact:true}).click();
+    await page.getByText('自动更新与高级设置',{exact:true}).click();
     await expect(page.locator('.react-flow__node')).toHaveCount(1);
     const maintenance=page.getByRole('region',{name:'项目地图周期维护'});
     await expect(maintenance).toContainText('当前新鲜度未知');

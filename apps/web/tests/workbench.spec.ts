@@ -45,14 +45,17 @@ test('区域图和表格来自同一结构，职责与风险未知如实显示',
   await page.setViewportSize({width:1440,height:950});
   await page.goto('/');
   await page.getByRole('button',{name:'项目认知',exact:true}).click();
+  await page.getByRole('button',{name:'关系图',exact:true}).click();
   await expect(page.getByText('2 个区域',{exact:true})).toBeVisible();
   await page.locator('.react-flow__node').filter({hasText:'src'}).click();
-  await expect(page.locator('.inspector')).toContainText('未知，不表示低风险');
+  await page.locator('.inspector').getByText('分析依据',{exact:true}).click();
+  await expect(page.locator('.inspector')).toContainText('尚未专项评估，不能据此判断低风险');
   await expect(page.locator('.inspector')).toContainText('src/module.py');
   await page.screenshot({path:testInfo.outputPath('synthetic-map-dark.png'),fullPage:true});
   await page.getByRole('button',{name:'表格视图',exact:true}).click();
-  await expect(page.getByRole('table')).toContainText('职责认知');
-  await expect(page.getByRole('table')).toContainText('未知');
+  await expect(page.getByRole('table')).toContainText('结构 / 职责');
+  await expect(page.getByRole('table')).toContainText('点击模块查看已收录文件');
+  await expect(page.getByRole('table')).not.toContainText('unknown');
   await page.getByRole('button',{name:'切换浅色主题'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
   await page.screenshot({path:testInfo.outputPath('synthetic-map-light.png'),fullPage:true});
@@ -67,10 +70,12 @@ test('语义区划与静态结构分层，模型依赖不冒充静态关系',asy
   await fixture(page,semanticMap);
   await page.goto('/');
   await page.getByRole('button',{name:'项目认知',exact:true}).click();
+  await page.getByRole('button',{name:'关系图',exact:true}).click();
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
   await page.getByRole('button',{name:'语义区划',exact:true}).click();
   await expect(page.locator('.graph-shell')).toContainText('模型推断的职责区划与依赖');
   await expect(page.locator('.react-flow__edge')).toHaveCount(0);
+  await page.locator('.inspector').getByText('分析依据',{exact:true}).click();
   await expect(page.locator('.inspector')).toContainText('合成风险，未验证');
   await expect(page.locator('.inspector')).toContainText('src/module.py');
   await expect.poll(async()=>{const node=await page.locator('.react-flow__node').first().boundingBox();const activity=await page.locator('.activity').boundingBox();return !!node&&!!activity&&node.y+node.height<=activity.y;}).toBe(true);
@@ -88,6 +93,7 @@ test('单区域图在桌面切换手机后完整适配画布',async({page},testI
   await page.setViewportSize({width:1440,height:950});
   await page.goto('/');
   await page.getByRole('button',{name:'项目认知',exact:true}).click();
+  await page.getByRole('button',{name:'关系图',exact:true}).click();
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
   await page.setViewportSize({width:390,height:844});
   await expect.poll(async()=>{

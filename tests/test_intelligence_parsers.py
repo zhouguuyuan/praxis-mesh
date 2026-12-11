@@ -176,7 +176,7 @@ def test_parser_version_and_extraction_budget_invalidate_cached_results(tmp_path
     assert third["counts"]["parsed_files"] == 1
 
 
-def test_syntax_failure_keeps_deletions_unknown(tmp_path, native):
+def test_syntax_failure_does_not_hide_observed_physical_deletion(tmp_path, native):
     old = write(tmp_path, "old.ts", "export function old() {}")
     first = analyze(tmp_path)
     old.unlink()
@@ -184,8 +184,11 @@ def test_syntax_failure_keeps_deletions_unknown(tmp_path, native):
     second = analyze(tmp_path, first)
     assert second["status"] == "partial"
     assert file_map(second)["bad.ts"]["analysis"]["status"] == "parse_error"
-    assert second["incremental"]["deleted"] == []
-    assert second["incremental"]["unobserved"] == ["old.ts"]
+    assert second["discovery"]["inventory_complete"] is True
+    assert second["incremental"]["deleted"] == ["old.ts"]
+    assert second["incremental"]["unobserved"] == []
+    assert not old.exists()
+    assert second["semantic"]["runtime_verified"] is False
 
 
 def test_optional_parser_never_imports_a_project_shadow_module(tmp_path, monkeypatch):

@@ -21,6 +21,13 @@ _LOCAL = {"localhost", "127.0.0.1", "::1"}
 _MAX_BODY = 256 * 1024
 
 
+class GatewayPoolInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pool: Literal["super", "sub"]
+    targets: list[str] = Field(min_length=1, max_length=200)
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class WorkspaceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(min_length=1, max_length=4096)
@@ -201,6 +208,22 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def gateway_view():
         return gateway_snapshot(app.state.gateway_url)
 
+    @app.get("/api/gateway/pools")
+    def gateway_pools():
+        from .gateway_management import GatewayManagementError, describe
+        try:
+            return describe(app.state.gateway_url)
+        except GatewayManagementError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
+
+    @app.put("/api/gateway/pools")
+    def save_gateway_pool(body: GatewayPoolInput):
+        from .gateway_management import GatewayManagementError, replace_pool
+        try:
+            return replace_pool(app.state.gateway_url, **body.model_dump())
+        except GatewayManagementError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
+
     from .browser_auth import BrowserSessions
     browser_sessions = BrowserSessions(access_token, _origin)
     app.state.browser_sessions = browser_sessions
@@ -213,6 +236,9 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
     from .organization_api import install_organization_api
     install_organization_api(app, platform, resolver=organization_resolver, services=organization_services)
+
+    from .client_api import install_client_api
+    install_client_api(app, platform)
 
     def plugins():
         try:
@@ -754,6 +780,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             "memory_management": {"enabled": True, "reason": "仅当前 Workspace 显式写入、更新或失效；不永久删除、不扩大指令优先级"},
             "web_workbench": app.state.web_workbench,
             "automation_management": {"enabled": True, "reason": "持久队列与显式 tick；默认 disabled，没有后台守护进程"},
+            "client_capabilities": {"enabled": True, "reason": "有界只读 Skills/Hooks 发现；接入写入复用显式 integration producer，不证明当前会话加载"},
             "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "声明式插件管理；第三方进程没有 OS 沙箱时仍 Unsupported"},
             "interactive_terminal": {"enabled": True, "reason": "显式选择支持 PTY 的 Runtime；按 Task/Run 鉴权的 WebSocket，不创建任意 Shell；断连不取消或重放"},
         })

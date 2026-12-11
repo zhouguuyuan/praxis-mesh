@@ -15,7 +15,7 @@ PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本�
 ```text
 praxismesh --data-home /instance/data integration plan|install|status|uninstall \
   --client claude-code|codex --client-home /explicit/root \
-  [--scope user|project] [--apply]
+  [--scope user|project] [--bundle platform|skills] [--apply]
 ```
 
 `--scope` 默认是 `user`。`plan` 和 `status` 只读；`install`、`uninstall` 不带 `--apply` 也只生成计划，不落库、不写配置。只有显式 `--apply` 才能执行安装或卸载。
@@ -39,6 +39,52 @@ praxismesh --data-home /instance/data integration install \
 ```
 
 安装结果报告 `installed` 或 `unchanged`，并报告 `activation=next_session`。这只表示注册配置和自有资源已经写入或保持不变，不证明客户端已经加载 skill，也不证明 SessionStart 已经触发；应用后重新打开对应客户端会话。
+
+## Skills 与 Hooks：先发现，再接入
+
+工作台的“扩展”页默认展示用户目录与当前工作空间中的技能，可按名称、用途、客户端和作用域筛选；Hooks 页列出事件、matcher、类型与来源，包含已声明启用插件的标准安装记录。不会返回 Hook command／prompt／URL／headers，也不会运行它们。插件仍由原生客户端和上游 producer 管理，不复制缓存、不接管 OMC 配置。
+
+相同的只读 CLI，无需创建数据库或开启组织治理：
+
+```bash
+praxismesh skills --project .
+# 检查另一明确客户端根目录，而不是扫描整机。
+praxismesh skills --user-home /explicit/home --project /explicit/project
+```
+
+范围仅限 `.claude/skills`、`.agents/skills`、明确 settings 和启用插件安装记录指向的 `skills/`、`hooks/hooks.json`。允许标准技能目录链接；不递归 vendor 树，不读取会话、凭据或 Provider 配置。每个文件最多读取 256KiB，每个目录／配置列表最多 256 条，格式错误、不可读或截断会保留 `warnings`。只投影技能前言中的名称与用途，不返回技能正文。`client_loaded=unverified` 始终保留：不覆盖 managed／CLI 临时层，也不把静态声明当成运行验证。请在原生客户端实际调用技能、查看 `/hooks` 并验证行为。
+
+### 可单独安装的技能发现指南
+
+`--bundle platform` 是原有默认接入；新增 `--bundle skills` **只部署 `/praxismesh-skills` 指南，不写 settings、不注册 Hook、不联网安装第三方包**。此指南教 Agent 先查本机已有能力，再按上游 Skills CLI 发现新技能，普通任务无需治理：
+
+```bash
+praxismesh --data-home /instance/data integration plan \
+  --client claude-code --client-home /explicit/project --scope project --bundle skills
+praxismesh --data-home /instance/data integration install \
+  --client claude-code --client-home /explicit/project --scope project --bundle skills --apply
+# 回退只移除这份自有指南，不影响平台 Hook 或上游技能。
+praxismesh --data-home /instance/data integration uninstall \
+  --client claude-code --client-home /explicit/project --scope project --bundle skills --apply
+```
+
+路径为客户端标准技能目录的 `praxismesh-skills/SKILL.md`，所有权记录为 `.praxismesh-skills.json`。两种 bundle 可共存、分别预览、升级和卸载，沿用已有内容漂移保护与本地 Git 忽略机制。`status`／`uninstall` 必须选择同一 `--bundle`。工作台同样提供预览→确认流程，项目级目标只能是已登记的所选工作空间，用户级目标固定为当前 HOME，不接受任意写入路径。未点击确认不写入；写入成功仍须重开客户端验证。
+
+### find-skills 和本机实用能力的上游入口
+
+“发现更多”提供 `find-skills`、`frontend-design`、OMC 的官方源码、说明与可复制命令；已发现同名声明时提示优先复用，不重复部署。推荐不是许可或安全背书，不编造安装热度。上游 `/find-skills` 与平台指南 `/praxismesh-skills` 是两个独立技能。
+
+在所选项目根手动安装上游 `find-skills` 的示例：
+
+```bash
+npx skills add vercel-labs/skills --skill find-skills -a claude-code
+# Codex 使用 -a codex；只有明确要用户级安装时才加 -g。
+npx skills find testing
+```
+
+首次 `npx` 会下载并执行软件，应先审阅上游代码、SKILL.md、脚本、许可和具体 revision，按客户端原生权限批准联网／执行。不自动安装整个技能包，不使用 `--all` 或 `--bypass-audit`。Hook 修改应先明确事件／matcher／命令／作用域、保留已有配置，在临时输入上验证，不新增默认 Stop 门禁。
+
+取舍：复用 [Vercel Skills CLI](https://github.com/vercel-labs/skills) 与 [skills.sh](https://skills.sh/) 作为发现生态，避免再造远程市场／下载执行器；[frontend-design 官方插件](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design) 保持其原生分发和许可；[OMC 官方参考](https://github.com/Yeachan-Heo/oh-my-claudecode/blob/main/docs/REFERENCE.md) 继续拥有自己的 skills 与 hooks。只提供入口和只读 metadata，不把本机安装当作源码或许可证来源。
 
 ## 写入边界
 

@@ -40,6 +40,9 @@ def parser():
     configure_git(commands)
     from .client_install import configure as configure_integration
     configure_integration(commands)
+    skills = commands.add_parser("skills", help="只读发现本机 Skills/Hooks；不调用模型或执行安装脚本")
+    skills.add_argument("--project", type=Path, help="额外查看所选项目的客户端能力")
+    skills.add_argument("--user-home", type=Path, help="显式选择客户端用户根目录；默认当前用户 HOME")
     hook = commands.add_parser("hook", help="可选 SessionStart 接入；不安装或修改用户 Hook 配置")
     hook.add_argument("--client", choices=["generic", "claude-code"], default="generic")
     ws = commands.add_parser("workspace").add_subparsers(dest="action", required=True)
@@ -554,11 +557,16 @@ def main(argv=None):
             from .workbench_open import open_workbench
             output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file))
             return 0
+        if args.command == "skills":
+            from .client_capabilities import discover
+            from .client_catalog import recommendations
+            output({**discover(user_home=args.user_home, project_root=args.project), "recommendations": recommendations()})
+            return 0
         if args.command == "integration":
             from .client_install import manage
             from .core.store import data_home
             result = manage(args.action, client=args.client, client_home=args.client_home,
-                            scope=args.scope, data_home=data_home(args.data_home), apply=args.apply)
+                            scope=args.scope, data_home=data_home(args.data_home), apply=args.apply, bundle=args.bundle)
             output(result)
             return 2 if result["status"] == "conflict" else 0
         if args.command == "mcp":

@@ -156,7 +156,7 @@ class Platform:
     def scan(self, workspace_id, *, full=False):
         from .intelligence import analyze
         workspace = self.workspaces.get(workspace_id)
-        # partial 只能展示，完整基线独立保留，不能误报未观测文件为已删除。
+        # 目录清单不完整时保留原基线；单文件解析失败不阻断其余文件的增量缓存。
         baseline = self.store.connection.execute("SELECT payload_json FROM map_baselines WHERE workspace_id=?", (workspace_id,)).fetchone()
         previous = json.loads(baseline[0]) if baseline and not full else None
         deterministic = analyze(workspace.root, previous)
@@ -167,7 +167,7 @@ class Platform:
             document = preserve_semantics(deterministic, json.loads(latest[0]) if latest else None)
             now = time.time()
             db.execute("INSERT INTO project_maps VALUES(?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at", (workspace_id, encode(document), now))
-            if deterministic.get("status") == "complete":
+            if deterministic.get("discovery", {}).get("inventory_complete", deterministic.get("status") == "complete"):
                 db.execute("INSERT INTO map_baselines VALUES(?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json", (workspace_id, encode(deterministic)))
             Store.emit(db, "project_map.updated", workspace_id=workspace_id,
                        payload={"status": document.get("status"), "incremental": document.get("incremental"), "runtime_verified": False})

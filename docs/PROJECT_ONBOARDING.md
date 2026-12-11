@@ -2,6 +2,20 @@
 
 目标不只是登记目录，而是让后续人和 Agent 在项目内找到“如何使用 PraxisMesh”的入口。此能力与安装客户端 skill、Hook、Provider 和上线授权分开；普通登记仍不写项目文件，也不调用模型。
 
+## 工作台：接入后自动认识项目
+
+通过 `praxismesh open` 打开认证工作台，在“工作空间 → 接入目录”填写本机绝对路径。登记成功后自动进入“项目认知”并做一次只读本地识别，不再需要另找扫描按钮；不写项目说明、不执行项目命令、不创建模型任务。之后“一键识别项目”可更新结果。
+
+默认先看模块列表：语言、真实文件数量、模块路径、配置中声明的入口和测试方式。点击模块查看文件，输入关键词筛选；关系图、表格、扫描限制及分析依据按需打开。手机和桌面使用同一数据，活动栏默认折叠，事件仅显示摘要，原始数据可展开。
+
+扫描遵循 Git 忽略规则并保留已追踪文件；不跟随符号链接。依赖、构建产物、虚拟环境、独立子仓库、由组合标记确认的旧部署、运行记录和文档中的审计源码快照不混入当前源码图。不会仅因目录名叫 `AgentOS` 就排除合法源码，也不会删除或移动这些目录。排除列表说明原因；独立子仓库可点击“接入”另建范围并自动识别。
+
+目录清单与代码解析分别报告：单个文件过大、语法错误或读取预算不足时，保留已发现路径，不将整个增量缓存作废；目录未完整发现时，不把未观测路径宣称为删除。新忽略规则排除的仍存在文件也不算物理删除。默认上限是有界安全策略，不代表项目最多只能有这些文件；达到上限会保留具体诊断而非伪造完整结果。
+
+本地结构摘要不冒充职责、风险或运行证明。需要进一步解释时才选择“AI 深入理解”：默认使用已安装且支持原生只读的 Runtime，保留原生模型配置，必须确认外部发送/额度后才执行。高级参数折叠但仍可调整，不静默换账号、模型、权限或付费兜底。此入口不是“通过网关运行池自动派工”的承诺。
+
+首次接入不生成项目文档。需要让后续 Agent 发现使用说明时，再使用下面的显式 `--onboard` 流程；客户端 Skills/Hooks 的发现和安装是另一项显式操作。
+
 ## 一条命令接入并写入说明
 
 使用包含此功能的 PraxisMesh 版本，在明确选择的项目目录运行：
@@ -92,5 +106,7 @@ with Platform() as platform:
 
 - [Codex init 的上游提示](https://github.com/openai/codex/blob/main/codex-rs/tui/assets/prompt_for_init_command.md)：已有项目说明不应被静默覆盖。
 - [VS Code 项目初始化流程](https://github.com/microsoft/vscode/blob/main/extensions/copilot/assets/prompts/skills/init/SKILL.md)：先发现项目约定，链接既有文档，新增说明保持可操作。
+
+源码识别参考了 [CodeIndex](https://github.com/maxgfr/codeindex/blob/main/README.md)、[CodeGraph 的范围定义](https://github.com/lzehrung/codegraph/blob/main/docs/cli.md) 和 [Codegrapher 的忽略规则](https://github.com/specscore/codegrapher/blob/v0.17.1/indexer/scan.go)：采用忽略规则、仓库边界和模块阅读优先的原则；未复制第三方实现，确定性发现仍以标准库、Git 和既有可选解析器完成，不引入另一个索引服务。
 
 本功能的确定性接入说明不需要模型；只有项目专属内容才允许调用方显式选择一次 Agent。客户端 skill／Hook 的安装、冲突与卸载仍以[客户端接入](CLIENT_INTEGRATION.md)为准。

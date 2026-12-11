@@ -24,6 +24,7 @@ export interface Region {
   entries: Array<{kind: string; path?: string; command?: string; source?: string}>;
   tests: Array<{path: string; language: string; executed: boolean}>;
   risk_assessment: string;
+  structure_summary?: string; evidence_paths?: string[];
 }
 export interface ProjectFile {
   id: string; path: string; region_id: string; language: string;
@@ -42,6 +43,10 @@ export interface ProjectMap {
     inferred_dependencies?: Array<{source_region_id: string; target_region_id: string; reason: string; source_paths: string[]}>;
   };
   operational: {runtime_status: string; commands_executed: boolean};
+  overview?: {file_count:number;region_count:number;languages:string[];entrypoints:Array<{kind:string;command?:string;path?:string;source?:string}>;test_commands:Array<{command:string;source:string}>;test_file_count:number};
+  discovery?: {source:string;policy_revision?:number;inventory_complete?:boolean;excluded:Array<{path:string;reason:string}>;truncated:boolean};
+  counts?: {bytes_read:number;parsed_files:number;excluded:number;git_ignored?:number};
+  diagnostics?: Array<{kind:string;path:string}>;
   incremental?: {added: string[]; changed: string[]; deleted: string[]; unobserved: string[]};
 }
 
@@ -69,7 +74,11 @@ const labels: Record<string, string> = {
   idle: '空闲', archived: '已归档', recycled: '已回收', temporary: '临时', ephemeral: '临时', persistent: '持久',
   external: '外部', unknown: '未知', thinking: '推理中', executing: '执行中',
   monitoring: '监控中', waiting: '等待', needs_input: '需要输入', completed: '已结束',
-  complete: '完整', partial: '部分', analyzed: '已分析',
+  complete: '完整', partial: '部分完成', analyzed: '已分析', done: '已验收',
+  available: '可使用', unavailable: '未就绪', error: '出错', interrupted: '已中断',
+  observed: '已识别', unsupported: '文件已收录', model_inferred: 'AI 分析',
+  metadata_only: '已收录文件清单', file_too_large: '文件过大，未解析', budget_exhausted: '达到扫描上限',
+  changed_during_scan: '扫描时文件有变化', parse_error: '解析失败', binary: '二进制文件',
 };
 export function statusLabel(value?: string): string {
   if (!value) return '未知';
@@ -115,5 +124,22 @@ export function eventText(event: ActivityEvent): string {
   const payload = event.payload ?? {};
   if (typeof payload.text === 'string') return payload.text;
   if (typeof payload.message === 'string') return payload.message;
-  return Object.keys(payload).length ? JSON.stringify(payload) : event.kind;
+  if (event.kind === 'project_map.updated') {
+    const changes = payload.incremental as {added?:unknown[];changed?:unknown[];deleted?:unknown[]}|undefined;
+    return `项目结构已更新${payload.status==='partial'?'（部分文件尚未扫描）':''}：新增 ${changes?.added?.length??0}，变化 ${changes?.changed?.length??0}，移除 ${changes?.deleted?.length??0}。`;
+  }
+  if (event.kind === 'workspace.attached') return '项目已接入本机工作台。';
+  if (event.kind.startsWith('task.')) return typeof payload.goal==='string'?payload.goal:'任务记录已更新。';
+  if (event.kind.startsWith('run.')) return typeof payload.status==='string'?`执行状态：${statusLabel(payload.status)}`:'执行记录已更新。';
+  return Object.keys(payload).length ? '记录已更新，展开查看原始数据。' : '已记录。';
+}
+
+export function eventLabel(kind:string):string {
+  if(kind==='project_map.updated')return '项目识别';
+  if(kind.startsWith('workspace.'))return '项目';
+  if(kind.startsWith('task.'))return '任务';
+  if(kind.startsWith('run.'))return '执行';
+  if(kind.startsWith('memory.'))return '记忆';
+  if(kind.startsWith('organization.'))return '协作';
+  return '活动';
 }

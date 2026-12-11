@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { request } from './api';
+import { ClientCapabilities } from './ClientCapabilities';
 
 interface Plugin {
   id:string; version:string; enabled:boolean; compatible:boolean; execution_supported:boolean;
@@ -9,7 +10,7 @@ interface Plugin {
   extensions:Array<{id:string;point:string;supported:boolean;reason?:string}>;
 }
 
-export function Extensions() {
+export function Extensions({workspaceId}:{workspaceId?:string}) {
   const cache=useQueryClient();
   const [source,setSource]=useState('directory');
   const [path,setPath]=useState('');
@@ -28,7 +29,8 @@ export function Extensions() {
   const apply=useMutation({mutationFn:()=>request<{blocked:Array<{id:string;message:string}>}>('/profile',{method:'POST',body:JSON.stringify({name:profile})}),onSuccess:changed});
   const error=list.error??install.error??toggle.error??apply.error;
   return <section>
-    <h2>插件与 Profile</h2><p className="muted">默认禁用。声明权限不是 OS 沙箱；没有受验证隔离的第三方进程不能启用。</p>
+    <ClientCapabilities key={workspaceId??'user'} workspaceId={workspaceId}/>
+    <h2>平台插件与 Profile</h2><p className="muted">默认禁用。声明权限不是 OS 沙箱；没有受验证隔离的第三方进程不能启用。</p>
     {error&&<p role="alert" className="error-box">{String(error instanceof Error?error.message:error)}</p>}
     <form onSubmit={event=>{event.preventDefault();install.mutate();}}>
       <label>安装来源<select value={source} onChange={event=>setSource(event.target.value)}><option value="directory">本机插件目录</option><option value="github">GitHub 固定提交</option></select></label>

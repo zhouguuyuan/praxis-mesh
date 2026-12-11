@@ -26,13 +26,14 @@ test('显式 Sub/Super 分析、真实 Task/Run、语义图区划与缓存复用
     await panel.getByText('配置本次无头分析',{exact:true}).click();
     await panel.getByLabel('Sub Runtime',{exact:true}).selectOption('browser-analysis-fixture');
     await panel.getByLabel('Super Runtime',{exact:true}).selectOption('browser-analysis-fixture');
-    const execute=panel.getByRole('button',{name:'显式执行本次 Sub / Super 分析',exact:true});
+    const execute=panel.getByRole('button',{name:'开始 AI 深入理解',exact:true});
     await expect(execute).toBeDisabled();
     expect(requests).toBe(0);
     const confirmation=panel.getByLabel('确认将分析上下文交给所选 Runtime，可能发送到其外部服务并消耗额度');
     await confirmation.check();
     await execute.click();
     await expect(panel).toContainText('本次分析状态：完整');
+    await panel.getByText('查看分析来源与执行记录',{exact:true}).click();
     await expect(execute).toBeDisabled();
     await expect(panel).toContainText('实际模型：未报告');
     expect(requests).toBe(1);
@@ -45,6 +46,7 @@ test('显式 Sub/Super 分析、真实 Task/Run、语义图区划与缓存复用
       expect(runs.runs[0].process_exit_code).toBe(0);
     }
     await page.getByRole('button',{name:'语义区划',exact:true}).click();
+    await page.getByRole('button',{name:'关系图',exact:true}).click();
     await expect(page.locator('.react-flow__node')).toHaveCount(1);
     await expect(page.locator('.react-flow__node')).toContainText('合成测试功能区');
     await confirmation.check();await execute.click();

@@ -37,7 +37,7 @@ Core 仅包含纯数据对象和 SQLite。Workspace、Task、Run、Agent、Conte
 
 ## 项目认知与 Context
 
-Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护，模型局部和全局理解由显式回调与 Runtime 服务执行。稳定 ID 不依赖扫描时间，缓存按 Workspace 分区。最新 partial 地图用于展示，last complete 另存基线，未观测不等同删除。
+Physical、确定性 AST 观察与 Operational 信息由标准库分析器维护，模型局部和全局理解由显式回调与 Runtime 服务执行。稳定 ID 不依赖扫描时间，缓存按 Workspace 分区。最新地图用于展示，目录清单完整时另存增量基线；单文件解析失败不阻断基线，目录未完整发现时未观测不等同删除。扫描遵守 Git 忽略规则、安装/仓库边界和审计快照排除，结构事实与模型/运行结论分开；默认模块列表与一键接入流程见[项目接入](PROJECT_ONBOARDING.md)。
 
 上下文来自 Global、Workspace、Task、Session；Task 片内共享，片间临时信息隔离。Session 作用域从真实 Run 推导，不接受调用方仅凭自报 slice 就获得其他片记忆。检索保留来源、范围、失效状态和 `data_only` 标签；资料不能覆盖目标或权限。项目级显式知识可共享，不导入全量历史 transcript。
 
