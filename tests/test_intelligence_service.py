@@ -242,9 +242,10 @@ def test_runtime_start_exception_keeps_actual_sdk_failure_record(connected):
     reference = result["semantic"]["analysis"]["runtime_runs"][0]
     assert reference["run_id"]
     run = platform.tasks.get_run(reference["run_id"])
-    assert run.status == "blocked"
-    assert reference["native_started"] is None
-    assert reference["error"]["type"] == "FileNotFoundError"
+    # 已尝试启动但未取得未启动证明，Run 必须保持 unknown；分析流程仍停止。
+    assert run.status == reference["status"] == "unknown"
+    assert run.result["native_started"] is reference["native_started"] is None
+    assert run.result["error"]["type"] == reference["error"]["type"] == "FileNotFoundError"
     assert result["semantic"]["analysis"]["status"] == "blocked"
 
 
