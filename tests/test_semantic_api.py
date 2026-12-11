@@ -15,7 +15,7 @@ def connected(tmp_path, monkeypatch):
         (source / name).mkdir(parents=True)
         (source / name / "main.py").write_text("def example():\n    return 1\n")
     factory = FixtureFactory()
-    monkeypatch.setattr("agentos.sdk.Platform", lambda home=None: Platform(home, runtime_factory=factory))
+    monkeypatch.setattr("agentos.sdk.Platform", lambda home=None, **options: Platform(home, runtime_factory=factory, **options))
     with TestClient(create_app(home, token="semantic-http-fixture"), base_url="http://127.0.0.1",
                     headers={"Authorization": "Bearer semantic-http-fixture"}) as client:
         workspace = client.post("/api/workspaces", json={"path": str(source)}).json()["id"]
