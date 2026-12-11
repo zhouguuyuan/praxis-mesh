@@ -140,9 +140,11 @@ def test_gateway_api_retains_platform_auth_and_read_only_boundary(tmp_path):
             response = client.get("/api/gateway", headers={"Authorization": "Bearer fixture-platform-token"})
             assert response.status_code == 200 and response.json()["status"] == "online"
             assert "fixture-platform-token" not in response.text and SECRET not in response.text
-            # 现有 API catch-all 对未提供的写接口返回 404；不能产生上游写请求。
-            assert client.post("/api/gateway", headers={"Authorization": "Bearer fixture-platform-token"}).status_code == 404
-            assert len(calls) == 3
+            # 框架版本可能由 method router 或 catch-all 拒绝；任一写方法均不得到达上游。
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                denied = client.request(method, "/api/gateway", headers={"Authorization": "Bearer fixture-platform-token"})
+                assert denied.status_code in {404, 405}
+                assert len(calls) == 3
 
 
 def test_recent_projection_keeps_latest_attempts_not_oldest(monkeypatch):
