@@ -2,7 +2,7 @@
 
 插件作者可以用 Manifest 声明扩展，使用者可以安装固定快照、启停、切换版本及卸载；声明式上下文、宿主能力调用与顺序 Workflow 已有实际消费路径。
 
-**当前边界：** 宿主不导入安装包里的 Python 模块，安装过程不执行 `setup.py`、Hook 或脚本。进程扩展只有在可信宿主显式注入 `BubblewrapSandbox`、真实隔离探测通过且权限明确授予后才能执行；默认 CLI/API 仍不启用进程执行器。Manifest 权限不是原生工具审批或业务授权。官方 GitHub 索引仓库尚未由此模块创建或发布。
+**当前边界：** 宿主不导入安装包里的 Python 模块；普通快照安装不执行 `setup.py`、Hook 或脚本。进程扩展只有在可信宿主显式注入 `BubblewrapSandbox`、真实隔离探测通过且权限明确授予后才能执行；默认 CLI/API 不启用该进程执行器。另有明确的“部署并启用”操作：用户选择固定市场来源并授予执行权限后，由宿主在插件专有 Python 环境安装独立软件、接入外部 Runtime 和用户级服务，而不是在平台进程 import 插件。该环境**不是 OS 沙箱**，须信任所选项目及其依赖；Manifest 权限仍不是原生工具审批或业务授权。随包市场索引位于 `praxismesh/plugins/index.json`，不要求另建索引仓库。
 
 ## 离线运行示例
 
@@ -234,6 +234,28 @@ result = await manager.invoke(
 根安装保留原有全归档最多 512 个成员的预算。显式子目录安装时，全归档最多检查 `max_archive_entries=4096` 个成员头，只将所选包落盘，目标包仍最多 512 个成员。两种方式都保留下载 8 MiB、gzip 展开 tar 20 MiB、所选文件 2 MiB、包总量 16 MiB 与深度 24 的默认限制。未选内容不运行、不落盘，但其路径、类型、链接、重复和拓扑仍检查；危险的外部条目同样导致安装失败。这样可以从含大量无关源码的单仓选择小插件，而不是放宽插件包本身的限制。
 
 下载失败不自动重试。安装只解析元数据与复制快照，永不执行归档中的安装脚本。
+
+## Orchestra 可选插件
+
+[Orchestra](https://github.com/zhouguuyuan/orchestra) 是独立的 MIT 项目，负责原生 Harness 执行策略、协作派工与资源调度；Gateway 是其中一项能力，不是平台内置组件。独立项目自身携带 `praxismesh-plugin.toml`、有界 `praxismesh-deployment.toml` 与可选 SDK 适配，平台只维护固定源码索引和通用部署协议。
+
+工作台“扩展”中选择 Orchestra，检查来源与权限后点击“部署并启用”。它建立插件专有 venv、安装所选固定源码及依赖、生成独立空白配置，登记同一 Task/Run/Events 的 Runtime，并启动自己的本机用户级服务。既有生产配置、账号、服务和客户端 settings 都不接管。软件/服务就绪但尚无认证时明确显示 `installed_unconfigured`；HTTP 健康不证明模型任务成功。
+
+CLI 等价入口，从本仓根运行：
+
+```bash
+praxismesh plugin deploy-index orchestra --index praxismesh/plugins/index.json \\
+  --grant network --grant process.execute --grant workspace.read --grant workspace.write
+praxismesh orchestra status
+praxismesh orchestra on
+praxismesh orchestra off
+# 部署适配自动提供私有配置和端点，无需手工登记 Runtime
+praxismesh run task_ID --runtime orchestra
+```
+
+工作台也提供“启用服务／停用服务／刷新状态／打开控制台”。服务只操作自身登记的 systemd unit；停用插件阻止新执行，卸载先停止自有服务，保留私有环境、配置和日志，避免删除用户数据。已运行任务由其原生 Run 生命周期负责取消，不以登记停用冒充进程已停止。
+
+普通 `plugin install-index` 和本机/GitHub 快照安装仍只复制数据并保持禁用，不因为存在部署描述就执行安装。部署失败保留私有日志，不自动重试或接管已有目录。依赖由 Python 包索引解析，不声称整个依赖闭包已锁定；只有源码版本由市场 commit 固定。
 
 ## Registry 与 Profile
 

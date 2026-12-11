@@ -147,27 +147,6 @@ def install(prefix, *, wheel=None, api_only=False):
     return result
 
 
-def install_gateway(prefix):
-    """配套网关保持独立发行包；只复制 Python 源码，不猜测配置或认证生产者。"""
-    source = SOURCE / "llm_gateway"
-    if not (source / "pyproject.toml").is_file() or not (source / "llm_gateway").is_dir():
-        raise BootstrapError("--with-gateway 需要含 llm_gateway 源码的 checkout；不会改用其他来源")
-    python = prefix / "venv" / "bin" / "python"
-    with tempfile.TemporaryDirectory(prefix="gateway-build-", dir=prefix) as scratch:
-        candidate = Path(scratch) / "source"
-        candidate.mkdir()
-        shutil.copy2(source / "pyproject.toml", candidate / "pyproject.toml")
-        shutil.copytree(source / "llm_gateway", candidate / "llm_gateway",
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        run([str(python), "-I", "-m", "pip", "install", "--disable-pip-version-check",
-             "--no-input", str(candidate)], cwd=scratch)
-    result = subprocess.run([str(python), "-I", "-c",
-                             "from importlib.metadata import version; print(version('llm-gateway'))"],
-                            check=True, stdout=subprocess.PIPE, text=True, timeout=30)
-    return {"status": "installed_unconfigured", "version": result.stdout.strip(),
-            "command": str(prefix / "venv" / "bin" / "llm-gateway")}
-
-
 def install_client(prefix, *, client, client_home, scope):
     """客户端安装由平台唯一 producer 合并；bootstrap 不另写 settings 或权限。"""
     command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
@@ -277,7 +256,6 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=0, help="只监听 127.0.0.1；默认自动选择空闲端口")
     parser.add_argument("--wheel", type=Path, help="显式可信的本地发行 wheel；无需 Node，不自动下载发行物")
     parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
-    parser.add_argument("--with-gateway", action="store_true", help="同时安装 checkout 内独立网关包；不读取配置、导入凭据或自动启用模型")
     parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
     parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
     parser.add_argument("--client", choices=["claude-code", "codex"], help="同时部署所选客户端的 skill/受支持 hooks；不指定则不修改客户端")
@@ -305,8 +283,6 @@ def main(argv=None):
             choose_port(args.port)
         with claim_prefix(prefix):
             installed = install(prefix, wheel=wheel, api_only=args.api_only)
-            if args.with_gateway:
-                installed["gateway"] = install_gateway(prefix)
             if args.no_serve:
                 if args.client:
                     installed["client"] = install_client(prefix, client=args.client, client_home=client_home,

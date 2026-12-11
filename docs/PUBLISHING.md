@@ -41,7 +41,7 @@ GitHub CI 的首个 job 使用完整 checkout 执行同一入口，随后运行�
 
 ## 项目整理原则
 
-- 公开源码包括 `praxismesh/`、`apps/web/`、测试、文档和独立 `llm_gateway/` 源码；新平台不依赖旧框架，不导出旧平台包／命令，也不自动接管安装实例或用户成果。
+- 公开源码包括 `praxismesh/`、`apps/web/`、测试、文档及 `praxismesh/plugins/index.json` 市场索引；Orchestra 已拆到[独立 MIT 项目仓库](https://github.com/zhouguuyuan/orchestra)，不再捆绑。新平台不依赖旧框架，不导出旧平台包／命令，也不自动接管安装实例或用户成果。
 - 不加入 live/candidate provider 配置、认证文件、模型权重、会话、账本、运行日志、业务数据、下载的第三方源码树、构建产物或本机环境。
 - `.gitignore` 只限制未来默认添加，不会移除已经跟踪的秘密。任何被忽略但已跟踪的文件仍需检查。
 - 保留所有未提交代码、用户成果与真实版权。不用 `git clean`、`reset --hard`、重新建仓或一键 `git add -A` 代替公开范围判断。

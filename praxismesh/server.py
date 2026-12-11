@@ -204,15 +204,25 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     from .gateway_view import snapshot as gateway_snapshot, validate_gateway_url
     app.state.gateway_url = validate_gateway_url(gateway_url)
 
+    def connected_gateway_url():
+        if app.state.gateway_url is not None:
+            return app.state.gateway_url
+        from .plugins.deployment import deployed
+        for plugin in deployed(home):
+            state = plugin["source"]["deployment"].get("service_state", {})
+            if plugin["id"] == "orchestra" and state.get("status") == "ready":
+                return validate_gateway_url(state.get("url"))
+        return None
+
     @app.get("/api/gateway")
     def gateway_view():
-        return gateway_snapshot(app.state.gateway_url)
+        return gateway_snapshot(connected_gateway_url())
 
     @app.get("/api/gateway/pools")
     def gateway_pools():
         from .gateway_management import GatewayManagementError, describe
         try:
-            return describe(app.state.gateway_url)
+            return describe(connected_gateway_url())
         except GatewayManagementError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
 
@@ -220,7 +230,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def save_gateway_pool(body: GatewayPoolInput):
         from .gateway_management import GatewayManagementError, replace_pool
         try:
-            return replace_pool(app.state.gateway_url, **body.model_dump())
+            return replace_pool(connected_gateway_url(), **body.model_dump())
         except GatewayManagementError as exc:
             raise HTTPException(exc.status, exc.detail) from exc
 
@@ -736,6 +746,22 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def plugin_list():
         manager = plugins()
         return {"plugins": manager.list(), "profile": manager.profile()}
+
+    @app.get("/api/plugins/marketplace")
+    def plugin_marketplace():
+        from .plugins.deployment import REQUIRED_PERMISSIONS, marketplace
+        return {"plugins": [entry | {"deployment_permissions": sorted(REQUIRED_PERMISSIONS)}
+                            for entry in marketplace().entries()]}
+
+    @app.post("/api/plugins/{plugin_id}/deploy", status_code=201)
+    def plugin_deploy(plugin_id: str, body: PluginGrantInput):
+        from .plugins.deployment import deploy, marketplace
+        return deploy(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions)
+
+    @app.post("/api/plugins/{plugin_id}/service/{action}")
+    def plugin_service(plugin_id: str, action: Literal["on", "off", "status"]):
+        from .plugins.deployment import control_service
+        return control_service(plugins(), plugin_id, action)
 
     @app.post("/api/plugins/install-directory", status_code=201)
     def plugin_install_directory(body: PluginDirectoryInput):

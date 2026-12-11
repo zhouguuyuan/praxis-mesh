@@ -43,7 +43,7 @@ include = ["praxismesh", "praxismesh.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-praxismesh = ["_web/index.html", "_web/assets/*", "_web/assets/**/*", "_client/*.md"]
+praxismesh = ["_web/index.html", "_web/assets/*", "_web/assets/**/*", "_client/*.md", "plugins/index.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

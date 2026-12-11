@@ -60,17 +60,11 @@ Claude Code 会获得同一实例绑定的 skill 与受限 SessionStart hook；C
 
 配置保护、幂等升级、冲突与卸载统一见 [客户端接入](CLIENT_INTEGRATION.md)。已有无关 hooks、权限、模型和环境配置会保留；同名资源漂移或绑定其他实例时明确拒绝，不自动抹掉旧接入。
 
-## 配套网关：安装与启用分开
+## Orchestra：独立项目与市场可选集成
 
-需要当前 checkout 中的独立 `llm_gateway` 时，同一入口可以安装其发行包：
+平台不包含 Orchestra 源码、依赖或内置 Runtime；bootstrap 不再接受 `--with-gateway`。从工作台“扩展”的市场中选择 Orchestra，检查权限后“部署并启用”，可完成隔离安装、常驻服务与 Runtime 接线。CLI 入口与边界见[插件说明](PLUGINS.md#orchestra-可选插件)，固定来源见[市场索引](../praxismesh/plugins/index.json)。
 
-```bash
-python3 scripts/bootstrap.py --with-gateway
-```
-
-网关与平台安装在实例自有 venv 中，但仍是独立包；只复制网关 Python 包和 `pyproject.toml`，不复制 `config/`、凭据、账本或部署脚本。即使平台选择 `--wheel`，该选项的网关源码仍来自当前 checkout。
-
-输出增加 `gateway` 对象，其中 `status=installed_unconfigured`、`version` 与 `command` 来自真实安装检查；**它不表示网关已启动、Provider 可用或已接管路由**。已有配置的操作者可另行用返回的命令入口执行 `check --config /path/to/providers.yaml`；启用服务、指定账本、提供认证及迁移已有接入依照[网关自身契约](../llm_gateway/README.md)和独立授权，不自动读取本机生产配置，也不把凭据复制进源码。
+独立源码与 MIT 许可位于 [Orchestra](https://github.com/zhouguuyuan/orchestra)。常用服务命令为 `praxismesh orchestra on / off / status`；Provider 认证和模型任务验收仍单独处理，不自动接管生产配置或既有服务。
 
 ## Agent 如何判定成功
 

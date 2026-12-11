@@ -623,10 +623,12 @@ class Platform:
             if set(config) - allowed:
                 raise ValueError("agent_task 配置仅接受任务目标、验收与已注册资源适配参数；不能执行命令或扩大权限")
             options = {}
-            if config["runtime"] == "llm-gateway":
-                if not config.get("gateway_config"):
-                    raise ValueError("网关自动化须明确提供已有 gateway_config 路径，不猜测或复制生产配置")
-                options = {"config": config["gateway_config"], "gateway_url": config.get("gateway_url", "http://127.0.0.1:8000")}
+            if config["runtime"] == "orchestra":
+                # 显式市场部署已有私有配置/端点；不要求用户再次复制这些派生值。
+                if config.get("gateway_config"):
+                    options["config"] = config["gateway_config"]
+                if config.get("gateway_url"):
+                    options["gateway_url"] = config["gateway_url"]
             elif config["runtime"] == "seatmux":
                 if not config.get("seatmux_agent"):
                     raise ValueError("SeatMux 自动化须明确提供 seatmux_agent")

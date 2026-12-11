@@ -111,11 +111,11 @@ def parser():
     run.add_argument("task_id")
     run.add_argument("--execution-id", help="Role 任务必须绑定已认领的组织 Execution")
     run.add_argument("--token", type=int, help="对应 Execution 的有效任职代次")
-    from .runtime import runtime_names
-    run.add_argument("--runtime", choices=runtime_names())
+    from .runtime.api import runtime_name
+    run.add_argument("--runtime", type=runtime_name, help="内置、可信宿主注册或已显式部署启用的 Runtime；不从项目配置导入代码")
     run.add_argument("--terminal", action="store_true", help="显式原生 PTY 交互；保持原生审批，不会启动任意 Shell")
     run.add_argument("--gateway-config", type=Path, help="外部网关配置路径；不复制内容")
-    run.add_argument("--gateway-url", default="http://127.0.0.1:8000")
+    run.add_argument("--gateway-url", help="显式外部本机端点；省略时使用已部署插件自己的地址")
     from .integrations import SEATMUX_AGENTS
     run.add_argument("--seatmux-agent", choices=SEATMUX_AGENTS)
     run.add_argument("--seatmux-account", default="auto")
@@ -186,11 +186,17 @@ def parser():
     plugin.add_argument("--process-sandbox", action="store_true", help="可信宿主明确启用 Linux Bubblewrap/seccomp；不由 Manifest 或网络请求开启")
     plugins = plugin.add_subparsers(dest="action", required=True)
     plugins.add_parser("list")
+    orchestra = commands.add_parser("orchestra", help="控制已部署 Orchestra 插件的常驻服务，不依赖源码目录")
+    orchestra.add_argument("action", choices=["on", "off", "status"])
     registry = plugins.add_parser("registry", help="只读显式本地索引，不把索引当信任或权限批准")
     registry.add_argument("--index", type=Path, required=True)
     indexed = plugins.add_parser("install-index", help="从明确索引选择固定 GitHub 版本，安装仍默认禁用")
     indexed.add_argument("id")
     indexed.add_argument("--index", type=Path, required=True)
+    deploy = plugins.add_parser("deploy-index", help="明确授权为市场插件安装隔离 Python 环境并接入 Runtime；不会接管生产服务")
+    deploy.add_argument("id")
+    deploy.add_argument("--index", type=Path, required=True)
+    deploy.add_argument("--grant", action="append", default=[])
     invoke = plugins.add_parser("invoke", help="调用已启用扩展；默认仅声明式，进程需要宿主显式沙箱")
     invoke.add_argument("id")
     invoke.add_argument("extension_id")
@@ -256,13 +262,17 @@ def parser():
     serve.add_argument("--token-file", type=Path, help="读取或创建当前用户的 0600 Bearer 文件；不向日志输出 token")
     serve.add_argument("--open-browser", action="store_true", help="就绪后自动打开已登录浏览器；不把长期 Bearer 放入页面或 URL")
     serve.add_argument("--allow-origin", action="append", default=[], help="显式允许的本地开发前端 Origin")
-    serve.add_argument("--gateway-url", help="工作台只读连接的本机 llm_gateway 根地址；默认不连接，不读取其配置或凭据")
+    serve.add_argument("--gateway-url", help="工作台只读连接的本机 Orchestra 可选服务根地址；默认不连接，不读取其配置或凭据")
     serve.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
     serve.add_argument("--context-index", type=Path, help="本地 Qdrant 索引目录；仅显式选择的记忆会被索引")
     return root
 
 
 def dispatch(args, platform):
+    if args.command == "orchestra":
+        from .plugins import PluginManager
+        from .plugins.deployment import control_service
+        return control_service(PluginManager(platform.store.home), "orchestra", args.action)
     if args.command in {"organization", "org"}:
         from .organization_cli import dispatch as dispatch_organization
         return dispatch_organization(args, platform)
@@ -366,10 +376,11 @@ def dispatch(args, platform):
             if args.execution_id is None or args.token is None:
                 raise ValueError("组织执行必须同时提供 --execution-id 和 --token")
             options.update(execution_id=args.execution_id, token=args.token)
-        if runtime == "llm-gateway":
-            if args.gateway_config is None:
-                raise ValueError("llm-gateway 需要明确 --gateway-config，不猜测生产配置")
-            options.update(config=args.gateway_config, gateway_url=args.gateway_url)
+        if runtime == "orchestra":
+            if args.gateway_config is not None:
+                options["config"] = args.gateway_config
+            if args.gateway_url is not None:
+                options["gateway_url"] = args.gateway_url
         elif runtime == "seatmux":
             if args.seatmux_agent is None:
                 raise ValueError("seatmux 需要明确 --seatmux-agent")
@@ -381,7 +392,7 @@ def dispatch(args, platform):
         if args.ssh_config is not None and args.environment != "ssh":
             raise ValueError("--ssh-config 只适用于 --environment ssh")
         if args.environment != "local":
-            if runtime in {"llm-gateway", "seatmux"}:
+            if runtime in {"orchestra", "seatmux"}:
                 raise ValueError("外部资源执行器自行管理环境，本适配器不能保证远端配置/凭据可用")
             from .runtime import WorktreeEnvironment, SSHEnvironment, ContainerEnvironment
             if args.environment == "worktree" and args.worktree_parent:
@@ -478,6 +489,9 @@ def dispatch(args, platform):
             return {"schema": "agentos.plugin-index/1", "plugins": Registry.read(args.index).entries()}
         if args.action == "install-index":
             return manager.install_from_registry(Registry.read(args.index), args.id)
+        if args.action == "deploy-index":
+            from .plugins.deployment import deploy
+            return deploy(manager, Registry.read(args.index), args.id, granted_permissions=args.grant)
         if args.action == "invoke":
             import asyncio
             host = None

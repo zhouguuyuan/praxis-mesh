@@ -352,6 +352,10 @@ class PluginManager:
             return conn.execute("SELECT value FROM settings WHERE key='profile'").fetchone()[0]
 
     def uninstall(self, plugin_id: str) -> dict:
+        plugin = self.get(plugin_id)
+        if plugin["source"].get("deployment", {}).get("service"):
+            from .deployment import control_service
+            control_service(self, plugin_id, "off")
         # 先检查真实目标与所有权，再移入自有临时区；事务失败时恢复，不触碰原始源码目录。
         moved = []
         temporary = Path(tempfile.mkdtemp(prefix="uninstall-", dir=self.staging))

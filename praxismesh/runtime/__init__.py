@@ -29,11 +29,6 @@ def _native_factory(name, implementation):
     return factory
 
 
-def _gateway(home, **options):
-    from ..integrations import GatewayRuntime
-    return GatewayRuntime(home, **options)
-
-
 def _seatmux(home, **options):
     from ..integrations import SeatMuxRuntime
     return SeatMuxRuntime(home, **options)
@@ -43,7 +38,6 @@ _DEFAULT_REGISTRY = RuntimeRegistry()
 for _name, _implementation in (("claude-code", ClaudeCodeRuntime), ("codex", CodexRuntime),
                               ("opencode", OpenCodeRuntime), ("acp", ACPRuntime)):
     _DEFAULT_REGISTRY.register(_name, _native_factory(_name, _implementation), builtin=True)
-_DEFAULT_REGISTRY.register("llm-gateway", _gateway, requires_configuration=True, builtin=True)
 _DEFAULT_REGISTRY.register("seatmux", _seatmux, requires_configuration=True, builtin=True)
 
 
@@ -56,14 +50,32 @@ def unregister_runtime(name):
     _DEFAULT_REGISTRY.unregister(name)
 
 
-def runtime_names():
-    return _DEFAULT_REGISTRY.names()
+def runtime_names(home=None):
+    names = _DEFAULT_REGISTRY.names()
+    if home is not None:
+        from ..plugins.deployment import deployed
+        names += tuple(row["id"] for row in deployed(home) if row["id"] not in names)
+    return names
 
 
 def runtime_for(name, home, **options):
+    if name not in _DEFAULT_REGISTRY.names():
+        from ..plugins.deployment import deployed, runtime_for as deployed_runtime
+        if any(row["id"] == name for row in deployed(home)):
+            return deployed_runtime(name, home, **options)
     return _DEFAULT_REGISTRY.create(name, home, **options)
 
 
 def discover_runtimes(home):
-    """只检查本机可执行程序，不登录、不发模型请求、不改配置。"""
-    return _DEFAULT_REGISTRY.discover(home, include_unconfigured=False)
+    """只检查本机可执行程序和显式部署登记，不登录、不发模型请求、不改配置。"""
+    result = _DEFAULT_REGISTRY.discover(home, include_unconfigured=False)
+    from ..plugins.deployment import deployed, runtime_for as deployed_runtime
+    for plugin in deployed(home):
+        if plugin["id"] in _DEFAULT_REGISTRY.names():
+            continue
+        adapter = deployed_runtime(plugin["id"], home)
+        try:
+            result.append(adapter.capabilities() | {"configured": True, "provider_status": "unverified"})
+        finally:
+            adapter.close()
+    return result

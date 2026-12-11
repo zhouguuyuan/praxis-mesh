@@ -1,0 +1,12 @@
+{
+  "schema": "agentos.plugin-index/1",
+  "plugins": [
+    {
+      "id": "orchestra",
+      "repository": "zhouguuyuan/orchestra",
+      "revision": "a5455ef0b41c25d0abcc01250c08cf0dc8fc242f",
+      "version": "0.1.0",
+      "description": "Orchestra 独立 Harness 执行策略与资源调度项目的可选 PraxisMesh 集成；MIT 开源，按需隔离部署。"
+    }
+  ]
+}

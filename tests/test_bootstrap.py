@@ -116,44 +116,20 @@ def test_occupied_port_does_not_create_instance(tmp_path, capsys):
         assert json.loads(capsys.readouterr().out)["status"] == "error"
 
 
-def test_optional_gateway_has_explicit_unconfigured_status(tmp_path, monkeypatch, capsys):
+def test_removed_bundled_gateway_option_fails_before_install(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "install", lambda *a, **kw: pytest.fail("must not install"))
+    prefix = tmp_path / "instance"
+    with pytest.raises(SystemExit) as error:
+        bootstrap.main(["--prefix", str(prefix), "--with-gateway"])
+    assert error.value.code == 2
+    assert not prefix.exists()
+    assert not hasattr(bootstrap, "install_gateway")
+
+
+def test_default_install_does_not_bundle_gateway(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(bootstrap, "install", lambda *a, **kw: {"version": "test", "workbench_bundled": False})
-    calls = []
-    def install_gateway(prefix):
-        calls.append(prefix)
-        return {"status": "installed_unconfigured", "version": "0.1.0", "command": "llm-gateway"}
-    monkeypatch.setattr(bootstrap, "install_gateway", install_gateway)
-    prefix = tmp_path / "instance"
-    assert bootstrap.main(["--prefix", str(prefix), "--api-only", "--no-serve", "--with-gateway"]) == 0
-    assert calls == [prefix]
-    assert json.loads(capsys.readouterr().out)["gateway"]["status"] == "installed_unconfigured"
-
-
-def test_gateway_copy_excludes_configuration_and_credentials(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    root = tmp_path / "source"
-    source = root / "llm_gateway"
-    package = source / "llm_gateway"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("# gateway")
-    (source / "pyproject.toml").write_text("# metadata")
-    (source / "config").mkdir()
-    (source / "config" / "providers.live.yaml").write_text("private")
-    prefix = tmp_path / "instance"
-    prefix.mkdir()
-    monkeypatch.setattr(bootstrap, "SOURCE", root)
-    inspected = []
-    def run(command, *, cwd=None):
-        candidate = bootstrap.Path(command[-1])
-        assert (candidate / "llm_gateway" / "__init__.py").is_file()
-        assert not (candidate / "config").exists()
-        inspected.append(True)
-    monkeypatch.setattr(bootstrap, "run", run)
-    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="0.1.0\n"))
-    assert bootstrap.install_gateway(prefix)["status"] == "installed_unconfigured"
-    assert inspected == [True]
-    assert (source / "config" / "providers.live.yaml").read_text() == "private"
+    assert bootstrap.main(["--prefix", str(tmp_path / "instance"), "--api-only", "--no-serve"]) == 0
+    assert "gateway" not in json.loads(capsys.readouterr().out)
 
 
 def test_cancel_build_cleans_only_its_own_process_group(tmp_path, monkeypatch):

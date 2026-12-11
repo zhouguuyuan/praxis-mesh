@@ -6,7 +6,7 @@ PraxisMesh 是人类主导型 Agent 组织框架，采用模块化单体。Agent
 
 - `praxismesh/`：2.0 平台核心、服务与 CLI。
 - `apps/web/`：React 工作台，消费同一平台 API，不保存独立业务状态。
-- `llm_gateway/`：独立网关，其生产配置与模型池由实例管理。
+- `praxismesh/plugins/index.json`：市场可选插件固定版本索引；Orchestra 是[独立 MIT 项目](https://github.com/zhouguuyuan/orchestra)，自行提供可选平台集成，不是平台源码或内置依赖。
 
 源码改动在本仓完成，验证后部署到实例。不要把用户目录安装副本当开发真源，也不要把业务项目或 SeatMux 的规则搬成全局平台权限。
 

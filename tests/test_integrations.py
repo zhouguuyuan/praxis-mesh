@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from praxismesh.integrations import GatewayRuntime, SeatMuxRuntime
+from praxismesh.integrations import SeatMuxRuntime
 from praxismesh.runtime import RuntimeRequest, runtime_for
 from praxismesh.sdk import Platform
 
@@ -24,24 +24,6 @@ def environment(tmp_path):
         'print(json.dumps({"status":"success","protocol":"acp","auth_method":"oauth-personal","stop_reason":"end_turn","process_cleanup":"terminated","native_exit_code":-15,"response":"fixture result","usage":{"input_tokens":9},"served_model":None,"target_id":"external-owned"}))\n')
     executable.chmod(0o700)
     return project, config, executable
-
-
-def test_gateway_public_command_no_pool_or_permission_override(environment, tmp_path):
-    project, config, executable = environment
-    runtime = GatewayRuntime(tmp_path / "data", config=config, executable=str(executable))
-    request = RuntimeRequest("run_test", "private prompt", project)
-    argv = runtime.command(request)
-    assert argv[1:4] == ["sub", "--config", str(config)]
-    assert "--model" not in argv
-    assert "private prompt" not in argv
-    assert not any("permission" in value or "allow-tool" in value for value in argv)
-    with runtime:
-        runtime.start(request)
-        events = list(runtime.events(request.run_id))
-        result = runtime.wait(request.run_id)
-    assert result.process_exit_code == 0
-    assert next(e for e in events if e.kind == "agent.turn_ended").payload["target_id"] == "external-owned"
-    assert runtime.capabilities()["automatic_replay"] is False
 
 
 def test_seatmux_command_real_sdk_state(environment, tmp_path):
@@ -108,30 +90,10 @@ def test_seatmux_canonical_agent_consumes_organization_context(environment, tmp_
         assert "--allow-tool" not in argv
 
 
-def test_gateway_sdk_preserves_canonical_selection(environment, tmp_path):
-    project, config, executable = environment
-    factory = lambda name, home, **options: GatewayRuntime(home, config=config, executable=str(executable))
-    with Platform(tmp_path / "data", runtime_factory=factory) as platform:
-        workspace = platform.workspaces.attach(project)
-        task = platform.tasks.create(workspace.id, "fixture", acceptance=["pass"])
-        run = platform.run(task.id, "llm-gateway")
-        assert run.status == "succeeded"
-        argv = json.loads((project / "actual-argv.json").read_text())
-        assert "--model" not in argv
-        assert run.result["receipt"]["usage"] == {"input_tokens": 9}
-
-
 def test_runtime_registration_lazy(environment, tmp_path):
-    _, config, _ = environment
-    assert isinstance(runtime_for("llm-gateway", tmp_path / "data", config=config), GatewayRuntime)
+    with pytest.raises(ValueError, match="未注册"):
+        runtime_for("llm-gateway", tmp_path / "data")
     assert isinstance(runtime_for("seatmux", tmp_path / "data", agent="cc"), SeatMuxRuntime)
-
-
-@pytest.mark.parametrize("url", ["https://remote.example", "http://127.0.0.1@remote.example", "http://user:pass@localhost", "http://localhost/path", "http://localhost?key=secret"])
-def test_gateway_only_explicit_local_endpoint(environment, tmp_path, url):
-    _, config, _ = environment
-    with pytest.raises(ValueError):
-        GatewayRuntime(tmp_path / "data", config=config, gateway_url=url)
 
 
 def test_unsupported_resume_read_only_no_start(environment, tmp_path):

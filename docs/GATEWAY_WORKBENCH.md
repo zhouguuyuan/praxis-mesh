@@ -44,15 +44,17 @@ praxismesh serve --port 8766 --gateway-url http://127.0.0.1:8000 --open-browser
 
 ## 验证与回退
 
-`tests/test_gateway_management.py` 验证投影、错误、冲突、授权和不转发凭据；`tests/test_gateway_pool_store.py` 在临时目录启动实际网关 HTTP 处理器，通过实际平台 API 保存候选并重新加载，断言源配置和运行快照不变。它需要独立网关的可选依赖：
+`tests/test_gateway_management.py` 验证投影、错误、冲突、授权和不转发凭据；平台不安装插件实现即可运行 HTTP 契约测试：
 
 ```bash
-python -m pip install -e '.[api,dev]' -e ./llm_gateway
-python -m pytest tests/test_gateway_management.py tests/test_gateway_pool_store.py tests/test_gateway_view.py -q
+python -m pip install -e '.[api,dev]'
+python -m pytest tests/test_gateway_management.py tests/test_gateway_view.py -q
 ```
+
+跨仓真实候选存储测试已迁入[独立插件仓库](https://github.com/zhouguuyuan/orchestra)的 `tests/test_platform_pool_store.py`，由插件自己的 CI 安装可信平台依赖后执行，不让平台 CI 隐式捆绑插件。
 
 浏览器 `apps/web/tests/usability.spec.ts` 验证增删排序、冲突恢复、原生目标过滤和窄屏布局。以上使用临时配置/合成目标，不证明真实 Provider 认证、账号额度或模型任务成功。
 
 未保存的改动可直接撤销；已保存的候选可重新选择原成员和顺序后保存。运行配置并未由工作台修改，因此不存在工作台暗中执行的运行池回退。代码发布回退沿用实例既有版本发布流程，不能用旧数据库覆盖新业务写入。
 
-实现复用 `llm_gateway/llm_gateway/{app,model_management,targets}.py` 的既有 producer、CAS 和 loader，没有第二份配置真源。
+实现通过 HTTP 消费Orchestra 可选独立项目 `orchestra/{app,model_management,targets}.py` 的既有 producer、CAS 和 loader，不 import 插件实现，没有第二份配置真源。

@@ -1,0 +1,11 @@
+.marketplace-entry { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; padding:20px 0; border-bottom:1px solid var(--border); }
+.marketplace-entry>div:first-child { min-width:0; max-width:74ch; }
+.marketplace-entry h3 { font-size:19px; letter-spacing:-.3px; margin-bottom:5px; }
+.marketplace-entry p,.marketplace-entry a { overflow-wrap:anywhere; }
+.marketplace-entry .actions { flex-shrink:0; display:flex; flex-wrap:wrap; gap:8px; max-width:330px; }
+.marketplace-entry .hint { margin-top:6px; }
+@media(max-width:700px) {
+  .marketplace-entry { flex-direction:column; gap:12px; }
+  .marketplace-entry .actions { width:100%; max-width:none; }
+  .marketplace-entry .actions button { white-space:normal; }
+}

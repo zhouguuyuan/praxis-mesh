@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .runtime.process import ProcessRuntime, RuntimeEvent, RuntimeRequest
 
@@ -33,30 +32,6 @@ class _ReceiptRuntime(ProcessRuntime):
         return {**super().capabilities(), "accounts": "external_owner", "model_selection": "external_owner",
                 "automatic_replay": False, "permission_requests": False,
                 "detail": "外部执行器拥有选号/认证/限额；平台不提升权限、不换池重放；不支持 Session 恢复或只读保证"}
-
-
-class GatewayRuntime(_ReceiptRuntime):
-    name = "llm-gateway"
-    executable = "llm-gateway"
-
-    def __init__(self, home, *, config: str | Path, gateway_url="http://127.0.0.1:8000", executable=None):
-        super().__init__(home, executable=executable)
-        self.config = Path(config).expanduser().resolve(strict=True)
-        if not self.config.is_file():
-            raise ValueError("必须显式提供外部网关配置文件；平台不复制或创建生产配置")
-        parts = urlsplit(gateway_url)
-        if (parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
-                or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment):
-            raise ValueError("网关只能是明确的本机 HTTP 端点，不携带凭据或路径")
-        self.gateway_url = gateway_url
-
-    def command(self, request: RuntimeRequest):
-        command = [self.executable, "sub", "--config", str(self.config), "--cwd", str(Path(request.cwd).resolve()),
-                   "--timeout", str(request.timeout), "--gateway-url", self.gateway_url]
-        if request.model:
-            # 此字段是外部 execution_target ID，不从 alias 推断实际模型。
-            command += ["--model", _argument(request.model, "execution_target")]
-        return command
 
 
 class SeatMuxRuntime(_ReceiptRuntime):

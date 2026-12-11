@@ -12,7 +12,7 @@ python3 scripts/bootstrap.py
 
 这是**前台服务**。Agent 使用自己的长任务／后台终端能力持有进程，解析 stdout 的 JSON，等待 `status=ready`；stderr 是日志。`--no-serve` 的 `installed` 不能当作服务成功。不要把日志中的进程退出或一次模型响应当作业务验收。
 
-完整源码路径需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；拿到可信的含 UI wheel 时可用 `--wheel /path/to/package.whl`，无需 Node。只需 Core/API 时显式 `--api-only`；`--with-gateway` 同时安装独立网关，但不会导入配置、启动网关或启用模型。个人接入可在同一命令加 `--client claude-code --client-home "$HOME"`（Codex 改用 `--client codex`）；producer 一并部署对应 skill 和受支持 hooks，保留无关配置，下一会话加载。`client-home` 是用户 HOME／项目根，不是 `.claude` 子目录。具体目录、令牌与健康检查见部署说明，不复制维护另一套安装步骤。
+完整源码路径需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；拿到可信的含 UI wheel 时可用 `--wheel /path/to/package.whl`，无需 Node。只需 Core/API 时显式 `--api-only`。Orchestra 是[独立项目及市场可选集成](docs/PLUGINS.md#orchestra-可选插件)，不随平台安装。个人接入可在同一命令加 `--client claude-code --client-home "$HOME"`（Codex 改用 `--client codex`）；producer 一并部署对应 skill 和受支持 hooks，保留无关配置，下一会话加载。`client-home` 是用户 HOME／项目根，不是 `.claude` 子目录。具体目录、令牌与健康检查见部署说明，不复制维护另一套安装步骤。
 
 ## 修改源码
 

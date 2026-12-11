@@ -32,6 +32,9 @@ def _read(path: Path, available_runtimes=None) -> dict:
 
 
 def resolve(home: str | Path, workspace_root: str | Path | None = None, *, available_runtimes=None, **explicit) -> dict:
+    if available_runtimes is None:
+        from .runtime import runtime_names
+        available_runtimes = runtime_names(home)
     result = dict(DEFAULTS)
     result.update(_read(Path(home) / "config.toml", available_runtimes))
     if workspace_root is not None:

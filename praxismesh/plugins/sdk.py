@@ -89,7 +89,7 @@ class PluginSDK:
         self._handlers: dict[tuple[str, str], Registration] = {}
         self.register_handler("context_provider", "context.template", _template)
         self.register_handler("workflow", "workflow.sequence", _sequence)
-        for point in ("tool", "integration", "analyzer", "trigger"):
+        for point in ("tool", "integration", "analyzer", "trigger", "runtime"):
             self.register_handler(point, "capability.call", _capability)
 
     def register_handler(self, point: str, name: str, callback: Callable, *, required_permissions=()):

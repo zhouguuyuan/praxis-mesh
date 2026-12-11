@@ -17,7 +17,7 @@ GitHub 源码仓库为 [**`zhouguuyuan/praxis-mesh`**](https://github.com/zhougu
 ```text
 PraxisMesh/
 ├── praxismesh/        # 当前平台 Python 包，不再套 src/
-├── llm_gateway/       # 独立网关
+│   └── plugins/       # 固定版本市场索引与生命周期，不捆绑插件实现
 ├── apps/              # 工作台等应用
 ├── tests/
 ├── docs/
@@ -25,7 +25,7 @@ PraxisMesh/
 └── pyproject.toml
 ```
 
-常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。独立网关保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
+常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[Orchestra](https://github.com/zhouguuyuan/orchestra) 是独立 MIT 仓库的可选市场插件，不在本仓捆绑；保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
 
 ## Agent 一条命令部署
 
@@ -34,11 +34,11 @@ PraxisMesh/
 ```bash
 # 平台和工作台；本机桌面自动登录，不改客户端配置
 python3 scripts/bootstrap.py --open-browser
-# 同时部署配套网关包、Claude Code skill 和受支持 hooks
-python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
+# 可选部署 Claude Code skill 和受支持 hooks；不安装网关
+python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
-它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认不改客户端；显式 `--client` 才向选定目录安全合并接入，不覆盖已有权限或无关 hooks。不会接管已有服务或调用真实模型，网关安装也不等于已配置或启用 Provider。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认不改客户端；显式 `--client` 才向选定目录安全合并接入，不覆盖已有权限或无关 hooks。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
 
 Agent 的发现入口是 [AGENTS.md](AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](docs/AGENT_DEPLOYMENT.md)。
 
@@ -123,13 +123,14 @@ timeout = 600
 # 直接用原生服务，可不经过网关
 praxismesh run task_ID --runtime codex --access read-only
 # 显式选择已安装的资源执行器；账号、池顺序、认证和重试仍由外部系统负责
-praxismesh run task_ID --runtime llm-gateway --gateway-config /path/to/providers.yaml
+# 仅安装并启用市场插件后，使用插件提供的显式宿主入口
+praxismesh run task_ID --runtime orchestra --gateway-config /path/to/providers.yaml
 praxismesh run task_ID --runtime seatmux --seatmux-agent agy --model CONFIRMED_NATIVE_MODEL
 # 可选隔离，不复制未提交修改，不自动回收脏成果
 praxismesh run task_ID --runtime claude-code --environment worktree --worktree-parent /path/to/isolated-worktrees
 ```
 
-网关路径是当前宿主已有配置的位置，不把生产配置内容复制进平台。外部适配器不自动增加 `--allow-tool`，不在失败后换通道重派；能力不支持时明确拒绝。
+市场部署 Orchestra 后可直接使用 `praxismesh orchestra on / off / status`，工作台也有对应按钮，不依赖源码目录。显式提供网关路径时使用当前宿主已有配置，不把生产配置内容复制进平台。外部适配器不自动增加 `--allow-tool`，不在失败后换通道重派；能力不支持时明确拒绝。
 
 ## MCP
 
@@ -170,7 +171,7 @@ PRAXISMESH_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --h
 
 ### 简洁网关视图
 
-工作台新增“网关”页，只读展示已有 `llm_gateway` 的运行模型池、额度来源、当前／最近调用和已报告用量，不复制原控制台的路由、账号与配额写操作。启动所选平台服务时，显式加 `--gateway-url http://127.0.0.1:8000` 才连接网关；默认不请求、不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[网关工作台](docs/GATEWAY_WORKBENCH.md)。
+工作台新增“网关”页，只读展示已连接的 Orchestra 服务的运行模型池、额度来源、当前／最近调用和已报告用量，不复制原控制台的路由、账号与配额写操作。启动所选平台服务时，显式加 `--gateway-url http://127.0.0.1:8000` 才连接网关；默认不请求、不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[网关工作台](docs/GATEWAY_WORKBENCH.md)。
 
 ## 安全回收
 
