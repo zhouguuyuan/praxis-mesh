@@ -1874,6 +1874,7 @@ def test_serve_consumes_real_checkpoint_login_and_crash_recovery(tmp_path, monke
 
     periodic_name = "codex-periodic@example.invalid-plus.json"
     class Child:
+        pid = 1_000_000_000  # 合成进程标识；此用例不创建或探测真实 CPA 进程组。
         returncode = None
         def __init__(self):
             self.polls = 6
@@ -1894,8 +1895,13 @@ def test_serve_consumes_real_checkpoint_login_and_crash_recovery(tmp_path, monke
         old_path.write_text(json.dumps(rotated))
         return Child()
 
+    def group_exists(pid):
+        assert pid == Child.pid
+        return False
+
     monkeypatch.setattr(ops, "_run_helper", helper)
     monkeypatch.setattr(ops, "_spawn", spawn)
+    monkeypatch.setattr(ops, "_owned_group_exists", group_exists)
     assert ops.serve(manifest_path, vault.root, runtime, checkpoint_interval=0.01) == 0
     assert actions[:2] == ["checkpoint", "materialize"]
     assert actions.count("checkpoint") >= 3  # 恢复、周期、正常退出。
