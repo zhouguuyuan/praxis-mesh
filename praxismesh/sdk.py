@@ -273,7 +273,7 @@ class Platform:
             runtime_options["channel"] = channel
         factory = self._runtime_factory or runtime_for
         adapter = factory(runtime, self.store.home, **runtime_options)
-        modes = adapter.capabilities().get("execution_modes", "")
+        modes = adapter.capabilities().get("execution_modes", "") if hasattr(adapter, "capabilities") else ""
         if execution_mode is not None and execution_mode not in modes.split(","):
             adapter.close()
             raise NotImplementedError("所选 Runtime 未声明此执行模式，不能静默忽略参数")
