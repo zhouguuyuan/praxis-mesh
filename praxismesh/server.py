@@ -72,7 +72,7 @@ class RunInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     runtime: str = Field(min_length=1, max_length=100)
     model: str | None = Field(default=None, max_length=200)
-    timeout: float = Field(default=600, gt=0, le=86400, allow_inf_nan=False)
+    timeout: float | None = Field(default=None, gt=0, le=86400, allow_inf_nan=False)
     session_id: str | None = Field(default=None, max_length=1000)
     access: Literal["read-only", "read-write"] = "read-write"
     terminal: StrictBool = False
@@ -765,6 +765,14 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def plugin_deploy(plugin_id: str, body: PluginGrantInput):
         from .plugins.deployment import deploy, marketplace
         return deploy(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions)
+
+    @app.get("/api/plugins/{plugin_id}/execution-targets")
+    def plugin_execution_targets(plugin_id: str):
+        from .plugin_targets import describe, TargetCatalogError
+        try:
+            return describe(plugins(), plugin_id)
+        except TargetCatalogError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
 
     @app.post("/api/plugins/{plugin_id}/upgrade")
     def plugin_upgrade(plugin_id: str, body: PluginUpgradeInput):

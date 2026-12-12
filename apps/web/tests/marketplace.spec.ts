@@ -21,6 +21,8 @@ function installedPlugin(version:string,previous?:string) {
 test('市场固定来源、明确授权、一键部署和常驻开关的手机布局',async({page},testInfo)=>{
   let deployed=false;
   let running=true;
+  let runtimeReads=0;
+  await page.route('**/api/runtimes',route=>{runtimeReads++;return route.fulfill({json:{runtimes:deployed?[{id:'orchestra',available:true,capabilities:{}}]:[]}});});
   const calls:string[]=[];
   await page.route('**/api/plugins',async route=>{
     await route.fulfill({json:{profile:'minimal',plugins:deployed?[{
@@ -58,6 +60,7 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await dialog.getByRole('button',{name:'部署并启用',exact:true}).click();
   await expect(dialog).toBeHidden();
   await expect(market).toContainText('Provider 与模型任务尚未验收');
+  await expect.poll(()=>runtimeReads).toBeGreaterThanOrEqual(2);
   await market.getByRole('button',{name:'停用服务',exact:true}).click();
   await expect(market).toContainText('服务已停止');
   await market.getByRole('button',{name:'启用服务',exact:true}).click();

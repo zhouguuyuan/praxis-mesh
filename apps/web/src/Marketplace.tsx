@@ -18,7 +18,8 @@ export function Marketplace() {
   const installed=useQuery({queryKey:['plugins'],queryFn:()=>request<{plugins:Installed[];profile:string}>('/plugins')});
   const refresh=async()=>{await Promise.all([
     cache.invalidateQueries({queryKey:['plugins']}),cache.invalidateQueries({queryKey:['capabilities']}),
-    cache.invalidateQueries({queryKey:['gateway']}),
+    cache.invalidateQueries({queryKey:['gateway']}),cache.invalidateQueries({queryKey:['runtimes']}),
+    cache.invalidateQueries({queryKey:['plugin-execution-targets']}),
   ]);};
   const service=useMutation({mutationFn:({id,action}:{id:string;action:'on'|'off'|'status'})=>request<Service>(`/plugins/${encodeURIComponent(id)}/service/${action}`,{method:'POST'}),onSuccess:refresh});
   const operation=useMutation({mutationFn:({entry,action,version}:Selection)=>request<Deployment>(`/plugins/${encodeURIComponent(entry.id)}/${action}`,

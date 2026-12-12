@@ -32,6 +32,90 @@ async function selectTask(page:Page, name:'a'|'b') {
   await expect(page.locator('.run-panel')).toContainText(`目标 ${name.toUpperCase()}`);
 }
 
+test('本次模型与超时随Run提交，切换任务清空选择且非法值不启动',async({page},testInfo)=>{
+  await fixture(page);
+  const bodies:unknown[]=[];
+  await page.route('**/api/tasks/task-a/runs',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({json:{id:'run-a',runtime:'fixture-runtime',status:'running'}});
+  });
+  await page.getByLabel('选择 Runtime').selectOption('fixture-runtime');
+  const model=page.getByLabel('模型或别名（可选）');
+  const timeout=page.getByLabel('本次超时（秒，可选）');
+  await model.fill('task-model');await timeout.fill('17.5');
+  await selectTask(page,'b');
+  await expect(model).toHaveValue('');await expect(timeout).toHaveValue('');
+  await selectTask(page,'a');
+  await model.fill('-not-a-model');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await model.fill('task-model');await timeout.fill('0');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await timeout.fill('86401');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  expect(bodies).toEqual([]);
+  await timeout.fill('17.5');
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.locator('.run-panel').screenshot({path:testInfo.outputPath('run-options-phone.png')});
+  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await expect.poll(()=>bodies.length).toBe(1);
+  expect(bodies[0]).toEqual({runtime:'fixture-runtime',terminal:false,model:'task-model',timeout:17.5});
+});
+
+test('Orchestra只选择可执行目标ID，刷新后撤回的目标不能继续启动',async({page},testInfo)=>{
+  await fixture(page);
+  let available=true;
+  await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
+  await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[
+    {id:'local-target',model:'different-model-name',channel:'gateway',task_supported:true,available,reason:available?null:'本地程序不可用'},
+    {id:'super-only',model:'codex-model',channel:'codex-native',task_supported:false,available:false,reason:'仅支持Super会话'},
+  ]}}));
+  const bodies:unknown[]=[];
+  await page.route('**/api/tasks/task-a/runs',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({json:{id:'run-a',runtime:'orchestra',status:'running'}});
+  });
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  const target=page.getByLabel('执行目标',{exact:true});
+  await expect(target.locator('option[value="super-only"]')).toBeDisabled();
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await target.selectOption('local-target');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect((await target.boundingBox())?.width??0).toBeGreaterThan(300);
+  await page.locator('.run-panel').screenshot({path:testInfo.outputPath('orchestra-targets-phone.png')});
+  available=false;
+  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  expect(bodies).toEqual([]);
+  available=true;
+  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await expect.poll(()=>bodies.length).toBe(1);
+  expect(bodies[0]).toEqual({runtime:'orchestra',terminal:false,model:'local-target'});
+});
+
+test('Orchestra目录读取失败不切换其他服务，不自动选择或重试任务',async({page})=>{
+  await fixture(page);
+  let reads=0;
+  await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
+  await page.route('**/api/plugins/orchestra/execution-targets',route=>{
+    reads++;return route.fulfill({status:503,json:{detail:'插件自有服务不可连接'}});
+  });
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  await expect(page.locator('.run-panel').getByRole('alert')).toContainText('插件自有服务不可连接');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  expect(reads).toBe(1);
+  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
+  await expect.poll(()=>reads).toBe(2);
+});
+
 test('切换任务后仍跟踪原执行请求，并只刷新其执行记录',async({page})=>{
   const state=await fixture(page);
   const pending=deferred();

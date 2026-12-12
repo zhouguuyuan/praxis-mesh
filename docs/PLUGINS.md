@@ -257,6 +257,26 @@ praxismesh run task_ID --runtime orchestra
 
 普通 `plugin install-index` 和本机/GitHub 快照安装仍只复制数据并保持禁用，不因为存在部署描述就执行安装。部署失败保留私有日志，不自动重试或接管已有目录。依赖由 Python 包索引解析，不声称整个依赖闭包已锁定；只有源码版本由市场 commit 固定。
 
+### 工作台选择执行目标与本次参数
+
+任务页选择 Runtime 后，可以填写本次模型/别名和超时（大于 0、最多 86400 秒），只影响这次 Run，不写用户或项目设置；留空沿用项目或 Runtime 配置。切换任务、Runtime 或连接身份时清空本次参数，避免把上一任务的目标带到下一任务。原生权限、费用与用户任务验收仍由各自入口负责。
+
+选择 Orchestra 时，模型输入改为**执行目标 ID**下拉框（需要 Orchestra 0.1.3 或更新版本），不会把原始模型名误传为目标。工作台必须明确选择一个 `task_supported=true` 且 `available=true` 的目标；这只是本地执行器和后端接线满足，**不证明账号认证、额度、原生工具授权、上游健康或生成成功**。不支持 Sub 的原生会话目标保持不可选；没有可用目标时提示从扩展页打开控制台配置，并按 Orchestra 的既有发布流程使目标生效。候选不是运行配置，读取失败不自动选择目标、不重试任务、不切换到其他网关。
+
+目录 API 为 `GET /api/plugins/orchestra/execution-targets`。只连接当前 data-home 中已启用部署插件自己的 `service_state.url`，不消费平台独立的 `--gateway-url`，不扫描配置/账号/认证，也不在平台进程 import 插件。后端对 `GET /v1/execution-targets` 做有界、本机、无代理、无认证转发且不跟随重定向的只读投影；只接受运行中目录和公开字段，不返回账号引用、路径或上游原始错误，不把目录声明提升为模型验收。旧插件缺少目录时返回明确升级提示。插件执行适配仍从同一部署记录取配置与端点，不混用现有生产服务。
+
+首次空白配置的设置服务可返回空目录，这不等于该配置可执行任务。`orchestra targets` 不指定配置时只发现本机原生入口，标记 `source=unconfigured`，不扫描账号或读取旧网关；显式 `--config` 仍要求完整有效配置，空白配置会明确拒绝，不伪造 canonical 目标。
+
+CLI/SDK 行为不因工作台增加选择器而改变；显式单目标可使用：
+
+```bash
+praxismesh run task_ID --runtime orchestra --model TARGET_ID --timeout 120
+```
+
+其中 `TARGET_ID` 来自已配置的执行目录，不是模型名；省略 `--model` 时继续遵循项目配置和 Orchestra 原有默认池语义，工作台不会伪称该默认选择已获验证。真实回归覆盖 API → 合成子进程的 ID/超时传递以及项目默认值，合成收据不计真实模型验收。
+
+参考 [OpenCode API 的目录与会话模型选择分离](https://opencode.ai/docs/build/api)及其 [GitHub 服务契约](https://github.com/anomalyco/opencode/blob/dev/services/site/src/docs/v1/content/server.mdx)：这里只复用只读目录与单次选模分离的做法，不引入其运行依赖或复制 Provider/账号配置。
+
 ### 显式升级与切回
 
 市场同时显示已部署版和索引版。选择“升级到 VERSION”后重新确认四项权限，后端核对确认时的版本和完整 commit；索引已变则要求刷新，不偷偷更换来源。先在新的专有 venv 安装并校验发行版本，安装失败不停止旧服务。准备完成后才停止旧插件服务、切换已选版本并进行实际健康检查。原本停止的服务保持停止，禁用的插件不被悄悄启用；不接管其他服务或重放业务任务。
