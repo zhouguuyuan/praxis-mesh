@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from importlib.resources import files
 from importlib.util import find_spec
 import json
@@ -88,7 +89,8 @@ def _run(command, *, cwd, log, proxy=None):
         raise PluginError("deployment_failed", f"插件安装超时；检查私有日志 {log}，未启用插件") from exc
 
 
-def deploy(manager, registry, plugin_id, *, granted_permissions, runner=None, start_service=True):
+@contextmanager
+def _deployment_lock(manager):
     import fcntl
     lock = manager.root / "deployment.lock"
     if lock.is_symlink():
@@ -99,11 +101,24 @@ def deploy(manager, registry, plugin_id, *, granted_permissions, runner=None, st
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise PluginError("deployment_busy", "已有插件部署在运行；不重复安装") from exc
+        yield
+
+
+def deploy(manager, registry, plugin_id, *, granted_permissions, runner=None, start_service=True):
+    with _deployment_lock(manager):
         return _deploy(manager, registry, plugin_id, granted_permissions=granted_permissions,
                        runner=runner or _run, start_service=start_service)
 
 
-def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_service):
+def _version(manager, plugin_id, selected_version):
+    with manager._transaction() as conn:
+        row, installed, manifest = manager._load(conn, plugin_id, selected_version)
+        return {"id": plugin_id, "version": manifest.version, "manifest": manifest.to_dict(),
+                "source": json.loads(installed["source_json"]), "enabled": bool(row["enabled"]),
+                "granted_permissions": json.loads(row["grants_json"])}
+
+
+def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_service, prepare_only=False):
     from .manager import _safe_directory
     from .sdk import _permissions
 
@@ -115,13 +130,15 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
     if not REQUIRED_PERMISSIONS <= grants:
         raise PluginError("permission_required", "部署须明确授予 network/process.execute/workspace.read/workspace.write")
     try:
-        plugin = manager.get(plugin_id)
+        plugin = _version(manager, plugin_id, entry["version"]) if prepare_only else manager.get(plugin_id)
     except PluginError as exc:
         if exc.code != "not_found":
             raise
-        plugin = manager.install_from_registry(registry, plugin_id)
+        manager.install_from_registry(registry, plugin_id)
+        plugin = _version(manager, plugin_id, entry["version"])
     if (plugin["version"] != entry["version"] or plugin["source"].get("revision") != entry["revision"]
-            or plugin["source"].get("repository") != entry["repository"]):
+            or plugin["source"].get("repository") != entry["repository"]
+            or plugin["source"].get("subdirectory") != entry.get("subdirectory")):
         raise PluginError("deployment_conflict", "已安装来源或版本与市场条目不一致；请显式选择版本后重试")
     manifest = plugin["manifest"]
     if set(manifest["permissions"]) != REQUIRED_PERMISSIONS or grants != REQUIRED_PERMISSIONS:
@@ -150,8 +167,10 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
         installed = conn.execute("SELECT source_json FROM versions WHERE id=? AND version=?", (plugin_id, plugin["version"])).fetchone()
         previous = json.loads(installed[0]).get("deployment")
     if previous and Path(previous["python"]).is_file():
+        if prepare_only:
+            return {"deployment": previous, "changed": False}
         manager.enable(plugin_id, granted_permissions=grants)
-        service = control_service(manager, plugin_id, "on") if start_service and previous.get("service") else None
+        service = _control_service(manager, plugin_id, "on") if start_service and previous.get("service") else None
         return {"status": "installed_unconfigured", "changed": False, "plugin": manager.get(plugin_id),
                 "deployment": previous, "service": service}
     log = root / "install.log"
@@ -186,16 +205,23 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
         source["deployment"] = deployment
         conn.execute("UPDATE versions SET source_json=? WHERE id=? AND version=?",
                      (json.dumps(source), plugin_id, plugin["version"]))
+    if prepare_only:
+        return {"deployment": deployment, "changed": True}
     manager.enable(plugin_id, granted_permissions=grants)
-    service = control_service(manager, plugin_id, "on") if start_service and deployment.get("service") else None
+    service = _control_service(manager, plugin_id, "on") if start_service and deployment.get("service") else None
     return {"status": "installed_unconfigured", "changed": True, "plugin": manager.get(plugin_id),
             "deployment": deployment, "service": service}
 
 
 def control_service(manager, plugin_id, action):
+    with _deployment_lock(manager):
+        return _control_service(manager, plugin_id, action)
+
+
+def _control_service(manager, plugin_id, action, *, selected_version=None):
     if action not in {"on", "off", "status"}:
         raise PluginError("invalid_action", "服务仅支持 on/off/status")
-    plugin = manager.get(plugin_id)
+    plugin = _version(manager, plugin_id, selected_version) if selected_version else manager.get(plugin_id)
     deployment = plugin["source"].get("deployment")
     if not deployment or not deployment.get("service"):
         raise PluginError("unsupported_deployment", "插件尚未部署常驻服务")
@@ -243,14 +269,145 @@ def control_service(manager, plugin_id, action):
             raise PluginError("service_failed", "服务返回了不受支持的本机地址") from exc
     if action == "off" and result.get("running") is not False:
         raise PluginError("service_failed", "服务停止尚未获得确认")
-    if action != "status":
-        with manager._transaction() as conn:
-            row = conn.execute("SELECT source_json FROM versions WHERE id=? AND version=?", (plugin_id, plugin["version"])).fetchone()
-            source = json.loads(row[0])
-            source["deployment"]["service_state"] = result
-            conn.execute("UPDATE versions SET source_json=? WHERE id=? AND version=?",
-                         (json.dumps(source), plugin_id, plugin["version"]))
+    with manager._transaction() as conn:
+        row = conn.execute("SELECT source_json FROM versions WHERE id=? AND version=?", (plugin_id, plugin["version"])).fetchone()
+        source = json.loads(row[0])
+        source["deployment"]["service_state"] = result
+        conn.execute("UPDATE versions SET source_json=? WHERE id=? AND version=?",
+                     (json.dumps(source), plugin_id, plugin["version"]))
     return result
+
+
+def _check_grants(plugin, granted_permissions):
+    from .sdk import _permissions
+    grants = _permissions(granted_permissions)
+    if grants != REQUIRED_PERMISSIONS or set(plugin["manifest"]["permissions"]) != REQUIRED_PERMISSIONS:
+        raise PluginError("permission_required", "升级或切回须重新明确授予四项执行权限；不自动扩大权限")
+    return grants
+
+
+def _check_deployment(manager, plugin):
+    from .sources import OWNER_MARKER
+    item = plugin["source"].get("deployment")
+    root = manager.root / "deployments" / plugin["id"] / plugin["version"]
+    if not item or item.get("home") != str(root) or item.get("python") != str(root / "venv/bin/python"):
+        raise PluginError("unsupported_deployment", "目标版本尚未隔离部署；请先使用市场升级")
+    marker = root / OWNER_MARKER
+    for path in (root, marker, Path(item["config"]), root / "venv"):
+        if any(p.is_symlink() for p in (path, *path.parents)):
+            raise PluginError("unsafe_state", "部署、配置或所有权路径不能包含链接")
+    try:
+        owner = json.loads(marker.read_text())
+    except (OSError, ValueError) as exc:
+        raise PluginError("unsafe_state", "部署所有权无法确认") from exc
+    if (owner != {"revision": plugin["source"].get("revision"), "plugin_id": plugin["id"]}
+            or not Path(item["python"]).is_file() or not Path(item["config"]).is_file()
+            or not Path(item["config"]).is_relative_to(root.parent)):
+        raise PluginError("unsafe_state", "已有环境或插件私有配置无法确认；不接管外部状态")
+    spec = descriptor(manager._slot(plugin["id"], plugin["version"]) / DEPLOYMENT_FILE)
+    if (spec["version"] != plugin["version"] or spec["runtime"] != item["runtime"]
+            or spec.get("service") != item.get("service")):
+        raise PluginError("unsafe_state", "部署描述与已登记环境不一致")
+    return item
+
+
+def upgrade(manager, registry, plugin_id, *, granted_permissions, version, revision, runner=None):
+    """先安装候选，再切换；索引变化要求重新确认，不覆盖同版本来源。"""
+    from packaging.version import Version
+    with _deployment_lock(manager):
+        entry = registry.get(plugin_id)
+        if entry["version"] != version or entry["revision"] != revision:
+            raise PluginError("deployment_conflict", "市场版本已变化，请刷新并重新确认目标版本与提交")
+        current = manager.get(plugin_id)
+        _check_grants(current, granted_permissions)
+        _check_deployment(manager, current)
+        if Version(version) <= Version(current["version"]):
+            raise PluginError("deployment_conflict", "升级目标必须是更新版本；已有版本请显式切回")
+        if any(current["source"].get(key) != entry.get(key) for key in ("repository", "subdirectory")):
+            raise PluginError("deployment_conflict", "升级不能更换已部署插件的来源")
+        _deploy(manager, registry, plugin_id, granted_permissions=granted_permissions,
+                runner=runner or _run, start_service=False, prepare_only=True)
+        return _activate(manager, plugin_id, version, granted_permissions=granted_permissions, expected=current)
+
+
+def activate(manager, plugin_id, version, *, granted_permissions):
+    """显式切换已经部署的版本；不下载、不重新安装、不删除旧数据。"""
+    with _deployment_lock(manager):
+        return _activate(manager, plugin_id, version, granted_permissions=granted_permissions)
+
+
+def _activate(manager, plugin_id, version, *, granted_permissions, expected=None):
+    current = manager.get(plugin_id)
+    if expected and any(current[key] != expected[key] for key in ("version", "enabled", "granted_permissions", "source")):
+        raise PluginError("deployment_conflict", "安装期间插件状态已变化；保留候选环境，不切换服务")
+    old = _check_deployment(manager, current)
+    target = _version(manager, plugin_id, version)
+    _check_grants(target, granted_permissions)
+    new = _check_deployment(manager, target)
+    if any(target["source"].get(key) != current["source"].get(key) for key in ("repository", "subdirectory")):
+        raise PluginError("deployment_conflict", "切回不能更换插件来源")
+    if version == current["version"]:
+        raise PluginError("deployment_conflict", "目标已经是当前版本，无需切换")
+    if bool(old.get("service")) != bool(new.get("service")):
+        raise PluginError("deployment_conflict", "目标版本改变了服务契约；不自动停止或创建不同类型的服务")
+    from .sdk import _permissions
+    with manager._transaction() as conn:
+        _, _, manifest = manager._load(conn, plugin_id, version)
+        manager._can_enable(manifest, _permissions(granted_permissions))
+    observed = _control_service(manager, plugin_id, "status") if old.get("service") else {"running": False}
+    if type(observed.get("running")) is not bool:
+        raise PluginError("service_failed", "旧服务运行状态未知；不切换版本")
+    was_running = observed["running"]
+    if old.get("service"):
+        # 即使 inactive，也撤销旧 unit 的开机启用，避免稍后旧版意外复活。
+        _control_service(manager, plugin_id, "off")
+    switched = False
+    try:
+        with manager._transaction() as conn:
+            row, _, manifest = manager._load(conn, plugin_id, version)
+            if (row["selected_version"] != current["version"] or bool(row["enabled"]) != current["enabled"]
+                    or json.loads(row["grants_json"]) != current["granted_permissions"]):
+                raise PluginError("deployment_conflict", "插件状态已变化；不覆盖并发选择或权限")
+            from .sdk import _permissions
+            grants = _permissions(granted_permissions)
+            manager._can_enable(manifest, grants)
+            # 配置沿用原路径；新服务拥有独立运行目录/账本，旧数据始终留在旧版。
+            new = {**new, "config": old["config"], "previous_version": current["version"]}
+            source = {**target["source"], "deployment": new}
+            conn.execute("UPDATE versions SET source_json=? WHERE id=? AND version=?",
+                         (json.dumps(source), plugin_id, version))
+            conn.execute("UPDATE plugins SET selected_version=?,enabled=?,grants_json=? WHERE id=?",
+                         (version, int(current["enabled"]), json.dumps(sorted(grants)), plugin_id))
+        switched = True
+        service = None
+        if new.get("service"):
+            service = _control_service(manager, plugin_id, "on" if was_running and current["enabled"] else "status")
+        selected = manager.get(plugin_id)
+        return {"status": "installed_unconfigured", "changed": True, "plugin": selected,
+                "deployment": selected["source"]["deployment"], "service": service,
+                "previous_version": current["version"]}
+    except Exception as exc:
+        # 不把清理失败伪称回退成功，也不并行启动两个无法确认的服务。
+        if switched and new.get("service"):
+            try:
+                _control_service(manager, plugin_id, "off", selected_version=version)
+            except Exception as cleanup:
+                manager.disable(plugin_id)
+                raise PluginError("rollback_failed", f"切换失败且新版停止未确认；已禁用新执行，未启动旧服务。检查私有服务日志：{new['home']}") from cleanup
+        with manager._transaction() as conn:
+            row, _, _ = manager._load(conn, plugin_id)
+            if row["selected_version"] not in {current["version"], version}:
+                raise PluginError("rollback_failed", "插件已有并发版本选择；未覆盖用户选择，旧服务恢复未确认") from exc
+            retained = set(current["granted_permissions"]) & set(json.loads(row["grants_json"]))
+            enabled = current["enabled"] and bool(row["enabled"])
+            conn.execute("UPDATE plugins SET selected_version=?,enabled=?,grants_json=? WHERE id=?",
+                         (current["version"], int(enabled), json.dumps(sorted(retained)), plugin_id))
+        try:
+            if was_running and enabled:
+                _control_service(manager, plugin_id, "on")
+        except Exception as restore:
+            raise PluginError("rollback_failed", f"已选择旧版本，但旧服务恢复未确认；检查私有日志：{old['home']}") from restore
+        raise PluginError("switch_failed", "切换失败；已恢复旧版本选择及允许恢复的原服务状态。候选环境和私有日志已保留") from exc
 
 
 def deployed(home):

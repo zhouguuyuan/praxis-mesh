@@ -257,6 +257,34 @@ praxismesh run task_ID --runtime orchestra
 
 普通 `plugin install-index` 和本机/GitHub 快照安装仍只复制数据并保持禁用，不因为存在部署描述就执行安装。部署失败保留私有日志，不自动重试或接管已有目录。依赖由 Python 包索引解析，不声称整个依赖闭包已锁定；只有源码版本由市场 commit 固定。
 
+### 显式升级与切回
+
+市场同时显示已部署版和索引版。选择“升级到 VERSION”后重新确认四项权限，后端核对确认时的版本和完整 commit；索引已变则要求刷新，不偷偷更换来源。先在新的专有 venv 安装并校验发行版本，安装失败不停止旧服务。准备完成后才停止旧插件服务、切换已选版本并进行实际健康检查。原本停止的服务保持停止，禁用的插件不被悄悄启用；不接管其他服务或重放业务任务。
+
+升级沿用**当前插件已有配置路径**，不导入生产配置或认证；新版服务使用新的独立运行目录和账本，**不迁移旧账本**。旧环境、账本和日志保留。切换会中断插件自有服务，请在合适的维护窗口进行；在途原生任务的结果必须另行确认，不能把版本切换成功当作任务成功。切换失败时先确认新版停止，再恢复旧版选择和原先允许恢复的服务状态；停止或恢复无法确认时明确报 `rollback_failed`，不谎报恢复、不并行启动两版、不自动重试升级。
+
+CLI 从固定索引取得目标，不需要手工复制 SHA：
+
+```bash
+python3 - <<'PY'
+import json, subprocess
+from pathlib import Path
+index = Path('praxismesh/plugins/index.json')
+entry = next(row for row in json.loads(index.read_text())['plugins'] if row['id'] == 'orchestra')
+subprocess.run(['praxismesh', 'plugin', 'upgrade-index', entry['id'], '--index', str(index),
+                '--version', entry['version'], '--revision', entry['revision'],
+                '--grant', 'network', '--grant', 'process.execute',
+                '--grant', 'workspace.read', '--grant', 'workspace.write'], check=True)
+PY
+# 明确选择已部署旧版；不下载、不重装，继续沿用当前配置，使用旧版自身账本
+praxismesh plugin activate-version orchestra 0.1.1 \\
+  --grant network --grant process.execute --grant workspace.read --grant workspace.write
+```
+
+工作台在成功切换后提供“切回 VERSION”；API 为 `POST /api/plugins/{id}/upgrade`（`version/revision/granted_permissions`）与 `POST /api/plugins/{id}/activate`（`version/granted_permissions`）。已部署插件不能通过原始 `select_version` 跳过服务生命周期，普通未部署插件的版本选择不变。并发部署、升级、切回和服务开关共用已有部署锁，忙时明确拒绝，不新增队列或第二套状态库。
+
+实现选择参考 [uv 独立工具环境与升级](https://docs.astral.sh/uv/concepts/tools/)及其 [GitHub 使用文档](https://github.com/astral-sh/uv/blob/main/docs/guides/tools.md)、[pipx 固定版本](https://pipx.pypa.io/stable/how-to/pin-packages.html)：复用当前固定快照、venv 和插件 registry，不增加另一套包管理器；由于还需验证自有服务和失败恢复，不对正在使用的 venv 原地升级。
+
 ## Registry 与 Profile
 
 `Registry` 读取 `agentos.plugin-index/1` JSON，条目必须包含 `id/repository/revision/version/description`，可选 `subdirectory` 字符串绑定仓库内包路径。旧条目省略该字段仍表示仓库根，返回结构不被补造字段。`install_from_registry()` 走同一个安装器，校验 Manifest 的 ID、版本与索引一致，也不能被参数覆盖索引路径。索引条目不是信任背书、权限或模型费用批准。

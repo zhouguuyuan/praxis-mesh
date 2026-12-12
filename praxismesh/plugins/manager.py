@@ -276,7 +276,11 @@ class PluginManager:
     def select_version(self, plugin_id: str, selected_version: str) -> dict:
         selected_version = version(selected_version)
         with self._transaction() as conn:
-            row, _, manifest = self._load(conn, plugin_id, selected_version)
+            row, installed, manifest = self._load(conn, plugin_id, selected_version)
+            _, current, _ = self._load(conn, plugin_id)
+            if (selected_version != row["selected_version"] and
+                    any(json.loads(item["source_json"]).get("deployment") for item in (installed, current))):
+                raise PluginError("deployment_conflict", "已部署插件须使用 activate-version 切换，以确认服务停止、配置沿用与失败恢复")
             if not manifest.compatible(self.platform_version):
                 raise PluginError("incompatible", "目标版本与当前平台不兼容")
             grants = _permissions(json.loads(row["grants_json"])) & set(manifest.permissions)

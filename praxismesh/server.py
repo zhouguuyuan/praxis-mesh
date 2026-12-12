@@ -105,6 +105,14 @@ class PluginVersionInput(BaseModel):
     version: str = Field(min_length=1, max_length=100)
 
 
+class PluginActivateInput(PluginGrantInput):
+    version: str = Field(min_length=1, max_length=100)
+
+
+class PluginUpgradeInput(PluginActivateInput):
+    revision: str = Field(pattern=r"^[0-9a-fA-F]{40}$")
+
+
 class ProfileInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Literal["minimal", "developer", "team", "researcher", "automation", "custom"]
@@ -757,6 +765,17 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def plugin_deploy(plugin_id: str, body: PluginGrantInput):
         from .plugins.deployment import deploy, marketplace
         return deploy(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions)
+
+    @app.post("/api/plugins/{plugin_id}/upgrade")
+    def plugin_upgrade(plugin_id: str, body: PluginUpgradeInput):
+        from .plugins.deployment import upgrade, marketplace
+        return upgrade(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions,
+                       version=body.version, revision=body.revision)
+
+    @app.post("/api/plugins/{plugin_id}/activate")
+    def plugin_activate(plugin_id: str, body: PluginActivateInput):
+        from .plugins.deployment import activate
+        return activate(plugins(), plugin_id, body.version, granted_permissions=body.granted_permissions)
 
     @app.post("/api/plugins/{plugin_id}/service/{action}")
     def plugin_service(plugin_id: str, action: Literal["on", "off", "status"]):

@@ -197,6 +197,16 @@ def parser():
     deploy.add_argument("id")
     deploy.add_argument("--index", type=Path, required=True)
     deploy.add_argument("--grant", action="append", default=[])
+    upgrade = plugins.add_parser("upgrade-index", help="先安装市场固定新版，再切换自有服务；失败时恢复旧版，保留配置和数据")
+    upgrade.add_argument("id")
+    upgrade.add_argument("--index", type=Path, required=True)
+    upgrade.add_argument("--version", required=True, help="明确确认的市场目标版本")
+    upgrade.add_argument("--revision", required=True, help="明确确认的完整源码 commit")
+    upgrade.add_argument("--grant", action="append", default=[])
+    activate = plugins.add_parser("activate-version", help="切换已部署版本；保留当前插件配置，不迁移旧账本")
+    activate.add_argument("id")
+    activate.add_argument("version")
+    activate.add_argument("--grant", action="append", default=[])
     invoke = plugins.add_parser("invoke", help="调用已启用扩展；默认仅声明式，进程需要宿主显式沙箱")
     invoke.add_argument("id")
     invoke.add_argument("extension_id")
@@ -492,6 +502,13 @@ def dispatch(args, platform):
         if args.action == "deploy-index":
             from .plugins.deployment import deploy
             return deploy(manager, Registry.read(args.index), args.id, granted_permissions=args.grant)
+        if args.action == "upgrade-index":
+            from .plugins.deployment import upgrade
+            return upgrade(manager, Registry.read(args.index), args.id, granted_permissions=args.grant,
+                           version=args.version, revision=args.revision)
+        if args.action == "activate-version":
+            from .plugins.deployment import activate
+            return activate(manager, args.id, args.version, granted_permissions=args.grant)
         if args.action == "invoke":
             import asyncio
             host = None
