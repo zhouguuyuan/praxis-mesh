@@ -33,6 +33,7 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await page.getByRole('button',{name:'扩展',exact:true}).click();
   const market=page.getByRole('region',{name:'插件市场'});
   await expect(market.getByRole('heading',{name:'Orchestra',exact:true})).toBeVisible();
+  await expect(market.getByRole('heading',{name:'插件市场',exact:true})).toBeInViewport();
   await expect(market.getByRole('link',{name:'查看独立源码与许可'})).toHaveAttribute('href','https://github.com/zhouguuyuan/orchestra');
   await market.getByRole('button',{name:'部署并启用',exact:true}).click();
   const dialog=page.getByRole('dialog');
