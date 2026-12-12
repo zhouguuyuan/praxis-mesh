@@ -306,7 +306,7 @@ def _check_grants(plugin, granted_permissions):
     return grants
 
 
-def _check_deployment(manager, plugin, *, require_config=True):
+def _check_deployment(manager, plugin, *, require_config=True, allow_missing_config=False):
     from .sources import OWNER_MARKER
     item = plugin["source"].get("deployment")
     root = manager.root / "deployments" / plugin["id"] / plugin["version"]
@@ -322,8 +322,10 @@ def _check_deployment(manager, plugin, *, require_config=True):
         raise PluginError("unsafe_state", "部署所有权无法确认") from exc
     if (owner != {"revision": plugin["source"].get("revision"), "plugin_id": plugin["id"]}
             or not Path(item["python"]).is_file()
-            or (require_config and (not Path(item["config"]).is_file()
-                                    or not Path(item["config"]).is_relative_to(root.parent)))):
+            or (require_config and (not Path(item["config"]).resolve().is_relative_to(root.parent)
+                                    or (not Path(item["config"]).is_file()
+                                        and not (allow_missing_config and item["runtime"].get("native")
+                                                 and not Path(item["config"]).exists()))))):
         raise PluginError("unsafe_state", "已有环境或插件私有配置无法确认；不接管外部状态")
     spec = descriptor(manager._slot(plugin["id"], plugin["version"]) / DEPLOYMENT_FILE)
     if (spec["version"] != plugin["version"] or spec["runtime"] != item["runtime"]
@@ -341,7 +343,7 @@ def upgrade(manager, registry, plugin_id, *, granted_permissions, version, revis
             raise PluginError("deployment_conflict", "市场版本已变化，请刷新并重新确认目标版本与提交")
         current = manager.get(plugin_id)
         _check_grants(current, granted_permissions)
-        _check_deployment(manager, current)
+        _check_deployment(manager, current, allow_missing_config=True)
         if Version(version) <= Version(current["version"]):
             raise PluginError("deployment_conflict", "升级目标必须是更新版本；已有版本请显式切回")
         if any(current["source"].get(key) != entry.get(key) for key in ("repository", "subdirectory")):
@@ -361,10 +363,10 @@ def _activate(manager, plugin_id, version, *, granted_permissions, expected=None
     current = manager.get(plugin_id)
     if expected and any(current[key] != expected[key] for key in ("version", "enabled", "granted_permissions", "source")):
         raise PluginError("deployment_conflict", "安装期间插件状态已变化；保留候选环境，不切换服务")
-    old = _check_deployment(manager, current)
+    old = _check_deployment(manager, current, allow_missing_config=True)
     target = _version(manager, plugin_id, version)
     _check_grants(target, granted_permissions)
-    new = _check_deployment(manager, target)
+    new = _check_deployment(manager, target, allow_missing_config=True)
     if any(target["source"].get(key) != current["source"].get(key) for key in ("repository", "subdirectory")):
         raise PluginError("deployment_conflict", "切回不能更换插件来源")
     if version == current["version"]:
@@ -379,6 +381,9 @@ def _activate(manager, plugin_id, version, *, granted_permissions, expected=None
     if type(observed.get("running")) is not bool:
         raise PluginError("service_failed", "旧服务运行状态未知；不切换版本")
     was_running = observed["running"]
+    if was_running or not (old["runtime"].get("native") and new["runtime"].get("native")):
+        # 仅两版均支持原生且旧服务实际停止时允许缺失文件；不放宽托管恢复条件。
+        _check_deployment(manager, current)
     if old.get("service"):
         # 即使 inactive，也撤销旧 unit 的开机启用，避免稍后旧版意外复活。
         _control_service(manager, plugin_id, "off")

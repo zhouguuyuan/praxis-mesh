@@ -47,6 +47,8 @@ jobs:
         run: python -m pytest tests/test_plugin_runtime_marketplace.py tests/test_plugin_deployment.py tests/test_integrations.py -q
       - name: Check isolated plugin upgrades and read-only execution targets
         run: python -m pytest tests/test_plugin_upgrade.py tests/test_plugin_targets.py tests/test_plugin_native.py -q
+      - name: Check native-only plugin version lifecycle without gateway configuration
+        run: python -m pytest tests/test_plugin_native_lifecycle.py -q
       - name: Check persistent project onboarding and explicit runtime consumption
         run: python -m pytest tests/test_project_onboarding.py tests/test_project_onboarding_cli.py tests/test_project_onboarding_runtime.py -q
       - name: Check offline Core overhead plans, actual role tasks and failure evidence
