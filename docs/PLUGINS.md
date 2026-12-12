@@ -277,6 +277,29 @@ praxismesh run task_ID --runtime orchestra --model TARGET_ID --timeout 120
 
 参考 [OpenCode API 的目录与会话模型选择分离](https://opencode.ai/docs/build/api)及其 [GitHub 服务契约](https://github.com/anomalyco/opencode/blob/dev/services/site/src/docs/v1/content/server.mdx)：这里只复用只读目录与单次选模分离的做法，不引入其运行依赖或复制 Provider/账号配置。
 
+### 免网关原生任务与仅安装执行器
+
+Orchestra 部署描述声明 `[runtime.native]` 后，同一个插件 Runtime 可按次选择 `managed`（原有配置目标派工）或 `native`（原生任务）。本轮平台索引只声明 `claude-native` 与 `claude-official`，不因独立项目新增渠道就自动扩大平台支持。旧版本没有该声明时，工作台提示明确升级，不伪造能力。
+
+首次部署可勾选“仅安装执行器，不启动服务”；API 为 `POST /api/plugins/orchestra/deploy` 的 `start_service:false`，CLI 等价操作为：
+
+```bash
+praxismesh plugin deploy-index orchestra --index praxismesh/plugins/index.json \
+  --no-service --grant network --grant process.execute --grant workspace.read --grant workspace.write
+praxismesh run task_ID --runtime orchestra --execution-mode native --channel claude-native --timeout 120
+# 明确覆盖本次原生模型；MODEL_NAME 不是托管目标 ID
+praxismesh run task_ID --runtime orchestra --execution-mode native --channel claude-official \
+  --model MODEL_NAME --timeout 120
+```
+
+原生模式无需 Gateway YAML、配置模型池或 Orchestra HTTP 服务，即使插件私有配置已移除仍不依赖它。它直接调用隔离环境声明的 `python -I -m ... task`，任务经 stdin 传入，复用同一 Task/Run/Events、取消、超时、收据分类与人工产物验收；不新增推理循环，不增加原生权限参数，不跨渠道或账号重放。显式 `--gateway-config/--gateway-url` 在原生模式会被拒绝，不静默忽略。仅安装不会停止已经运行的插件服务，升级/切回仍保留原来的启停状态；这些操作均不接管生产网关。
+
+工作台选择“免网关原生”后须明确选择渠道，模型输入可留空；留空保留原生客户端默认，**不继承项目或 Agent 中旧的托管目标 ID**。切换模式/渠道清空本次模型。原生超时为 1–3600 秒，仍可被 Orchestra 原生策略进一步收紧；项目默认超时超界时明确拒绝，须为本次填写合法超时，不自动截断。`claude-native` 沿用客户端连接与认证；`claude-official` 的本次官方路由及默认模型由 Orchestra 原生入口负责，平台不改宿主设置。
+
+`GET /api/plugins/orchestra/native-channels` 使用已部署环境的只读 CLI 发现，不传配置、不访问网关 HTTP、不登录、不扫描账号、不调用模型；运行上限 5 秒、stdout/stderr 合计 1 MiB，私有诊断保存为部署目录的 `native-catalog.log`。仅投影部署声明的渠道，目录 `available` 只代表本机 CLI 等前提。目录不是 SDK 执行门禁或权限批准；原生执行器仍验证本次输入与原生政策。认证、生成、实际服务模型和账号未被验证时分别保持 `false` 或 `null`。
+
+每次插件 Run 在 `result.execution` 保存 `mode/channel/requested_model`，包含在途、失败、权限拒绝、超时和取消。该字段记录请求，不冒充实际服务模型；真实收据仍在 `result.receipt`，原生轮次成功不自动完成 Task。合成进程和浏览器测试只验证接线，不计真实模型任务验收。恢复旧工作方式时明确选回托管模式；不需要删除环境或修改默认路由。
+
 ### 显式升级与切回
 
 市场同时显示已部署版和索引版。选择“升级到 VERSION”后重新确认四项权限，后端核对确认时的版本和完整 commit；索引已变则要求刷新，不偷偷更换来源。先在新的专有 venv 安装并校验发行版本，安装失败不停止旧服务。准备完成后才停止旧插件服务、切换已选版本并进行实际健康检查。原本停止的服务保持停止，禁用的插件不被悄悄启用；不接管其他服务或重放业务任务。

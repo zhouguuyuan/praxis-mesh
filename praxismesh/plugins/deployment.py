@@ -43,7 +43,8 @@ def descriptor(path):
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", data["distribution"])):
         raise PluginError("invalid_deployment", "不支持的 Python 插件部署描述")
     runtime, config = data["runtime"], data["configuration"]
-    if (not isinstance(runtime, dict) or runtime.keys() != {"name", "module", "arguments"}
+    if (not isinstance(runtime, dict) or not {"name", "module", "arguments"} <= runtime.keys()
+            or runtime.keys() - {"name", "module", "arguments", "native"}
             or not isinstance(runtime["module"], str)
             or not re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", runtime["module"])
             or not isinstance(runtime["arguments"], list) or not 1 <= len(runtime["arguments"]) <= 32):
@@ -55,6 +56,24 @@ def descriptor(path):
         if (not isinstance(arg, str) or not arg or len(arg) > 2000 or any(ord(c) < 32 for c in arg)
                 or (("{" in arg or "}" in arg) and arg not in placeholders)):
             raise PluginError("invalid_deployment", "Runtime 参数只允许完整的受支持占位符")
+    if "native" in runtime:
+        native = runtime["native"]
+        if (not isinstance(native, dict) or native.keys() != {"module", "arguments", "discovery_arguments", "channels"}
+                or not isinstance(native["module"], str)
+                or not re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", native["module"])
+                or not isinstance(native["channels"], list) or not 1 <= len(native["channels"]) <= 16
+                or any(not isinstance(item, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", item) for item in native["channels"])
+                or len(set(native["channels"])) != len(native["channels"])):
+            raise PluginError("invalid_deployment", "原生入口须声明模块、argv、只读发现命令和明确渠道")
+        for key in ("arguments", "discovery_arguments"):
+            arguments = native[key]
+            allowed = {"{channel}", "{cwd}", "{timeout}"} if key == "arguments" else set()
+            if (not isinstance(arguments, list) or not 1 <= len(arguments) <= 32
+                    or any(not isinstance(arg, str) or not arg or len(arg) > 2000
+                           or any(ord(c) < 32 for c in arg)
+                           or (("{" in arg or "}" in arg) and arg not in allowed) for arg in arguments)
+                    or any(arguments.count(value) != 1 for value in allowed)):
+                raise PluginError("invalid_deployment", "原生入口仅允许完整渠道/项目/超时占位符，发现命令不接受占位符")
     if (not isinstance(config, dict) or config.keys() != {"filename", "content"}
             or not isinstance(config["filename"], str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}", config["filename"])
             or config["filename"] in {".", ".."}
@@ -198,7 +217,8 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
         config.chmod(0o600)
     deployment = {"python": str(python), "runtime": spec["runtime"], "config": str(config),
                   "home": str(root), "service": spec.get("service"),
-                  "log": str(log), "status": "installed_unconfigured"}
+                  "log": str(log), "status": "installed_unconfigured",
+                  "service_state": {"status": "not_started", "running": False}}
     with manager._transaction() as conn:
         row = conn.execute("SELECT source_json FROM versions WHERE id=? AND version=?", (plugin_id, plugin["version"])).fetchone()
         source = json.loads(row[0])
@@ -286,14 +306,14 @@ def _check_grants(plugin, granted_permissions):
     return grants
 
 
-def _check_deployment(manager, plugin):
+def _check_deployment(manager, plugin, *, require_config=True):
     from .sources import OWNER_MARKER
     item = plugin["source"].get("deployment")
     root = manager.root / "deployments" / plugin["id"] / plugin["version"]
     if not item or item.get("home") != str(root) or item.get("python") != str(root / "venv/bin/python"):
         raise PluginError("unsupported_deployment", "目标版本尚未隔离部署；请先使用市场升级")
     marker = root / OWNER_MARKER
-    for path in (root, marker, Path(item["config"]), root / "venv"):
+    for path in (root, marker, root / "venv", *((Path(item["config"]),) if require_config else ())):
         if any(p.is_symlink() for p in (path, *path.parents)):
             raise PluginError("unsafe_state", "部署、配置或所有权路径不能包含链接")
     try:
@@ -301,8 +321,9 @@ def _check_deployment(manager, plugin):
     except (OSError, ValueError) as exc:
         raise PluginError("unsafe_state", "部署所有权无法确认") from exc
     if (owner != {"revision": plugin["source"].get("revision"), "plugin_id": plugin["id"]}
-            or not Path(item["python"]).is_file() or not Path(item["config"]).is_file()
-            or not Path(item["config"]).is_relative_to(root.parent)):
+            or not Path(item["python"]).is_file()
+            or (require_config and (not Path(item["config"]).is_file()
+                                    or not Path(item["config"]).is_relative_to(root.parent)))):
         raise PluginError("unsafe_state", "已有环境或插件私有配置无法确认；不接管外部状态")
     spec = descriptor(manager._slot(plugin["id"], plugin["version"]) / DEPLOYMENT_FILE)
     if (spec["version"] != plugin["version"] or spec["runtime"] != item["runtime"]
@@ -433,24 +454,49 @@ def runtime_for(name, home, **options):
     if not deployment or not plugin["compatible"]:
         raise PluginError("unsupported_deployment", "插件尚未部署或版本不兼容")
     spec = deployment["runtime"]
-    class DeployedRuntime(ProcessRuntime):
-        def __init__(self):
-            config = Path(options.pop("config", deployment["config"])).expanduser().resolve(strict=True)
-            gateway_url = options.pop("gateway_url", deployment.get("service_state", {}).get("url", "http://127.0.0.1:8000"))
+    mode = options.pop("execution_mode", "managed")
+    channel = options.pop("channel", None)
+    if mode not in {"managed", "native"}:
+        raise ValueError("插件执行模式只支持 managed/native")
+    if mode == "native":
+        _check_deployment(manager, plugin, require_config=False)
+        selected = spec.get("native")
+        if not selected or channel not in selected["channels"]:
+            raise PluginError("unsupported_deployment", "该插件版本未声明所选原生任务渠道；请升级插件或明确选择受支持渠道")
+        if "config" in options or "gateway_url" in options:
+            raise ValueError("原生模式不接受网关配置或端点，不会忽略显式连接参数")
+        bindings = {"{channel}": channel}
+    else:
+        if channel is not None:
+            raise ValueError("channel 仅适用于明确的原生执行模式")
+        selected = spec
+        config = Path(options.pop("config", deployment["config"])).expanduser().absolute()
+        gateway_url = options.pop("gateway_url", deployment.get("service_state", {}).get("url"))
+        if gateway_url is not None:
             parts = urlsplit(gateway_url)
             if (parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
                     or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment):
                 raise ValueError("外部资源端点必须为明确的无凭据本机 HTTP 地址")
-            self.arguments = {"{config}": str(config), "{gateway_url}": gateway_url}
+        bindings = {"{config}": str(config), "{gateway_url}": gateway_url}
+    class DeployedRuntime(ProcessRuntime):
+        def __init__(self):
+            self.arguments = bindings
             super().__init__(home, executable=deployment["python"], **options)
 
         def command(self, request):
             # 启动时再次检查停用/卸载，不把已创建 adapter 当作永久授权。
             current = manager.get(name)
-            if not current["enabled"] or current["version"] != plugin["version"]:
-                raise PluginError("disabled", "插件已停用或版本已切换")
+            if (not current["enabled"] or current["version"] != plugin["version"]
+                    or not REQUIRED_PERMISSIONS <= set(current["granted_permissions"])):
+                raise PluginError("disabled", "插件已停用、权限已撤销或版本已切换")
+            if mode == "native" and not 1 <= request.timeout <= 3600:
+                raise ValueError("原生任务超时须为 1–3600 秒；不会放宽或截断原生策略")
             values = self.arguments | {"{cwd}": str(Path(request.cwd).resolve()), "{timeout}": str(request.timeout)}
-            command = [self.executable, "-I", "-m", spec["module"], *[values.get(arg, arg) for arg in spec["arguments"]]]
+            if mode == "managed":
+                if "{gateway_url}" in selected["arguments"] and values["{gateway_url}"] is None:
+                    raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
+                values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
+            command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
             if request.model:
                 if request.model.startswith("-") or any(ord(c) < 32 for c in request.model):
                     raise ValueError("model 不接受命令选项或控制字符")
@@ -470,6 +516,8 @@ def runtime_for(name, home, **options):
 
         def capabilities(self):
             return {**super().capabilities(), "automatic_replay": False, "permission_requests": False,
-                    "model_selection": "external_owner", "accounts": "external_owner"}
+                    "model_selection": "external_owner", "accounts": "external_owner",
+                    "native_tasks": bool(spec.get("native")),
+                    "execution_modes": "managed,native" if spec.get("native") else "managed"}
     DeployedRuntime.name = name
     return DeployedRuntime()

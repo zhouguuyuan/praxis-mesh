@@ -76,6 +76,8 @@ class RunInput(BaseModel):
     session_id: str | None = Field(default=None, max_length=1000)
     access: Literal["read-only", "read-write"] = "read-write"
     terminal: StrictBool = False
+    execution_mode: Literal["managed", "native"] | None = None
+    channel: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CompletionInput(BaseModel):
@@ -98,6 +100,10 @@ class PluginGitHubInput(BaseModel):
 class PluginGrantInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     granted_permissions: list[str] = Field(max_length=20)
+
+
+class PluginDeployInput(PluginGrantInput):
+    start_service: StrictBool = True
 
 
 class PluginVersionInput(BaseModel):
@@ -430,8 +436,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/tasks/{task_id}/runs")
     def run(task_id: str, body: RunInput):
         with platform() as service:
+            options = {key: getattr(body, key) for key in ("execution_mode", "channel")
+                       if getattr(body, key) is not None}
             return _data(service.run(task_id, body.runtime, model=body.model, timeout=body.timeout,
-                                     session_id=body.session_id, access=body.access, terminal=body.terminal))
+                                     session_id=body.session_id, access=body.access, terminal=body.terminal, **options))
 
     @app.post("/api/tasks/{task_id}/complete")
     def complete(task_id: str, body: CompletionInput):
@@ -762,9 +770,18 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                             for entry in marketplace().entries()]}
 
     @app.post("/api/plugins/{plugin_id}/deploy", status_code=201)
-    def plugin_deploy(plugin_id: str, body: PluginGrantInput):
+    def plugin_deploy(plugin_id: str, body: PluginDeployInput):
         from .plugins.deployment import deploy, marketplace
-        return deploy(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions)
+        return deploy(plugins(), marketplace(), plugin_id, granted_permissions=body.granted_permissions,
+                      start_service=body.start_service)
+
+    @app.get("/api/plugins/{plugin_id}/native-channels")
+    def plugin_native_channels(plugin_id: str):
+        from .plugin_targets import describe_native, TargetCatalogError
+        try:
+            return describe_native(plugins(), plugin_id)
+        except TargetCatalogError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
 
     @app.get("/api/plugins/{plugin_id}/execution-targets")
     def plugin_execution_targets(plugin_id: str):

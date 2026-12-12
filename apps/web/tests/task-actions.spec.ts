@@ -194,3 +194,112 @@ test('原任务验收返回不会清空当前任务的新证据',async({page})=>
     expect(submitted).toEqual({evidence:{'相关回归通过':'A 的实测证据'}});
   } finally {pending.release();}
 });
+
+
+test('Orchestra免网关原生模式切换、省略model、1..3600秒超时与精确POST',async({page})=>{
+  await fixture(page);
+  let nativeReads=0;
+  await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{native_tasks:true}}]}}));
+  await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[
+    {id:'local-target',model:'different-model-name',channel:'gateway',task_supported:true,available:true,reason:null},
+  ]}}));
+  await page.route('**/api/plugins/orchestra/native-channels',route=>{
+    nativeReads++;
+    return route.fulfill({json:{
+      schema:'orchestra.execution-targets.v1',
+      source:'unconfigured',
+      executed:false,
+      availability_scope:'local_prerequisites_only',
+      channels:[
+        {id:'claude-native',task_supported:true,available:true,reason:null,authentication_verified:false,generation_verified:false,served_model:null,selected_account:null},
+        {id:'claude-official',task_supported:true,available:false,reason:'未检测到 claude CLI',authentication_verified:false,generation_verified:false,served_model:null,selected_account:null},
+      ],
+    }});
+  });
+  const bodies:unknown[]=[];
+  await page.route('**/api/tasks/task-a/runs',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({json:{id:'run-a',runtime:'orchestra',status:'running'}});
+  });
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  expect(nativeReads).toBe(0);
+  await page.getByLabel('执行目标',{exact:true}).selectOption('local-target');
+  const mode=page.getByLabel('执行模式',{exact:true});
+  await mode.selectOption('native');
+  await expect.poll(()=>nativeReads).toBe(1);
+  const channel=page.getByLabel('原生渠道',{exact:true});
+  await expect(channel.locator('option[value="claude-official"]')).toBeDisabled();
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await channel.selectOption('claude-native');
+  const model=page.getByLabel('原生模型（可选）',{exact:true});
+  await expect(model).toHaveValue('');
+  await model.fill('sonnet');
+  await mode.selectOption('managed');
+  await mode.selectOption('native');
+  await expect(model).toHaveValue('');
+  await channel.selectOption('claude-native');
+  const timeout=page.getByLabel('本次超时（秒，可选）');
+  await timeout.fill('0');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await timeout.fill('3601');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await timeout.fill('60');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect((await channel.boundingBox())?.width??0).toBeGreaterThan(300);
+  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await expect.poll(()=>bodies.length).toBe(1);
+  expect(bodies[0]).toEqual({runtime:'orchestra',terminal:false,execution_mode:'native',channel:'claude-native',timeout:60});
+});
+
+test('旧版Orchestra无native_tasks能力时提示升级且不宣传原生可用',async({page})=>{
+  await fixture(page);
+  let nativeReads=0;
+  await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
+  await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[]}}));
+  await page.route('**/api/plugins/orchestra/native-channels',route=>{
+    nativeReads++;
+    return route.fulfill({json:{}});
+  });
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  const mode=page.getByLabel('执行模式',{exact:true});
+  await expect(mode.locator('option[value="native"]')).toHaveCount(0);
+  await expect(page.locator('.run-panel')).toContainText('请先在扩展页升级 Orchestra');
+  expect(nativeReads).toBe(0);
+});
+
+test('原生能力撤回后不静默切到托管模式',async({page})=>{
+  await fixture(page);
+  let supported=true;
+  await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{native_tasks:supported}}]}}));
+  await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[]}}));
+  await page.route('**/api/plugins/orchestra/native-channels',route=>route.fulfill({json:{channels:[{id:'claude-native',task_supported:true,available:true,reason:null}]}}));
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  await page.getByLabel('执行模式',{exact:true}).selectOption('native');
+  await page.getByLabel('原生渠道',{exact:true}).selectOption('claude-native');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  supported=false;
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await expect(page.getByLabel('执行模式',{exact:true})).toHaveValue('native');
+  await expect(page.locator('.run-panel')).toContainText('不会自动切换到托管模式');
+  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+});
+
+test('同一Run可展开执行请求和收据，未知值保持null且手机不溢出',async({page})=>{
+  await fixture(page);
+  await page.route('**/api/tasks/task-a/runs',route=>route.fulfill({json:{runs:[{id:'run-native',runtime:'orchestra',status:'blocked',process_exit_code:1,
+    result:{execution:{mode:'native',channel:'claude-native',requested_model:null},receipt:{error:{code:'permission_required'},served_model:null,selected_account:null}}}]}}));
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});
+  await page.getByText('查看执行请求与收据',{exact:true}).click();
+  const receipt=page.locator('.run-receipt pre');
+  await expect(receipt).toContainText('permission_required');
+  await expect(receipt).toContainText('"requested_model": null');
+  await expect(receipt).toContainText('"served_model": null');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+});

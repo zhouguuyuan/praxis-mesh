@@ -215,16 +215,24 @@ class Platform:
     def run_execution(self, execution_id, token, *, timeout=None, session_id=None, **options):
         execution = self.organization.get_execution(execution_id)
         agent = self.organization.get_agent(execution.agent_id)
-        return self.run(execution.task_id, agent.runtime, model=agent.model, timeout=timeout,
+        model = options.pop("model", None if options.get("execution_mode") == "native" else agent.model)
+        return self.run(execution.task_id, agent.runtime, model=model, timeout=timeout,
                         session_id=session_id, execution_id=execution_id, token=token, **options)
 
     def run(self, task_id, runtime=None, *, model=None, timeout=None, session_id=None,
             access="read-write", terminal=False, on_started=None, execution_id=None, token=None,
-            owner_protection=False, **runtime_options):
+            owner_protection=False, execution_mode=None, channel=None, **runtime_options):
         """显式执行一次；不重试、不跨模型重放、不自动宣告 Task 完成。"""
         from .runtime import RuntimeRequest, runtime_for
         from .runtime.receipts import classify_receipt
 
+        if execution_mode not in (None, "managed", "native"):
+            raise ValueError("execution_mode 只支持 managed/native")
+        if channel is not None and execution_mode != "native":
+            raise ValueError("channel 仅适用于明确的原生执行模式")
+        if execution_mode == "native" and (not isinstance(channel, str) or not channel):
+            raise ValueError("原生执行须明确选择 channel")
+        requested_model = model
         task = self.tasks.get(task_id)
         organization_context = None
         if task.owner_role_id is not None and execution_id is not None:
@@ -242,6 +250,11 @@ class Platform:
         settings = resolve(self.store.home, workspace.root, runtime=runtime, model=model, timeout=timeout,
                            available_runtimes=self._runtime_registry.names() if self._runtime_registry is not None else None)
         runtime, model, timeout = settings["runtime"], settings["model"], settings["timeout"]
+        if execution_mode == "native":
+            # 原生模型名不继承托管目标 ID；仅本次显式模型可以覆盖原生默认。
+            model = requested_model
+            if not 1 <= timeout <= 3600:
+                raise ValueError("原生任务超时须为 1–3600 秒；请明确选择较短超时，不自动截断配置")
         if runtime is None:
             raise ValueError("请显式选择 Runtime，或在用户/项目 config.toml 中配置 runtime")
         if session_id is not None:
@@ -254,8 +267,18 @@ class Platform:
             raise ValueError("terminal 与 owner_protection 必须是显式 bool")
         if terminal:
             runtime_options["terminal"] = True
+        if execution_mode is not None:
+            runtime_options["execution_mode"] = execution_mode
+        if channel is not None:
+            runtime_options["channel"] = channel
         factory = self._runtime_factory or runtime_for
         adapter = factory(runtime, self.store.home, **runtime_options)
+        modes = adapter.capabilities().get("execution_modes", "")
+        if execution_mode is not None and execution_mode not in modes.split(","):
+            adapter.close()
+            raise NotImplementedError("所选 Runtime 未声明此执行模式，不能静默忽略参数")
+        selection = ({"execution": {"mode": execution_mode or "managed", "channel": channel,
+                                     "requested_model": model}} if modes else {})
         if (task.owner_role_id is not None or owner_protection) and not terminal:
             from .runtime.process import ProcessRuntime
             if (isinstance(adapter, ProcessRuntime)
@@ -285,9 +308,10 @@ class Platform:
         except BaseException:
             adapter.close()
             raise
-        if terminal:
+        if terminal or selection:
             with self.store.transaction() as db:
-                db.execute("UPDATE runs SET result_json=? WHERE id=?", (encode({"terminal": True}), run.id))
+                db.execute("UPDATE runs SET result_json=? WHERE id=?",
+                           (encode(selection | ({"terminal": True} if terminal else {})), run.id))
         key = (str(self.store.home), run.id)
         started = False
         start_attempted = False
@@ -360,6 +384,7 @@ class Platform:
                 decision = {"status": "failed", "reason": process.error or ("原生明确失败事件不能被后续成功覆盖" if observed_failure else "运行超过时限")}
             elif incomplete_events:
                 decision = {"status": "unknown", "reason": "原生事件存在解析缺口；不能排除丢失的失败或权限拒绝"}
+            result.update(selection)
             result.update(classification=decision, receipt=receipt, native_started=True, terminal=terminal)
             if execution_id is not None:
                 confirmed = _runtime_cleanup_confirmed(process)
@@ -387,7 +412,7 @@ class Platform:
         except (Exception, KeyboardInterrupt) as exc:
             # 出错后清理本次 Runtime；已启动或不明时不做跨通道重放。
             adapter.close()
-            failure = {"error": {"type": type(exc).__name__, "message": str(exc)},
+            failure = selection | {"error": {"type": type(exc).__name__, "message": str(exc)},
                        "native_started": True if started else (None if start_attempted else False), "terminal": terminal}
             if execution_id is not None:
                 cleanup = 'unknown' if start_attempted else 'not_started'
@@ -619,7 +644,7 @@ class Platform:
         def agent_task(api, event):
             config = event.config
             allowed = {"goal", "context", "constraints", "acceptance", "role_id", "runtime", "model", "timeout", "access",
-                       "gateway_config", "gateway_url", "seatmux_agent", "seatmux_account"}
+                       "gateway_config", "gateway_url", "seatmux_agent", "seatmux_account", "execution_mode", "channel"}
             if set(config) - allowed:
                 raise ValueError("agent_task 配置仅接受任务目标、验收与已注册资源适配参数；不能执行命令或扩大权限")
             options = {}
@@ -633,6 +658,7 @@ class Platform:
                 if not config.get("seatmux_agent"):
                     raise ValueError("SeatMux 自动化须明确提供 seatmux_agent")
                 options = {"agent": config["seatmux_agent"], "account": config.get("seatmux_account", "auto")}
+            options.update({key: config[key] for key in ("execution_mode", "channel") if config.get(key) is not None})
             task = api.create_task(event.workspace_id, config["goal"], config.get("context", ""),
                                    config.get("constraints", ()), config["acceptance"], role_id=config.get("role_id"))
             run = api.run(task.id, config["runtime"], model=config.get("model"), timeout=config.get("timeout"),

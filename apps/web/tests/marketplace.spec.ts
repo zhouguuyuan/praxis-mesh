@@ -136,3 +136,35 @@ test('升级失败保留确认框并刷新实际版本，不虚报恢复成功',
   await expect(page.locator('section[aria-label="插件市场"]')).toContainText('已部署版本 0.1.1');
   await expect(page.getByText('所选版本操作已完成。',{exact:false})).toHaveCount(0);
 });
+
+
+test('仅安装执行器不启动服务时deploy传start_service:false且如实提示native可用',async({page})=>{
+  let deployed=false;
+  let runtimeReads=0;
+  const bodies:unknown[]=[];
+  await page.route('**/api/plugins/marketplace',route=>route.fulfill({json:{plugins:[entry]}}));
+  await page.route('**/api/runtimes',route=>{runtimeReads++;return route.fulfill({json:{runtimes:deployed?[{id:'orchestra',available:true,capabilities:{native_tasks:true}}]:[]}});});
+  await page.route('**/api/plugins',route=>route.fulfill({json:{profile:'minimal',plugins:deployed?[{
+    id:'orchestra',version:'0.1.2',enabled:true,compatible:true,execution_supported:true,
+    granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+    source:{deployment:{service_state:{status:'not_started',running:false},runtime:{native:{channels:['claude-native','claude-official']}}}},
+  }]:[]}}));
+  await page.route('**/api/plugins/orchestra/deploy',async route=>{
+    bodies.push(route.request().postDataJSON());
+    deployed=true;
+    await route.fulfill({status:201,json:{status:'installed_unconfigured',changed:true,service:{status:'off',running:false}}});
+  });
+  const market=await openMarketplace(page);
+  await market.getByRole('button',{name:'部署并启用',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
+  await dialog.getByLabel('仅安装执行器，不启动服务',{exact:true}).check();
+  await expect(dialog).toContainText('不启动或创建常驻服务');
+  await expect(dialog).not.toContainText('用户级常驻服务');
+  await dialog.getByRole('button',{name:'仅安装执行器',exact:true}).click();
+  await expect(dialog).toBeHidden();
+  expect(bodies).toEqual([{granted_permissions:permissions,start_service:false}]);
+  await expect(market).toContainText('仅安装执行器，服务未启动');
+  await expect(market).toContainText('此版本声明免网关原生任务');
+  await expect.poll(()=>runtimeReads).toBeGreaterThanOrEqual(2);
+});

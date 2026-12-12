@@ -114,6 +114,8 @@ def parser():
     from .runtime.api import runtime_name
     run.add_argument("--runtime", type=runtime_name, help="内置、可信宿主注册或已显式部署启用的 Runtime；不从项目配置导入代码")
     run.add_argument("--terminal", action="store_true", help="显式原生 PTY 交互；保持原生审批，不会启动任意 Shell")
+    run.add_argument("--execution-mode", choices=["managed", "native"], help="已部署插件的单次执行模式，不修改默认配置")
+    run.add_argument("--channel", help="native 模式明确选择的原生渠道；不是托管目标 ID")
     run.add_argument("--gateway-config", type=Path, help="外部网关配置路径；不复制内容")
     run.add_argument("--gateway-url", help="显式外部本机端点；省略时使用已部署插件自己的地址")
     from .integrations import SEATMUX_AGENTS
@@ -197,6 +199,7 @@ def parser():
     deploy.add_argument("id")
     deploy.add_argument("--index", type=Path, required=True)
     deploy.add_argument("--grant", action="append", default=[])
+    deploy.add_argument("--no-service", action="store_true", help="仅安装执行器，不启动插件自有常驻服务")
     upgrade = plugins.add_parser("upgrade-index", help="先安装市场固定新版，再切换自有服务；失败时恢复旧版，保留配置和数据")
     upgrade.add_argument("id")
     upgrade.add_argument("--index", type=Path, required=True)
@@ -382,6 +385,12 @@ def dispatch(args, platform):
         root = platform.workspaces.get(task.workspace_id).root
         runtime = resolve(platform.store.home, root, runtime=args.runtime)["runtime"]
         options = {}
+        if args.execution_mode is not None:
+            options["execution_mode"] = args.execution_mode
+        if args.channel is not None:
+            options["channel"] = args.channel
+        if args.execution_mode == "native" and (args.gateway_config is not None or args.gateway_url is not None):
+            raise ValueError("原生模式不接受 --gateway-config/--gateway-url，不会忽略显式连接参数")
         if args.execution_id is not None or args.token is not None:
             if args.execution_id is None or args.token is None:
                 raise ValueError("组织执行必须同时提供 --execution-id 和 --token")
@@ -501,7 +510,8 @@ def dispatch(args, platform):
             return manager.install_from_registry(Registry.read(args.index), args.id)
         if args.action == "deploy-index":
             from .plugins.deployment import deploy
-            return deploy(manager, Registry.read(args.index), args.id, granted_permissions=args.grant)
+            return deploy(manager, Registry.read(args.index), args.id, granted_permissions=args.grant,
+                          start_service=not args.no_service)
         if args.action == "upgrade-index":
             from .plugins.deployment import upgrade
             return upgrade(manager, Registry.read(args.index), args.id, granted_permissions=args.grant,
