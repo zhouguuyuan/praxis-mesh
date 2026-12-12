@@ -4,8 +4,8 @@
     {
       "id": "orchestra",
       "repository": "zhouguuyuan/orchestra",
-      "revision": "a5455ef0b41c25d0abcc01250c08cf0dc8fc242f",
-      "version": "0.1.0",
+      "revision": "e06c1e334f4a19361e44df25aa7ef09db895e9fb",
+      "version": "0.1.1",
       "description": "Orchestra 独立 Harness 执行策略与资源调度项目的可选 PraxisMesh 集成；MIT 开源，按需隔离部署。"
     }
   ]
