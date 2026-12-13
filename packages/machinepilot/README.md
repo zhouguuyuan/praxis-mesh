@@ -4,7 +4,7 @@
 
 MachinePilot 是面向 Linux 开发者与自托管用户的本地优先维护平台：用一个 `mach` 命令和一套中文 Web 控制台管理清理、仓库、备份、健康、服务、文件整理、依赖与工作空间。确定性策略负责日常执行，AI 只在你选择的接入、诊断或复核阶段参与。
 
-[快速开始](#快速开始) · [使用指南](docs/platform.md) · [成熟引擎与迁移](docs/legacy.md) · [参与贡献](CONTRIBUTING.md) · [English](README.en.md)
+[部署与诊断](docs/deployment.md) · [快速开始](#快速开始) · [使用指南](docs/platform.md) · [成熟引擎与迁移](docs/legacy.md) · [参与贡献](CONTRIBUTING.md) · [English](README.en.md)
 
 ![MachinePilot 首次使用引导：启用健康插件、登记只读资源、核对后执行](docs/assets/console-onboarding.png)
 

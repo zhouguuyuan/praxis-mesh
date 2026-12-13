@@ -337,6 +337,11 @@ def create_app(layout=None, *, application=None, start_scheduler=False, static_d
         with State(service.layout.paths.state) as state:
             return {'measurements': state.measurements(resource_id, limit)}
 
+    @app.get('/api/system/deployment')
+    def deployment_status(request: Request):
+        from machinepilot.deployment import snapshot
+        return snapshot(service.layout, port=request.url.port or 8787, probe=False)
+
     @app.get('/api/settings')
     def settings():
         return service.settings()

@@ -106,6 +106,7 @@ def parser():
         console.add_parser(action)
     deployment=console.add_parser('install');deployment.add_argument('--port',type=int);deployment.add_argument('--python',type=Path)
     console.add_parser('rollback')
+    console.add_parser('doctor').add_argument('--port', type=int)
     console.add_parser('probe-provider').add_argument('name')
     for action in ('set-runtimes', 'set-settings'):
         console.add_parser(action).add_argument('--file', type=Path, required=True)
@@ -131,6 +132,11 @@ def dispatch(arguments, layout):
         if observed is not None:
             print(json.dumps(observed,ensure_ascii=False,indent=2,allow_nan=False))
             return 0
+    if args.command == 'console' and args.action == 'doctor':
+        from .deployment import snapshot
+        result = snapshot(layout, port=args.port)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result['health']['status'] == 'ready' and result['isolation']['bwrap_found'] else 2
     service = Application(layout)
     try:
         if args.command == 'plugins' or (args.command == 'plugin' and args.action == 'list'):

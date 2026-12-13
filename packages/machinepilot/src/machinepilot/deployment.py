@@ -34,7 +34,7 @@ def console_unit(layout=None,settings=None):
     argv=launch_argv('daemon','--port',settings['port'],python=python,home=layout.paths.home)
     writable=[layout.paths.config,layout.paths.state,layout.data]
     return MARKER+'[Unit]\nDescription=MachinePilot unified local console and scheduler\n\n[Service]\nType=simple\n'+ \
-        'ExecStart='+' '.join(quote(value) for value in argv)+'\n'+ \
+        'ExecStart='+' '.join(quote(value).replace('$','$$') for value in argv)+'\n'+ \
         'Environment="PATH='+str(Path.home()/'.local/bin')+':/usr/local/bin:/usr/bin:/bin"\n'+ \
         'Environment=MACH_DAEMON_UNIT='+UNIT+'\nEnvironment=MACH_RPC_DIR=%t/machinepilot\n'+ \
         'Environment=TC_ACTIVITY_SOURCE=systemd\nRuntimeDirectory=machinepilot\nRuntimeDirectoryMode=0700\n'+ \
@@ -141,3 +141,69 @@ def rollback(layout=None):
         _restore(target,config,saved['previous'])
         saved['status']='rolled_back';atomic_json(record,saved)
         return {'status':'success','business_timers_changed':False,'restored':'previous-web-unit'}
+
+
+def snapshot(layout=None, *, port=None, probe=True):
+    """只读部署诊断。临时 --home 不查询/管理真实 unit；HTTP 验证实例身份。"""
+    import getpass
+    import importlib.metadata
+    import shlex
+    import shutil
+    import socket
+    import subprocess
+    from . import __version__
+    layout = layout or Layout.resolve()
+    config = layout.paths.config / 'console.json'
+    settings = read_json(config) if config.is_file() else {}
+    port = port or settings.get('port', 8787)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ConfigError('诊断端口必须在1–65535')
+    try:
+        installed = importlib.metadata.version('machinepilot')
+    except importlib.metadata.PackageNotFoundError:
+        installed = None
+    manager = {'available': False, 'active': 'unknown', 'enabled': 'unknown', 'linger': 'unknown'}
+    def command(argv):
+        try:
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=5, check=False)
+            return result.returncode, result.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return 127, ''
+    if not layout.paths.home:
+        manager['available'] = command(['systemctl', '--user', 'show-environment'])[0] == 0
+        if manager['available']:
+            manager['active'] = command(['systemctl', '--user', 'is-active', UNIT])[1] or 'unknown'
+            manager['enabled'] = command(['systemctl', '--user', 'is-enabled', UNIT])[1] or 'unknown'
+            code, value = command(['loginctl', 'show-user', getpass.getuser(), '-p', 'Linger', '--value'])
+            if code == 0 and value in {'yes', 'no'}: manager['linger'] = value
+    health = {'status': 'unknown'}
+    if probe:
+        try:
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(f'http://127.0.0.1:{port}/api/settings', timeout=3) as response:
+                body = json.load(response)
+            if body.get('paths', {}).get('config') != str(layout.paths.config):
+                raise ValueError('端口不属于当前配置目录')
+            health = {'status': 'ready', 'version': body.get('version')}
+        except (OSError, ValueError) as error:
+            health = {'status': 'unreachable', 'error': str(error)}
+    else:
+        health = {'status': 'ready', 'version': __version__}
+    base = shlex.join(launch_argv(home=layout.paths.home))
+    diagnostics = []
+    if probe and health['status'] != 'ready': diagnostics.append('服务不可达或实例身份不匹配；先以前台 serve --no-scheduler 诊断，不启动业务调度')
+    if not manager['available']: diagnostics.append('无可用用户级 systemd 或当前为隔离实例；使用前台 serve，不自动 sudo/安装系统服务')
+    if not shutil.which('bwrap'): diagnostics.append('未找到 bubblewrap；安装发行版 bubblewrap 后按 README 验证非特权 namespace；不降低隔离')
+    if manager['linger'] == 'no' and os.environ.get('SSH_CONNECTION'): diagnostics.append('SSH 退出后可能停止服务；确需常驻时显式 loginctl enable-linger $USER')
+    if installed and health.get('version') and installed != health['version']: diagnostics.append('运行版本与安装版本不同；结束在途任务后只重启 Web unit')
+    return {'schema':'machinepilot.deployment/1', 'installed_version':installed, 'running_version':health.get('version'),
+            'mode':'isolated-foreground' if layout.paths.home else 'systemd-user' if os.environ.get('INVOCATION_ID') else 'foreground',
+            'listen':f'127.0.0.1:{port}', 'exposure':'loopback-only', 'data_home':str(layout.data),
+            'unit':None if layout.paths.home else UNIT, 'service_manager':manager, 'health':health,
+            'isolation':{'bwrap_found':bool(shutil.which('bwrap')), 'namespace_verified':False},
+            'diagnostics':diagnostics, 'commands':{
+                'doctor':f'{base} console doctor --port {port}', 'foreground':f'{base} serve --port {port} --no-scheduler',
+                'tunnel':f'ssh -N -L {port}:127.0.0.1:{port} {getpass.getuser()}@{socket.gethostname()}',
+                'rollback':f'{base} console rollback' if not layout.paths.home else '隔离实例无需恢复宿主 unit；停止前台进程即可',
+                'logs':f'journalctl --user -u {UNIT} -n 100' if not layout.paths.home else '查看持有前台进程的终端 stderr'},
+            'business_timers_changed':False}
