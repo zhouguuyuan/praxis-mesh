@@ -49,7 +49,7 @@ python3 scripts/bootstrap.py --no-serve
 一个完整的 Claude Code 个人接入命令为：
 
 ```bash
-python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
+python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
 `--client-home` 是**已存在的用户 HOME 或项目根**，不是 `~/.claude`／`~/.agents`；安装 producer 会按客户端自动追加标准目录。必须同时指定 `--client` 与 `--client-home`，避免猜测当前机器的配置目标。默认 `--client-scope user`；项目本地接入另加 `--client-scope project` 并把项目根传给 `--client-home`。
@@ -99,6 +99,38 @@ Claude Code 会获得同一实例绑定的 skill 与受限 SessionStart hook；C
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data serve \
   --port 8877 --token-file /path/to/instance/api-token
 ```
+
+## 常驻、SSH 与多实例
+
+| 场景 | 最短路径 | 运行边界 |
+| --- | --- | --- |
+| 桌面前台 | `python3 scripts/bootstrap.py --open-browser` | 终端持有 |
+| 桌面常驻 | `python3 scripts/bootstrap.py --service --open-browser` | 自有 systemd 用户 unit |
+| SSH 无头 | bootstrap 加 `--service`；`open --print-url` | loopback + SSH 隧道 |
+| 无 systemd / 容器 / WSL | 默认 bootstrap 或已安装 `serve` | SIGTERM 清理；不写 unit |
+| 多实例 | 各用不同 `--prefix`（basename 也不同）与端口 | 独立 venv、数据、token、unit |
+
+`--service` 显式安装为 `praxismesh-<prefix名>.service` 并返回；仅适用于完整工作台。需要未登录时也常驻，另加 `--enable-linger`，不会自动 sudo。已有手写 unit 不覆盖；安装后的 `service install --adopt` 才会备份并接管，先核对目标用途。失败保留数据和实际错误。
+
+实例命令前缀示例：
+
+```sh
+PM=/path/to/instance/venv/bin/praxismesh
+DATA=/path/to/instance/data
+"$PM" --data-home "$DATA" doctor
+"$PM" --data-home "$DATA" service status
+"$PM" --data-home "$DATA" service logs
+# 远程运行：输出 60 秒一次性链接；不会输出长期 Bearer
+"$PM" --data-home "$DATA" open --print-url --local-port 18877
+```
+
+在本地电脑执行返回的 SSH 命令，再打开一次性链接。本地端口可以不同；ticket 绑定浏览器侧的 loopback Origin。不要公开反代管理面。工作台“设置 → 部署与系统”报告真实运行版本、安装方式、数据目录、unit、linger 和维护命令，读取失败保持未知。
+
+升级前结束在途任务、备份数据与成果，记录旧 wheel/版本。bootstrap 常驻实例必须先用同一入口 `service uninstall` 停止并删除自有 unit（不删数据），再用原 prefix/端口重新 bootstrap；否则拒绝在运行服务下覆盖 venv。源码/uv tool/wheel 安装沿用原渠道更新，随后只重启对应 unit；回滚用保存的旧代码/旧 wheel，数据库降级不自动执行，必要时在独立目录恢复备份。版本号相同不能证明进程已加载重装代码。
+
+卸载先 `service uninstall`，再按本文的客户端撤销流程处理 skill/hook；最后才考虑程序环境。SQLite、成果、token 和接管备份保留，不自动删除。无 user bus 用前台 serve，不把用户级服务失败改成 root 服务。
+
+参考 [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) 与 [用户服务/linger](https://wiki.archlinux.org/title/Systemd/User)；不额外引入部署框架。
 
 ## 失败与恢复
 

@@ -216,6 +216,28 @@ def open_browser(prefix, url):
     return metadata
 
 
+def install_service(prefix, port, *, enable_linger=False, open_workbench=False):
+    """常驻服务由已安装平台的唯一 service producer 写入；bootstrap 不另写 unit。"""
+    port = choose_port(port)
+    unit = f"praxismesh-{prefix.name}.service"
+    command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
+               "--data-home", str(prefix / "data"), "service", "install", "--unit", unit,
+               "--port", str(port), "--token-file", str(prefix / "api-token")]
+    if enable_linger:
+        command.append("--enable-linger")
+    result = subprocess.run(command, check=False, cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
+                            text=True, timeout=90)
+    try:
+        metadata = json.loads(result.stdout)
+    except ValueError as exc:
+        raise BootstrapError("常驻服务安装失败；见 stderr 中的原因，未记为部署成功") from exc
+    if result.returncode or metadata.get("status") != "installed":
+        raise BootstrapError(f"常驻服务未就绪：{metadata.get('next') or metadata}")
+    if open_workbench:
+        metadata["browser"] = open_browser(prefix, metadata["url"])
+    return metadata
+
+
 def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user",
           open_workbench=False):
     port = choose_port(port)
@@ -258,6 +280,9 @@ def main(argv=None):
     parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
     parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
     parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
+    parser.add_argument("--service", action="store_true",
+                        help="安装为 systemd --user 常驻服务 praxismesh-<prefix名>.service 并返回，而不是前台运行")
+    parser.add_argument("--enable-linger", action="store_true", help="与 --service 同用：显式允许未登录时常驻")
     parser.add_argument("--client", choices=["claude-code", "codex"], help="同时部署所选客户端的 skill/受支持 hooks；不指定则不修改客户端")
     parser.add_argument("--client-home", type=Path, help="显式用户 HOME 或项目根；producer 自动加 .claude/.agents，--client 必填")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
@@ -268,6 +293,10 @@ def main(argv=None):
             raise BootstrapError("当前 bootstrap 支持 Linux / Python >=3.11；其他系统请按 README 手动安装")
         if args.open_browser and (args.no_serve or args.api_only):
             raise BootstrapError("--open-browser 需要启动包含工作台的服务，不能与 --no-serve 或 --api-only 一起使用")
+        if args.service and (args.no_serve or args.api_only):
+            raise BootstrapError("--service 需要完整工作台服务，不能与 --no-serve 或 --api-only 一起使用")
+        if args.enable_linger and not args.service:
+            raise BootstrapError("--enable-linger 只与 --service 一起使用")
         if not 0 <= args.port <= 65535:
             raise BootstrapError("端口须在 0–65535")
         if bool(args.client) != bool(args.client_home) or (not args.client and args.client_scope != "user"):
@@ -282,12 +311,25 @@ def main(argv=None):
         if not args.no_serve:
             choose_port(args.port)
         with claim_prefix(prefix):
+            if (prefix / 'data' / 'service.json').exists():
+                raise BootstrapError('该 prefix 已登记常驻服务；先用其 venv 中的 praxismesh service uninstall 停用自有 unit（保留数据），再重新安装。不会在运行服务下覆盖 venv')
             installed = install(prefix, wheel=wheel, api_only=args.api_only)
             if args.no_serve:
                 if args.client:
                     installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
                                                          scope=args.client_scope)
                 emit(status="installed", prefix=str(prefix), data_home=str(prefix / "data"), **installed)
+                return 0
+            if args.service:
+                service = install_service(prefix, args.port, enable_linger=args.enable_linger,
+                                          open_workbench=args.open_browser)
+                if args.client:
+                    installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
+                                                         scope=args.client_scope)
+                emit(status="ready", mode="service", url=service["url"], prefix=str(prefix),
+                     data_home=str(prefix / "data"), token_file=str(prefix / "api-token"),
+                     service={k: service.get(k) for k in ("unit", "unit_file", "adopted_backup", "linger")},
+                     **{**installed, **({"browser": service["browser"]} if "browser" in service else {})})
                 return 0
             return serve(prefix, args.port, api_only=args.api_only, installed=installed, client=args.client,
                          client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser)

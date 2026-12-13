@@ -87,7 +87,10 @@ def _owner(path):
 
 def _quote(argument):
     # systemd 的 ExecStart 引号规则近似 shell；% 是 specifier 前缀，须转义。
-    argument = str(argument).replace("%", "%%")
+    argument = str(argument)
+    if any(ord(c) < 32 for c in argument):
+        raise ServiceError('服务参数不能包含控制字符')
+    argument = argument.replace("%", "%%").replace('$', '$$')
     if re.fullmatch(r"[A-Za-z0-9_./:@=+-]+", argument):
         return argument
     return '"' + argument.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -143,7 +146,8 @@ def _health(url, token_file):
         return {"status": "unknown", "error": f"无法读取私有认证文件：{type(exc).__name__}"}
     request = Request(url + "/api/health", headers={"Authorization": "Bearer " + token})
     try:
-        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+        from .workbench_open import _NoRedirect
+        with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=3) as response:
             value = json.load(response)
         return {"status": value.get("status", "unknown"), "version": value.get("version"),
                 "database": value.get("database"), "workbench_bundled": value.get("workbench_bundled")}
@@ -170,6 +174,9 @@ def install(home, *, port=DEFAULT_PORT, unit=DEFAULT_UNIT, adopt=False, enable_l
         raise ServiceError("当前没有可用的 systemd --user 管理器（容器/WSL/CI）；请改用前台 praxismesh serve，"
                            "并由 supervisor 管理，见 docs/deployment.md 的 S3")
     path = unit_directory() / unit
+    for other in unit_directory().glob('*.service'):
+        if other != path and _owner(other) == str(home):
+            raise ServiceError(f'{home} 已由 {other.name} 使用；多实例必须隔离 data-home 和 unit')
     owner = _owner(path)
     state = unit_state(unit)
     if state["fragment"] and Path(state["fragment"]) != path:
@@ -204,7 +211,7 @@ def install(home, *, port=DEFAULT_PORT, unit=DEFAULT_UNIT, adopt=False, enable_l
         linger["result"] = "enabled" if result.returncode == 0 else f"failed: {result.stderr.strip()}"
     url = f"http://127.0.0.1:{port}"
     health = _await_health(url, token_file or home / "api-token")
-    status = "installed" if health["status"] == "ready" else "error"
+    status = "installed" if health["status"] == "ready" and (not enable_linger or linger.get('result') == 'enabled') else "error"
     return {"status": status, "unit": unit, "unit_file": str(path), "adopted_backup": str(backup) if backup else None,
             "url": url, "data_home": str(home), "health": health, "linger": linger,
             "next": None if status == "installed" else f"服务未通过健康检查；运行 praxismesh service logs --unit {unit}"}
@@ -273,7 +280,7 @@ def _commands(method, location, home, unit, port, python):
         "source": f"git -C {shlex.quote(str(location))} pull --ff-only && "
                   f"{shlex.quote(python)} -m pip install -e {shlex.quote(str(location) + '[api]')} && {restart}",
         "uv-tool": f"uv tool upgrade praxismesh && {restart}",
-        "bootstrap": f"python3 scripts/bootstrap.py --prefix {shlex.quote(str(location))} --service",
+        "bootstrap": f"{base} service uninstall && python3 scripts/bootstrap.py --prefix {shlex.quote(str(location))} --service --port {port}",
     }.get(method, f"{shlex.quote(python)} -m pip install --upgrade /path/to/praxismesh-<新版本>.whl && {restart}")
     rollback = {
         "source": f"git -C {shlex.quote(str(location))} checkout <上一版本标签或提交> && "
@@ -318,12 +325,14 @@ def report(home, *, probe=True, running_version=None):
                "linger": linger_state() if available else "unknown"}
     if available:
         owner = _owner(unit_directory() / unit)
-        service.update({k: v for k, v in unit_state(unit).items() if k != "fragment"})
+        # 同名宿主 unit 不属于临时 data-home；不能借其 active 冒充本实例状态。
+        if owner == str(home):
+            service.update({k: v for k, v in unit_state(unit).items() if k != "fragment"})
         service["managed"] = None if owner is None else owner == str(home)
     if probe:
         health = _health(url, descriptor.get("token_file") or home / "api-token")
     else:
-        health = {"status": "ready", "version": running_version}
+        health = {"status": "ready" if running_version else "unknown", "version": running_version}
     running = health.get("version")
     scenario = _scenario(available)
     problems = []
