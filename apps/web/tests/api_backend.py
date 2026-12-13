@@ -25,6 +25,14 @@ class BrowserAnalysisRuntime(ClaudeCodeRuntime):
         return [sys.executable, "-I", str(Path(__file__).with_name("semantic_fixture.py")), request.prompt, request.run_id]
 
 
+class BrowserTaskDefinitionRuntime(BrowserAnalysisRuntime):
+    """只回报实际收到的 Task 定义，用于浏览器输入到原生请求的消费测试。"""
+    name = "browser-definition-fixture"
+
+    def command(self, request):
+        return [sys.executable, "-I", str(Path(__file__).with_name("task_definition_fixture.py")), request.prompt, request.run_id]
+
+
 def browser_terminal(home, *, terminal=False):
     class BrowserTerminal(TerminalRuntime):
         def capabilities(self):
@@ -56,6 +64,7 @@ if __name__ == "__main__":
             '    print(f"PTY_ECHO_{count}:" + line.strip(), flush=True)\n', encoding="utf-8")
         register_runtime("browser-pty", browser_terminal)
         register_runtime("browser-analysis-fixture", lambda home: BrowserAnalysisRuntime(home, executable=sys.executable))
+        register_runtime("browser-definition-fixture", lambda home: BrowserTaskDefinitionRuntime(home, executable=sys.executable))
         index = None
         if os.environ.get("PRAXISMESH_TEST_CONTEXT_INDEX") == "1":
             from praxismesh.vectors import QdrantMemoryIndex

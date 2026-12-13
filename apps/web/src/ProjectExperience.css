@@ -33,6 +33,12 @@
 .event-detail { margin-top:3px; font-size:10px; color:var(--muted); }
 .event-detail summary { cursor:pointer; }
 .event-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+.task-definition { min-width:0; margin:16px 0; padding:12px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+.task-definition .section-toolbar { flex-wrap:wrap; gap:10px; }
+.task-definition summary { cursor:pointer; color:var(--muted); font-size:12px; margin-top:12px; }
+.task-definition h4 { margin:14px 0 7px; }
+.task-definition pre,.task-definition li { white-space:pre-wrap; overflow-wrap:anywhere; }
+.task-definition pre { max-height:240px; overflow:auto; font:inherit; }
 .run-logs { min-width:0; margin-top:20px; border-top:1px solid var(--border); padding-top:16px; }
 .run-logs .section-toolbar { flex-wrap:wrap; gap:10px; margin:12px 0; }
 .run-logs select { display:block; width:100%; margin-top:7px; }

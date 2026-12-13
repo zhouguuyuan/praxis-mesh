@@ -8,6 +8,7 @@ import { collection, formatTime, mergeEvents, reportedCost, semanticRegions, sta
 import { clearBrowserSession, getAuthenticationError, request, setAccessToken, subscribeEvents } from './api';
 import { Activity } from './Activity';
 import { TaskList } from './TaskList';
+import { TaskDefinition } from './TaskDefinition';
 import { RunOptions, useRunOptions } from './RunOptions';
 import './ProjectExperience.css';
 const ProjectGraph = lazy(() => import('./ProjectGraph').then(module => ({default: module.ProjectGraph})));
@@ -32,6 +33,12 @@ const pages = [
 type Page = typeof pages[number][0];
 type Navigation = {page:Page; workspaceId:string; taskId:string};
 type TaskTarget = {taskId:string; workspaceId:string};
+type TaskDraft = {
+  goal:string; context:string; constraints:string; acceptance:string; sourceTaskId?:string;
+  constraintItems?:string[]; acceptanceItems?:string[];
+};
+const emptyTaskDraft:TaskDraft={goal:'',context:'',constraints:'',acceptance:''};
+function taskLines(value:string) {return value.split('\n').map(item=>item.trim()).filter(Boolean);}
 
 function readNavigation(): Navigation {
   const parameters=new URLSearchParams(window.location.search);
@@ -93,8 +100,16 @@ export default function App() {
   const [workspaceDialog,setWorkspaceDialog] = useState(false);
   const [taskDialog,setTaskDialog] = useState(false);
   const [workspaceKind,setWorkspaceKind] = useState('persistent');
-  const [goal,setGoal] = useState('');
-  const [acceptance,setAcceptance] = useState('');
+  const [taskDrafts,setTaskDrafts] = useState<Record<string,TaskDraft>>({});
+  const [draftWorkspace,setDraftWorkspace] = useState<Workspace>();
+  const draft=taskDrafts[draftWorkspace?.id??'']??emptyTaskDraft;
+  const taskInput={workspace_id:draftWorkspace?.id??'',goal:draft.goal.trim(),context:draft.context,
+    constraints:draft.constraintItems??taskLines(draft.constraints),acceptance:draft.acceptanceItems??taskLines(draft.acceptance)};
+  const draftError=draft.goal.length>64000||draft.context.length>64000?'目标与背景资料分别最多 64000 个字符。'
+    :taskInput.constraints.length>100||taskInput.acceptance.length>100?'约束与验收条件分别最多 100 项。':'';
+  function updateDraft(patch:Partial<TaskDraft>) {
+    if(draftWorkspace)setTaskDrafts(current=>({...current,[draftWorkspace.id]:{...(current[draftWorkspace.id]??emptyTaskDraft),...patch}}));
+  }
   const [evidence,setEvidence] = useState<Record<string,string>>({});
   const [runtime,setRuntime] = useState('');
   const [terminalMode,setTerminalMode] = useState(false);
@@ -130,10 +145,10 @@ export default function App() {
       void cache.invalidateQueries({queryKey:['workspaces']});
       scan.mutate(workspace.id);
     }});
-  const addTask = useMutation({mutationFn:()=>request<Task>('/tasks',{method:'POST',body:JSON.stringify({workspace_id:id,goal:goal.trim(),acceptance:acceptance.split('\n').map(value=>value.trim()).filter(Boolean),constraints:[]})}),
+  const addTask = useMutation({mutationFn:(input:typeof taskInput)=>request<Task>('/tasks',{method:'POST',body:JSON.stringify(input)}),
     onSuccess:(task)=>{
       cache.setQueryData<Task[]>(['tasks',task.workspace_id],current=>[...(current??[]).filter(item=>item.id!==task.id),task]);
-      setGoal('');setAcceptance('');setTaskDialog(false);
+      setTaskDrafts(current=>({...current,[task.workspace_id]:emptyTaskDraft}));setTaskDialog(false);
       navigate({page:'tasks',workspaceId:task.workspace_id,taskId:task.id});
       void cache.invalidateQueries({queryKey:['tasks',task.workspace_id]});
     }});
@@ -172,6 +187,7 @@ export default function App() {
       setAccessToken('');
       setToken('');
       navigate({page:'overview',workspaceId:'',taskId:''},true);setEvents([]);
+      setTaskDrafts({});setDraftWorkspace(undefined);setTaskDialog(false);
       cache.clear();
       setConnectionRevision(value=>value+1);
     },
@@ -228,6 +244,17 @@ export default function App() {
   const executionBlocker = !runs.isSuccess ? '先读取执行记录，再开始执行。'
     : runs.data.some(run=>['pending','running'].includes(run.status)) ? '此任务已有活跃运行；请查看执行记录，避免重复执行。'
     : task&&['succeeded','done','failed','cancelled'].includes(task.status) ? '此任务已终结；失败或取消需要显式恢复，已验收成功请创建新任务。' : runOptions.blocker;
+  function reuseTaskDefinition(source:Task) {
+    if(!active||source.workspace_id!==active.id||addTask.isPending)return;
+    const previous=taskDrafts[active.id];
+    if(previous&&(previous.goal||previous.context||previous.constraints||previous.acceptance)
+        &&!window.confirm('此工作空间已有未提交草稿。用当前任务定义替换它？'))return;
+    setDraftWorkspace(active);
+    setTaskDrafts(current=>({...current,[active.id]:{goal:source.goal,context:source.context??'',
+      constraints:(source.constraints??[]).join('\n'),acceptance:(source.acceptance??[]).join('\n'),
+      constraintItems:source.constraints??[],acceptanceItems:source.acceptance??[],sourceTaskId:source.id}}));
+    addTask.reset();setTaskDialog(true);
+  }
   function setPage(value:Page) {navigate({page:value});}
   function setTaskId(value:string) {navigate({workspaceId:id??'',taskId:value});}
   function selectWorkspace(value:string) {navigate({workspaceId:value,taskId:''});setRegion(undefined);}
@@ -240,14 +267,18 @@ export default function App() {
     </aside>
     <div className="workspace-shell"><header className="topbar"><div className="breadcrumb"><span>工作台</span><span>/</span><strong>{title}</strong></div>
       <div className="top-actions"><span className="connection"><i className={`indicator ${workspaces.isSuccess?'good':''}`}/>{workspaces.isSuccess?'本机平台已连接':'平台未连接'}</span><button className="icon-button" aria-label="刷新数据" onClick={()=>void cache.invalidateQueries()}><RefreshCw size={16}/></button>
-        <PanelDialog title="创建任务" open={taskDialog} onOpenChange={open=>{setTaskDialog(open);if(open)addTask.reset();}} pending={addTask.isPending} button={<button className="primary-button" disabled={!active||!workspaces.isSuccess}><Plus size={15}/>新任务</button>}>
-          <form onSubmit={event=>submit(event,()=>{if(!addTask.isPending&&goal.trim()&&acceptance.trim())addTask.mutate();})}>
+        <PanelDialog title="创建任务" open={taskDialog} onOpenChange={open=>{setTaskDialog(open);if(open){setDraftWorkspace(active);addTask.reset();}}} pending={addTask.isPending} button={<button className="primary-button" disabled={!active||!workspaces.isSuccess}><Plus size={15}/>新任务</button>}>
+          <form onSubmit={event=>submit(event,()=>{if(!addTask.isPending&&taskInput.workspace_id&&taskInput.goal&&taskInput.acceptance.length&&!draftError)addTask.mutate(taskInput);})}>
             <fieldset className="dialog-fields" disabled={addTask.isPending}>
-              <p className="hint">任务归属：{active?.root}</p>
-              <label>任务目标<textarea value={goal} onChange={e=>setGoal(e.target.value)} required placeholder="描述你要完成的工作和可检查的结果"/></label>
-              <label>验收条件（每行一项）<textarea value={acceptance} onChange={e=>setAcceptance(e.target.value)} required placeholder="明确如何检查结果，不用退出码代替验收"/></label>
-              <p className="hint">只创建目标，不会立即调用模型。选择 Runtime 后才能开始执行。</p>
-              <Failure error={addTask.error}/><button className="primary-button" disabled={!goal.trim()||!acceptance.trim()}>{addTask.isPending?'创建中…':'创建任务'}</button>
+              <p className="hint">任务归属：{draftWorkspace?.root}</p>
+              {draft.sourceTaskId&&<p className="hint">定义来自 {draft.sourceTaskId}；仅复用文本，不复制角色、依赖、Session、收据、记忆或验收声明。新任务仍需显式执行。</p>}
+              <label htmlFor="task-draft-goal">任务目标</label><textarea id="task-draft-goal" value={draft.goal} onChange={e=>updateDraft({goal:e.target.value})} required maxLength={64000} placeholder="描述你要完成的工作和可检查的结果"/>
+              <label htmlFor="task-draft-context">背景资料（可选）</label><textarea id="task-draft-context" value={draft.context} onChange={e=>updateDraft({context:e.target.value})} maxLength={64000} placeholder="问题现象、相关文件、已有结论；不要填写凭据"/>
+              <label htmlFor="task-draft-constraints">执行约束（每行一项，可选）</label><textarea id="task-draft-constraints" value={draft.constraints} onChange={e=>updateDraft({constraints:e.target.value,constraintItems:undefined})} placeholder="例如：保留未提交修改；不改生产配置"/>
+              <label htmlFor="task-draft-acceptance">验收条件（每行一项）</label><textarea id="task-draft-acceptance" value={draft.acceptance} onChange={e=>updateDraft({acceptance:e.target.value,acceptanceItems:undefined})} required placeholder="明确如何检查结果，不用退出码代替验收"/>
+              <p className="hint">背景和约束随任务交给所选 Runtime，不扩大原生权限。只创建目标，不会立即调用模型。未提交草稿按工作空间保留在当前页面内存中，刷新后不保留。</p>
+              {draft.acceptanceItems?.some(item=>item.includes('\n'))||draft.constraintItems?.some(item=>item.includes('\n'))?<p className="hint">原定义包含多行条目，未编辑的列表保持原样；编辑列表后按每行一项解析。</p>:null}
+              <Failure error={draftError||addTask.error}/><button className="primary-button" disabled={!taskInput.workspace_id||!taskInput.goal||!taskInput.acceptance.length||!!draftError}>{addTask.isPending?'创建中…':'创建任务'}</button>
             </fieldset>
           </form>
         </PanelDialog>
@@ -282,7 +313,7 @@ export default function App() {
           {page==='overview'&&active&&<><div className="section-title"><h2>当前任务</h2><button className="quiet-button" onClick={()=>setPage('tasks')}>查看任务</button></div><TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={value=>navigate({page:'tasks',workspaceId:id??'',taskId:value})} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/></>}
         </>}
         {page==='intelligence'&&<><div className="workspace-toolbar"><div><h2>认识这个项目</h2><p className="muted">一键识别源码模块、启动入口和测试方式，无需填写模型参数。</p></div><button className="secondary-button" disabled={!id||scanPending} onClick={()=>{if(id)scan.mutate(id);}}><RefreshCw size={15}/>{scanPending?'正在识别项目…':'一键识别项目'}</button></div><Failure error={scanStates.at(-1)?.error}/>{map.data?<Suspense fallback={<p className="muted">正在加载关系图…</p>}><ProjectGraph map={map.data} selected={region?.id} onSelect={setRegion} connecting={addWorkspace.isPending} onConnect={root=>addWorkspace.mutate({path:root,kind:'persistent'})}/></Suspense>:<Empty title={scanPending?'正在识别项目':'还没有识别这个项目'}>点击“一键识别项目”即可生成模块、入口和测试概况；只读取本机文件。</Empty>}{!scanPending&&!map.data&&map.error&&!String(map.error.message).includes('还没有项目地图')&&<Failure error={map.error}/>}{id&&<Suspense fallback={<p className="muted">正在读取周期维护…</p>}><SemanticAnalysis key={`semantic/${id}`} workspaceId={id} runtimes={runtimes.data??[]} onTasks={()=>{void cache.invalidateQueries({queryKey:['tasks',id]});navigate({page:'tasks',taskId:''});}}/><details className="advanced-settings"><summary>自动更新与高级设置</summary><MapMaintenance key={id} workspaceId={id} onAutomation={()=>setPage('automation')}/></details></Suspense>}</>}
-        {page==='tasks'&&<>{id?<TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>:<Empty title="先选择工作空间">在“工作空间”中接入本机目录，再创建任务。</Empty>}{task&&<section className="run-panel"><div className="section-title"><h2>实际执行</h2><Badge value={task.status}/></div><p>{task.goal}</p><div className="run-controls"><select aria-label="选择 Runtime" value={runtime} disabled={launchPending} onChange={e=>setRuntime(e.target.value)}><option value="">选择已安装的 Runtime</option>{runtimes.data?.map(rt=><option key={rt.id} value={rt.id} disabled={!rt.available}>{rt.id}{!rt.available?'（不可用）':''}</option>)}</select><RunOptions runtime={runtime} state={runOptions} disabled={launchPending}/><label className="terminal-opt-in"><input type="checkbox" checked={terminalMode} disabled={launchPending||selectedRuntime?.capabilities?.terminal_opt_in!==true} onChange={event=>setTerminalMode(event.target.checked)}/>显式启用原生 PTY 交互</label><button className="primary-button" disabled={!selectedRuntime?.available||launchPending||!!executionBlocker} onClick={()=>launch.mutate({taskId,workspaceId:id!,runtime,...runOptions.parameters,terminal:terminalMode&&selectedRuntime?.capabilities?.terminal_opt_in===true})}>{launchPending?'执行请求处理中…':'开始执行'}</button></div><p className="hint">执行保留原生 Runtime 的权限与费用规则；退出码不单独证明任务成功。</p>{executionBlocker&&<p className="hint">{executionBlocker}</p>}{launchPending&&<p className="hint" role="status">请求尚未返回；运行是否开始以执行记录和事件为准。</p>}<Failure error={runtimes.error}/>{runtimes.isError&&<button className="secondary-button" disabled={runtimes.isFetching} onClick={()=>void runtimes.refetch()}>重试读取 Runtime</button>}<Failure error={launchStates.at(-1)?.error}/><Failure error={lastCancel?.error}/>{lastCancel?.status==='success'&&runs.data?.some(run=>run.id===cancelledRunId&&['pending','running'].includes(run.status))&&<p className="hint" role="status">取消请求已发送，等待 Runtime 确认；不代表运行已结束。</p>}<Failure error={completeStates.at(-1)?.error}/>{runs.isPending&&<p className="muted" role="status">正在读取执行记录…</p>}<Failure error={runs.error}/>{runs.isError&&<button className="secondary-button" disabled={runs.isFetching} onClick={()=>void runs.refetch()}>重试读取执行记录</button>}{(task.status==='awaiting_acceptance'||(task.status==='running'&&runs.data?.at(-1)?.status==='succeeded'))&&<form onSubmit={event=>submit(event,()=>{if(!completePending)complete.mutate({taskId,workspaceId:id!,evidence:{...evidence}});})}><h3>提交目标验收证据</h3><p className="hint">这是调用方验收声明，不代表平台独立验证了产物。请逐项填写实际证据，未验证时保持等待。</p>{task.acceptance?.map(criterion=><label key={criterion}>{criterion}<textarea required disabled={completePending} value={evidence[criterion]??''} onChange={event=>setEvidence(current=>({...current,[criterion]:event.target.value}))}/></label>)}<button className="primary-button" disabled={completePending||!task.acceptance?.length||!task.acceptance.every(criterion=>evidence[criterion]?.trim())}>{completePending?'提交中…':'提交验收声明'}</button></form>}{runs.data?.map(run=><div className="run-row" key={run.id}><span><strong>{run.runtime}</strong><small>{run.id}</small></span><Badge value={run.status}/><span>退出码 {run.process_exit_code??'未知'}</span><button className="quiet-button" onClick={()=>setLogRun(run.id)}>查看原始日志</button>{run.result?.terminal===true&&<button className="quiet-button" onClick={()=>setTerminalRun(run.id)}>打开原生终端 / 回放</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={cancelPending} onClick={()=>cancel.mutate({taskId,workspaceId:id!,runId:run.id})}>{cancelPending?'取消请求中…':'取消'}</button>}{run.result&&Object.keys(run.result).length>0&&<details className="run-receipt"><summary>查看执行请求与收据</summary><p className="hint">execution 记录本次请求，receipt 保留执行器收据；未知模型与账号不作推断。轮次成功仍须提交目标验收证据。</p><pre>{JSON.stringify(run.result,null,2)}</pre></details>}</div>)}{logRun&&<Suspense fallback={<p className="muted">正在加载日志查看器…</p>}><RunLogs key={`${taskId}/${logRun}/${connectionRevision}`} taskId={taskId} runId={logRun} onClose={()=>setLogRun('')}/></Suspense>}{terminalRun&&<Suspense fallback={<p className="muted">正在加载原生终端…</p>}><TerminalPanel key={`${taskId}/${terminalRun}/${connectionRevision}`} taskId={taskId} runId={terminalRun} onClose={()=>setTerminalRun('')}/></Suspense>}</section>}</>}
+        {page==='tasks'&&<>{id?<TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>:<Empty title="先选择工作空间">在“工作空间”中接入本机目录，再创建任务。</Empty>}{task&&<section className="run-panel"><div className="section-title"><h2>实际执行</h2><Badge value={task.status}/></div><p>{task.goal}</p><TaskDefinition task={task} disabled={addTask.isPending} onReuse={()=>reuseTaskDefinition(task)}/><div className="run-controls"><select aria-label="选择 Runtime" value={runtime} disabled={launchPending} onChange={e=>setRuntime(e.target.value)}><option value="">选择已安装的 Runtime</option>{runtimes.data?.map(rt=><option key={rt.id} value={rt.id} disabled={!rt.available}>{rt.id}{!rt.available?'（不可用）':''}</option>)}</select><RunOptions runtime={runtime} state={runOptions} disabled={launchPending}/><label className="terminal-opt-in"><input type="checkbox" checked={terminalMode} disabled={launchPending||selectedRuntime?.capabilities?.terminal_opt_in!==true} onChange={event=>setTerminalMode(event.target.checked)}/>显式启用原生 PTY 交互</label><button className="primary-button" disabled={!selectedRuntime?.available||launchPending||!!executionBlocker} onClick={()=>launch.mutate({taskId,workspaceId:id!,runtime,...runOptions.parameters,terminal:terminalMode&&selectedRuntime?.capabilities?.terminal_opt_in===true})}>{launchPending?'执行请求处理中…':'开始执行'}</button></div><p className="hint">执行保留原生 Runtime 的权限与费用规则；退出码不单独证明任务成功。</p>{executionBlocker&&<p className="hint">{executionBlocker}</p>}{launchPending&&<p className="hint" role="status">请求尚未返回；运行是否开始以执行记录和事件为准。</p>}<Failure error={runtimes.error}/>{runtimes.isError&&<button className="secondary-button" disabled={runtimes.isFetching} onClick={()=>void runtimes.refetch()}>重试读取 Runtime</button>}<Failure error={launchStates.at(-1)?.error}/><Failure error={lastCancel?.error}/>{lastCancel?.status==='success'&&runs.data?.some(run=>run.id===cancelledRunId&&['pending','running'].includes(run.status))&&<p className="hint" role="status">取消请求已发送，等待 Runtime 确认；不代表运行已结束。</p>}<Failure error={completeStates.at(-1)?.error}/>{runs.isPending&&<p className="muted" role="status">正在读取执行记录…</p>}<Failure error={runs.error}/>{runs.isError&&<button className="secondary-button" disabled={runs.isFetching} onClick={()=>void runs.refetch()}>重试读取执行记录</button>}{(task.status==='awaiting_acceptance'||(task.status==='running'&&runs.data?.at(-1)?.status==='succeeded'))&&<form onSubmit={event=>submit(event,()=>{if(!completePending)complete.mutate({taskId,workspaceId:id!,evidence:{...evidence}});})}><h3>提交目标验收证据</h3><p className="hint">这是调用方验收声明，不代表平台独立验证了产物。请逐项填写实际证据，未验证时保持等待。</p>{task.acceptance?.map(criterion=><label key={criterion}>{criterion}<textarea required disabled={completePending} value={evidence[criterion]??''} onChange={event=>setEvidence(current=>({...current,[criterion]:event.target.value}))}/></label>)}<button className="primary-button" disabled={completePending||!task.acceptance?.length||!task.acceptance.every(criterion=>evidence[criterion]?.trim())}>{completePending?'提交中…':'提交验收声明'}</button></form>}{runs.data?.map(run=><div className="run-row" key={run.id}><span><strong>{run.runtime}</strong><small>{run.id}</small></span><Badge value={run.status}/><span>退出码 {run.process_exit_code??'未知'}</span><button className="quiet-button" onClick={()=>setLogRun(run.id)}>查看原始日志</button>{run.result?.terminal===true&&<button className="quiet-button" onClick={()=>setTerminalRun(run.id)}>打开原生终端 / 回放</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={cancelPending} onClick={()=>cancel.mutate({taskId,workspaceId:id!,runId:run.id})}>{cancelPending?'取消请求中…':'取消'}</button>}{run.result&&Object.keys(run.result).length>0&&<details className="run-receipt"><summary>查看执行请求与收据</summary><p className="hint">execution 记录本次请求，receipt 保留执行器收据；未知模型与账号不作推断。轮次成功仍须提交目标验收证据。</p><pre>{JSON.stringify(run.result,null,2)}</pre></details>}</div>)}{logRun&&<Suspense fallback={<p className="muted">正在加载日志查看器…</p>}><RunLogs key={`${taskId}/${logRun}/${connectionRevision}`} taskId={taskId} runId={logRun} onClose={()=>setLogRun('')}/></Suspense>}{terminalRun&&<Suspense fallback={<p className="muted">正在加载原生终端…</p>}><TerminalPanel key={`${taskId}/${terminalRun}/${connectionRevision}`} taskId={taskId} runId={terminalRun} onClose={()=>setTerminalRun('')}/></Suspense>}</section>}</>}
         {page==='agents'&&<><Suspense fallback={<p className="muted">正在读取组织职责与任职…</p>}><Organization key={id??'all'} workspaceId={id}/></Suspense><h2 className="section-title">可发现的 Runtime</h2><p className="muted">可执行程序存在不等于已认证、已授权或模型可用。</p><Failure error={runtimes.error}/><div className="runtime-list">{runtimes.data?.map(rt=><section className="runtime-row" key={rt.id}><Bot size={22}/><div><h3>{rt.id}</h3><p>{rt.executable??rt.reason??'未报告可执行路径'}</p><div className="capability-tags">{Object.entries(rt.capabilities??{}).map(([key,value])=><span key={key}>{key}: {String(value)}</span>)}</div></div><Badge value={rt.available?'available':'unavailable'}/></section>)}</div></>}
         {page==='memory'&&(id?<Suspense fallback={<p className="muted">正在读取工作空间记忆…</p>}><Memory key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">接入目录后，可以检索和管理有来源的工作空间记忆。</Empty>)}
         {page==='changes'&&(id?<Suspense fallback={<p className="muted">正在读取代码变更…</p>}><Changes key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">代码变更只读取已登记工作空间，不接受任意仓库路径。</Empty>)}
