@@ -3,6 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {request} from './api';
 
 type Snapshot = {
+  schema:string;
   scenario:string; install_method:string; data_home:string;
   versions:{installed:string|null;running:string|null};
   listen:{url:string;exposure:string};
@@ -11,9 +12,18 @@ type Snapshot = {
   commands:Record<string,string>;
 };
 const labels:Record<string,string>={open:'打开工作台',tunnel:'SSH 隧道（在本地电脑执行）',remote_login:'一次性登录（在服务主机执行）',restart:'重启',logs:'日志',upgrade:'升级',rollback:'回滚',uninstall:'卸载服务（保留数据）',install_service:'安装常驻服务',foreground:'无 systemd 前台运行',health:'诊断与健康检查'};
+async function readSnapshot(){
+  const data=await request<Snapshot>('/system/deployment');
+  if(!data||data.schema!=='praxismesh.deployment/1'
+    ||![data.versions,data.listen,data.service,data.commands].every(value=>value&&typeof value==='object'&&!Array.isArray(value))
+    ||!Array.isArray(data.problems)||!data.problems.every(value=>value&&typeof value==='object')){
+    throw new Error('部署状态响应格式不兼容，请核对前后端版本');
+  }
+  return data;
+}
 export function Deployment(){
   const [copy,setCopy]=useState('');
-  const query=useQuery({queryKey:['deployment'],queryFn:()=>request<Snapshot>('/system/deployment'),retry:false});
+  const query=useQuery({queryKey:['deployment'],queryFn:readSnapshot,retry:false});
   const data=query.data;
   return <section className="settings-panel" aria-label="部署与系统"><div className="section-title"><h2>部署与系统</h2><button className="secondary-button" disabled={query.isFetching} onClick={()=>void query.refetch()}>{query.isFetching?'检查中…':'重新检查'}</button></div>
     <p className="muted">这是服务主机的只读快照，不会修改配置、发布插件或重启。服务健康不代表模型任务已经成功。</p>

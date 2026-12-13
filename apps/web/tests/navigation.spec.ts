@@ -77,6 +77,8 @@ test('导航在空间、任务、历史记录和刷新间保持 URL 选择', asy
   state.workspaceOrder = [workspaceA,workspaceB];
   await page.reload();
   await expectQuery(page,{page:'settings',workspace:'ws-b',task:'task-b'});
+  // 通用 fixture 的不兼容响应必须留在面板内，不能使整页和导航崩溃。
+  await expect(page.getByRole('alert')).toContainText('部署状态响应格式不兼容');
   await page.getByRole('button',{name:'任务',exact:true}).click();
   await expect(page.locator('.run-panel')).toContainText('task-b goal');
   expect(page.url()).not.toContain('task-b goal');
