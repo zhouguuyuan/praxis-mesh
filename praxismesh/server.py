@@ -343,6 +343,16 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         return {"status": "ready", "version": __version__, "database": "ok",
                 "workbench_bundled": app.state.web_workbench["enabled"]}
 
+    @app.get("/api/system/deployment")
+    def deployment_status():
+        # 只读快照；运行版本即本进程，不回读 token 文件，不返回凭据路径。
+        from . import __version__
+        from .core.store import data_home
+        from .deployment import report
+        with platform() as service:
+            service.store.connection.execute("SELECT 1").fetchone()
+        return report(data_home(home), probe=False, running_version=__version__)
+
     @app.get("/api/workspaces")
     def workspaces():
         with platform() as service:

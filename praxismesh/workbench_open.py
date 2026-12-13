@@ -75,7 +75,7 @@ class _NoRedirect(HTTPRedirectHandler):
         raise ValueError("本机认证请求拒绝重定向，不会转发 Bearer")
 
 
-def open_workbench(home, *, url=None, token_file=None, browser=None):
+def open_workbench(home, *, url=None, token_file=None, browser=None, print_url=False, local_port=None):
     home = Path(home)
     if url is None or token_file is None:
         try:
@@ -89,8 +89,15 @@ def open_workbench(home, *, url=None, token_file=None, browser=None):
         token = read_token(Path(token_file).expanduser())
     except FileNotFoundError as exc:
         raise ValueError("找不到当前实例的私有认证文件；请先启动同一 data-home 的服务，或指定 --token-file") from exc
-    request = Request(url + "/api/auth/launch", data=b"{}",
-                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    browser_url = url
+    if local_port is not None:
+        if not print_url or not 1 <= local_port <= 65535:
+            raise ValueError("--local-port 仅与 --print-url 一起使用，且须在 1–65535")
+        # 票据绑定浏览器看到的 Origin；隧道本地端口不同于服务端口时按本地端口签发。
+        browser_url = f"http://127.0.0.1:{local_port}"
+        headers["Host"] = f"127.0.0.1:{local_port}"
+    request = Request(url + "/api/auth/launch", data=b"{}", headers=headers)
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(request, timeout=5) as response:
@@ -102,6 +109,15 @@ def open_workbench(home, *, url=None, token_file=None, browser=None):
     path = document.get("path") if isinstance(document, dict) else None
     if not isinstance(path, str) or not re.fullmatch(r"/#praxismesh-login=[A-Za-z0-9_-]{32,128}", path):
         raise ValueError("服务未返回有效的单次本机登录链接")
+    if print_url:
+        from .deployment import ssh_target
+        # 用户显式要求：一次性、60 秒、绑定 Origin 的票据，不含长期 Bearer。
+        server_port = urlsplit(url).port
+        tunnel_port = urlsplit(browser_url).port
+        return {"opened": False, "login_url": browser_url + path, "expires_in": document.get("expires_in"),
+                "authentication": "one_time_browser_handoff", "model_calls": 0,
+                "tunnel": f"ssh -N -L {tunnel_port}:127.0.0.1:{server_port} {ssh_target()}",
+                "next": "在本地电脑先建立隧道，再在本地浏览器打开 login_url；链接只能使用一次"}
     if not (browser or webbrowser.open)(url + path, new=2):
         raise ValueError("无法打开本机浏览器；请在有桌面会话的终端运行 praxismesh open，不会输出登录票据")
     return {"opened": True, "url": url, "authentication": "one_time_browser_handoff", "model_calls": 0}

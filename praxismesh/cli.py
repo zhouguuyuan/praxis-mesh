@@ -270,6 +270,19 @@ def parser():
     workbench = commands.add_parser("open", help="通过本机私有凭据自动打开已登录工作台，无需手填 Bearer")
     workbench.add_argument("--url", help="当前本机服务地址；默认从同一 data-home 的连接文件读取")
     workbench.add_argument("--token-file", type=Path, help="已有私有 Bearer 文件，仅由本机启动器读取，不交给页面")
+    workbench.add_argument("--print-url", action="store_true", help="远程/无桌面：不开浏览器，输出 60 秒一次性登录链接与 SSH 隧道命令")
+    workbench.add_argument("--local-port", type=int, help="SSH 隧道在本地浏览器侧使用的端口；默认与服务端口相同")
+    doctor = commands.add_parser("doctor", help="部署自检：版本、监听范围、服务管理器、健康与修复命令；有错误时退出码 2")
+    doctor.add_argument("--offline", action="store_true", help="不发起本机认证 HTTP 健康检查")
+    service = commands.add_parser("service", help="systemd --user 常驻服务；只管理带本平台标记的 unit")
+    service.add_argument("action", choices=["install", "status", "logs", "uninstall"])
+    service.add_argument("--unit", help="unit 名；默认 praxismesh.service，多实例请各用不同名称")
+    service.add_argument("--port", type=int, default=8766, help="只监听 127.0.0.1")
+    service.add_argument("--gateway-url", help="同 serve --gateway-url")
+    service.add_argument("--token-file", type=Path, help="同 serve --token-file")
+    service.add_argument("--adopt", action="store_true", help="已存在非自有同名 unit 时先备份再接管")
+    service.add_argument("--enable-linger", action="store_true", help="显式执行 loginctl enable-linger，使服务在未登录时常驻")
+    service.add_argument("--lines", type=int, default=200, help="logs 显示的行数")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8766)
     serve.add_argument("--token-file", type=Path, help="读取或创建当前用户的 0600 Bearer 文件；不向日志输出 token")
@@ -596,8 +609,32 @@ def main(argv=None):
         if args.command == "open":
             from .core.store import data_home
             from .workbench_open import open_workbench
-            output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file))
+            output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file,
+                                  print_url=args.print_url, local_port=args.local_port))
             return 0
+        if args.command == "doctor":
+            from .core.store import data_home
+            from .deployment import report
+            result = report(data_home(args.data_home), probe=not args.offline)
+            output(result)
+            return 0 if result["ok"] else 2
+        if args.command == "service":
+            from .core.store import data_home
+            from . import deployment
+            home = data_home(args.data_home)
+            if args.action == "install":
+                result = deployment.install(home, port=args.port, unit=args.unit or deployment.DEFAULT_UNIT,
+                                            adopt=args.adopt, enable_linger=args.enable_linger,
+                                            gateway_url=args.gateway_url,
+                                            token_file=args.token_file.expanduser().absolute() if args.token_file else None)
+            elif args.action == "uninstall":
+                result = deployment.uninstall(home, unit=args.unit)
+            elif args.action == "logs":
+                return deployment.logs(home, unit=args.unit, lines=args.lines)
+            else:
+                result = deployment.report(home, probe=False)["service"]
+            output(result)
+            return 0 if result.get("status") != "error" else 2
         if args.command == "skills":
             from .client_capabilities import discover
             from .client_catalog import recommendations
