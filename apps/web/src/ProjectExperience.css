@@ -33,6 +33,10 @@
 .event-detail { margin-top:3px; font-size:10px; color:var(--muted); }
 .event-detail summary { cursor:pointer; }
 .event-detail pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+.run-logs { min-width:0; margin-top:20px; border-top:1px solid var(--border); padding-top:16px; }
+.run-logs .section-toolbar { flex-wrap:wrap; gap:10px; margin:12px 0; }
+.run-logs select { display:block; width:100%; margin-top:7px; }
+.run-logs .run-log-output { white-space:pre-wrap; overflow-wrap:anywhere; max-height:420px; overflow:auto; padding:12px; background:var(--surface); border:1px solid var(--border); font-size:12px; }
 .gateway-manage-button { margin:0 0 22px; }
 .gateway-pool-management { margin:0 0 24px; border-top:2px solid var(--accent); padding:20px 0; }
 .gateway-editor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; }

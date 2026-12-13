@@ -489,20 +489,19 @@ class Platform:
     def run_resize(self, run_id, rows, cols):
         return self._terminal_adapter(run_id, "resize").resize(run_id, rows=rows, cols=cols)
 
-    def terminal_read(self, run_id, *, offset=0, limit=65536):
-        import base64
-        import os
-        import stat
-
+    @staticmethod
+    def _log_bounds(offset, limit):
         if type(offset) is not int or not 0 <= offset < 2**63:
             raise ValueError("offset 必须是非负文件偏移")
         if type(limit) is not int or not 1 <= limit <= 65536:
             raise ValueError("limit 必须为 1 到 65536 字节")
-        run = self.tasks.get_run(run_id)
-        capabilities = self.terminal_capabilities(run_id)
-        if not capabilities["terminal"]:
-            raise ValueError("该 Run 不是已登记的终端运行，不能读取任意日志路径")
-        # 日志位置只由本平台 Run 身份推导；不信任结果中的 stdout_path，不跟随 symlink。
+
+    def _read_run_log(self, run, filename, *, offset, limit):
+        import base64
+        import os
+        import stat
+
+        # 文件名仅由宿主入口选择；不信任结果中的路径，不跟随任何一级 symlink。
         descriptors = []
         try:
             parent = os.open(self.store.home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -510,11 +509,13 @@ class Platform:
             for name in ("runs", run.id):
                 parent = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
                 descriptors.append(parent)
-            fd = os.open("stdout.terminal", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
             descriptors.append(fd)
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise PermissionError("终端日志须为独立普通文件")
+                raise PermissionError("运行日志须为独立普通文件")
+            if offset > info.st_size:
+                raise ValueError("offset 超过当前日志末尾；请从头重新读取")
             data = os.pread(fd, limit, offset)
             end = os.fstat(fd).st_size
         finally:
@@ -524,6 +525,29 @@ class Platform:
         return {"data": base64.b64encode(data).decode("ascii"), "encoding": "base64",
                 "offset": offset, "next_offset": next_offset,
                 "eof": run.status not in {"pending", "running"} and next_offset >= end}
+
+    def terminal_read(self, run_id, *, offset=0, limit=65536):
+        self._log_bounds(offset, limit)
+        run = self.tasks.get_run(run_id)
+        if not self.terminal_capabilities(run_id)["terminal"]:
+            raise ValueError("该 Run 不是已登记的终端运行，不能读取任意日志路径")
+        return self._read_run_log(run, "stdout.terminal", offset=offset, limit=limit)
+
+    def run_logs(self, run_id, *, stream="stdout", offset=0, limit=32768):
+        """只读有界原始输出；缺失日志不伪装成空文件，也不重新启动 Run。"""
+        self._log_bounds(offset, limit)
+        if stream not in ("stdout", "stderr"):
+            raise ValueError("stream 必须为 stdout 或 stderr")
+        run = self.tasks.get_run(run_id)
+        filename = "stderr.log" if stream == "stderr" else (
+            "stdout.terminal" if self.terminal_capabilities(run_id)["terminal"] else "stdout.jsonl")
+        try:
+            chunk = self._read_run_log(run, filename, offset=offset, limit=limit)
+        except FileNotFoundError:
+            return {"run_id": run.id, "stream": stream, "available": False,
+                    "data": "", "encoding": "base64", "offset": offset, "next_offset": offset,
+                    "eof": run.status not in {"pending", "running"}}
+        return {"run_id": run.id, "stream": stream, "available": True, **chunk}
 
     def recover(self, run_id, *, owner_stopped=False):
         """宿主崩溃后的显式认领；不假装清理过原生进程，也不自动重放。"""

@@ -639,6 +639,16 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                 raise PermissionError("Run 不属于所选 Task")
             return getattr(service, operation)(run_id, **arguments)
 
+    @app.get("/api/tasks/{task_id}/runs/{run_id}/logs")
+    def run_logs(task_id: str, run_id: str, stream: Literal["stdout", "stderr"] = "stdout",
+                 offset: int = Query(0, ge=0, lt=2**63), limit: int = Query(32768, ge=1, le=65536)):
+        try:
+            return terminal_call(task_id, run_id, "run_logs", stream=stream, offset=offset, limit=limit)
+        except PermissionError as exc:
+            raise HTTPException(403, "无权读取此 Run 日志，或日志不是独立普通文件") from exc
+        except OSError as exc:
+            raise HTTPException(409, "无法安全读取此 Run 日志；请检查宿主日志文件") from exc
+
     @app.get("/api/tasks/{task_id}/runs/{run_id}/terminal")
     def terminal_capabilities(task_id: str, run_id: str):
         return terminal_call(task_id, run_id, "terminal_capabilities")
