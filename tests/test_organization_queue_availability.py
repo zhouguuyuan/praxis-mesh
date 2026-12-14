@@ -46,7 +46,7 @@ def test_no_available_task_returns_idle_without_creating_an_execution(queue):
 
 def test_explicit_unsafe_takeover_still_rejects_then_restores_checkpoint(queue):
     _platform, service, _workspace, _org, _role, task, old_execution, child, lease = queue
-    with pytest.raises(ValueError, match='cleanup'):
+    with pytest.raises(ValueError, match='old resources remain uncleaned'):
         service.claim(lease.id, lease.token, task.id)
     service.confirm_cleanup(old_execution.id, owner_stopped=True,
                             evidence={'host': 'Test host verified prior resource exit'})
