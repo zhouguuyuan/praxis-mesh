@@ -45,7 +45,7 @@ def test_cli_definition_import_and_explicit_role_start(tmp_path, capsys):
     manifest = directory / 'organization.toml'
     manifest.write_text(manifest.read_text(encoding='utf-8').replace('kind = "persistent"', 'kind = "persistent"\nmodel = "automatic"'), encoding='utf-8')
     error = invoke('org', 'definition', 'import', directory, expected=2)
-    assert 'Model' in error['error']['message']
+    assert 'not models, commands, permissions or workspace paths' in error['error']['message']
     assert invoke('org', 'show', org_id)['name'] == 'File organization'
 
 
