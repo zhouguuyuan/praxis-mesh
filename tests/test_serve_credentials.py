@@ -53,7 +53,7 @@ def test_serve_token_file_does_not_print_secret(monkeypatch, tmp_path, capsys, e
     captured = capsys.readouterr()
     assert calls == [path.read_text().strip()]
     assert calls[0] not in captured.out + captured.err
-    assert "open" in captured.err and "No Bearer copying" in captured.err
+    assert "open" in captured.err and "without copying a Bearer token" in captured.err
     assert str(home) in captured.err
     descriptor = json.loads((home / "workbench.json").read_text())
     assert descriptor["token_file"] == str(path)
