@@ -201,6 +201,7 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
     host_ready = tmp_path / "nested-host.json"
     finally_started = tmp_path / "finally-started"
     directory = tmp_path / "nested-owner"
+    # 写完后原子发布就绪文件，防止消费者把 exists() 当成完整 PID/JSON。
     native = tmp_path / "nested-native.py"
     native.write_text(
         "import json,os,signal,sys,time\n"
@@ -210,7 +211,9 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
         "if first==0:\n"
         "    if os.fork()!=0: os._exit(0)\n"
         "    os.setsid()\n"
-        "    Path(sys.argv[2]).write_text(str(os.getpid()))\n"
+        "    pending=Path(sys.argv[2]+'.tmp')\n"
+        "    pending.write_text(str(os.getpid()))\n"
+        "    pending.replace(sys.argv[2])\n"
         "    time.sleep(60)\n"
         "    os._exit(0)\n"
         "os.waitpid(first,0)\n"
@@ -218,8 +221,10 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
         "while not Path(sys.argv[2]).exists():\n"
         "    if time.monotonic()>deadline: raise RuntimeError('daemon not ready')\n"
         "    time.sleep(0.01)\n"
-        "Path(sys.argv[1]).write_text(json.dumps({'native':os.getpid(),\n"
+        "pending=Path(sys.argv[1]+'.tmp')\n"
+        "pending.write_text(json.dumps({'native':os.getpid(),\n"
         "    'daemon':int(Path(sys.argv[2]).read_text())}))\n"
+        "pending.replace(sys.argv[1])\n"
         "time.sleep(60)\n"
     )
     outer = tmp_path / "nested-cli.py"
@@ -249,7 +254,9 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
         "with open(os.devnull,'rb') as stdin:\n"
         "    process=spawn_owned([sys.executable,'-I',*sys.argv[1:6]],Path(sys.argv[1]).parent,\n"
         "        stdin,directory=sys.argv[6],run_id='nested-owner')\n"
-        "Path(sys.argv[7]).write_text(json.dumps({'supervisor':process.pid}))\n"
+        "pending=Path(sys.argv[7]+'.tmp')\n"
+        "pending.write_text(json.dumps({'supervisor':process.pid}))\n"
+        "pending.replace(sys.argv[7])\n"
         "time.sleep(60)\n"
     )
     owner = subprocess.Popen(
