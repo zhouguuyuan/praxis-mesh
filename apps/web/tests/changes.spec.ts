@@ -43,7 +43,7 @@ test('working-file differences from HEAD, untracked and binary files, with Git s
     await expect(preview).toContainText('working change');
     await expect(preview).toContainText('base line');
     await expect(preview).not.toContainText('staged change');
-    await expect(panel.getByText(/Current working files relative to HEAD \(including staged changes\)/)).toBeVisible();
+    await expect(panel.getByText(/Working files compared with HEAD \(including staged changes\)/)).toBeVisible();
     await expect(panel.getByText('Lists only tracked files; untracked files and directories are not enumerated, so this does not mean the whole workspace is clean.',{exact:true})).toBeVisible();
     await expect(panel.getByRole('button',{name:/^untracked\.txt/})).toHaveCount(0);
     await expect(panel).not.toContainText('untracked private body');

@@ -31,10 +31,11 @@ test('after explicitly indexing a single record it can be recalled across langua
     await search('tokens');
     const item=panel.getByRole('article',{name:`Memory record ${record.id}`});
     await expect(item).toBeVisible();
-    await expect(panel.getByText(/Local semantic search available/)).toBeVisible();
+    await expect(panel.getByText(/Local semantic search is available/)).toBeVisible();
     await item.getByRole('button',{name:'Build semantic index',exact:true}).click();
-    await expect(panel.getByRole('status')).toContainText('Local semantic index created for selected memory');
-    await search('How to manage access keys');
+    await expect(panel.getByRole('status')).toContainText('Built a local semantic index for the selected memories');
+    // Preserve cross-language inputs so lexical search cannot mask stale-vector exclusion.
+    await search('如何管理访问密钥');
     await expect(item).toContainText('Keep access tokens');
     // Non-lexical retrieval yields a real match; results remain reference data.
     await expect(item).toContainText('Reference data only');
@@ -46,7 +47,7 @@ test('after explicitly indexing a single record it can be recalled across langua
     const indexed=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/memory/index'));
     await item.getByRole('button',{name:'Build semantic index',exact:true}).click();
     expect((await indexed).status()).toBe(200);
-    await search('New key management rules');
+    await search('新的密钥管理规则');
     await expect(item).toContainText('Updated access token policy.');
     await page.setViewportSize({width:390,height:844});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
