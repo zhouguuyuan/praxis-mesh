@@ -1,103 +1,80 @@
 # MachinePilot
 
-**把电脑维护变成可预览、可授权、可追踪的任务。**
+**Give everyday Linux maintenance a plan, a permission boundary, and a history.**
 
-MachinePilot 是面向 Linux 开发者与自托管用户的本地优先维护平台：用一个 `mach` 命令和一套中文 Web 控制台管理清理、仓库、备份、健康、服务、文件整理、依赖与工作空间。确定性策略负责日常执行，AI 只在你选择的接入、诊断或复核阶段参与。
+A local-first maintenance workspace for developers and self-hosters, with one `mach` CLI and a shared Web console.
 
-[部署与诊断](docs/deployment.md) · [快速开始](#快速开始) · [使用指南](docs/platform.md) · [成熟引擎与迁移](docs/legacy.md) · [参与贡献](CONTRIBUTING.md) · [English](README.en.md)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)](pyproject.toml)
 
-![MachinePilot 首次使用引导：启用健康插件、登记只读资源、核对后执行](docs/assets/console-onboarding.png)
+[Quick start](#quick-start) · [Capabilities](#eight-maintenance-tools-one-workspace) · [Platform guide](docs/platform.md) · [Contributing](CONTRIBUTING.md) · [简体中文](README.zh-CN.md)
 
-*截图来自独立演示环境，不包含真实业务资源。另见[手机布局](docs/assets/console-mobile.png)。*
+MachinePilot brings cleanup, Git repositories, backups, host health, services, file organization, dependencies, and workspaces into one resource-based workflow. Deterministic policies handle execution; AI can help with onboarding, diagnosis, or review when you choose to enable it.
 
-## 为什么用它
+![MachinePilot onboarding: register a read-only resource, inspect it, and review a plan](docs/assets/console-onboarding.png)
 
-- **先看计划，再执行。** 配置、权限或文件身份变化会使旧计划失效，不拿过期预览继续写入。
-- **权限属于资源。** 登记默认禁用；读取正文、写文件、联网、调用 AI、重启服务、永久删除各自授权。
-- **不被一个模型绑定。** Harness 与 provider 分开配置；不需要 AI 的路径不需要模型密钥。
-- **结果留在本机。** CLI 和 Web 共享配置、队列、执行历史与撤销记录；失败、部分完成、未知费用如实显示。
+*The Chinese-language console is shown in an isolated demo environment, with no private production resources. See the [mobile layout](docs/assets/console-mobile.png).*
 
-这不是通用桌面控制 Agent，也不是把整台电脑交给模型自由执行命令的工具。
+## Why MachinePilot?
 
-## 快速开始
+- **Preview before action.** Plans become invalid when relevant configuration, permissions, or file identities change.
+- **Authorize each resource.** Newly registered resources start disabled. Content reads, writes, network access, AI calls, service restarts, and permanent deletion have separate permissions.
+- **Start with no model credentials.** The read-only health walkthrough uses deterministic checks. Add model-backed assistance only where you need it.
+- **Keep a shared local history.** CLI and Web use the same configuration, queue, execution history, and available undo records.
 
-### 准备环境
+<a id="快速开始"></a>
 
-- **Linux，Python 3.12+**。当前完整平台不承诺 Windows/macOS 支持。
-- 新资源执行需要 **bubblewrap（`bwrap`）及可用的非特权 namespace**。例如 Debian/Ubuntu 可先安装 `bubblewrap`；仅打开界面不等于沙箱执行可用。
-- 只有开发前端时才需要 Node.js。已提交的生产静态资源开箱可用。
+## Quick start
+
+Requires **Linux and Python 3.12+**. Executing new resources also requires working **bubblewrap (`bwrap`) and unprivileged namespaces**. Node.js is needed only for frontend development; production UI assets are included.
 
 ```bash
 git clone https://github.com/zhouguuyuan/MachinePilot.git
 cd MachinePilot
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[platform]'
-
-# 独立演示配置，不覆盖已有资源，不启用后台定时任务
 .venv/bin/mach --home "$PWD/.work/demo" serve --port 18787 --no-scheduler
 ```
 
-打开 **http://127.0.0.1:18787/**。在总览点击“启用健康插件”，再点“添加只读健康资源”，按向导核对默认值。登记后资源仍未启用：打开详情，依次**探测 → 启用资源 → 预览 → 执行此计划**，然后在“活动”查看结果。
+Open **http://127.0.0.1:18787/**. In the overview:
 
-首次体验不调用模型、不修改受管文件、不创建业务 timer。按 `Ctrl+C` 停止演示服务；配置和历史保留在 `.work/demo`。
+1. Enable the health plugin and add a read-only health resource.
+2. Open its details, discover the resource, and explicitly enable it.
+3. Preview a plan, execute that plan, and inspect the result under activity.
 
-### 喜欢命令行？
+This walkthrough makes no model call, writes no managed file, and enables no business timer. Press `Ctrl+C` to stop the demo; its configuration and history remain in `.work/demo`.
 
-在同一源码目录另开终端，所有命令使用相同的隔离配置：
+Prefer a terminal? Use the [equivalent CLI walkthrough](README.zh-CN.md#喜欢命令行) with the same `--home` directory. Choose either CLI registration or the Web wizard to avoid registering the same resource twice.
 
-```bash
-MACH="$PWD/.venv/bin/mach"
-DEMO="$PWD/.work/demo"
-"$MACH" --home "$DEMO" plugin enable smart-health
-"$MACH" --home "$DEMO" resource create --file examples/resources/host-health.yaml
-"$MACH" --home "$DEMO" resource discover host
-"$MACH" --home "$DEMO" resource enable host
-"$MACH" --home "$DEMO" plan host
-"$MACH" --home "$DEMO" run host --apply
-"$MACH" --home "$DEMO" history
-```
+Install from source or a release wheel; the package is not currently published to PyPI. Persistent deployment and recovery are covered in the [deployment guide](docs/deployment.md).
 
-CLI 与向导是二选一的登记方式；若已经登记同名 `host`，不要再次创建。`plan` 不执行，`run --apply` 才递交任务。新增资源前先阅读[权限与恢复边界](docs/platform.md#八插件的权限与恢复边界)。
+## Eight maintenance tools, one workspace
 
-> 当前尚未发布 PyPI 包。请从源码安装，或下载 [GitHub Releases](https://github.com/zhouguuyuan/MachinePilot/releases) 的 wheel，并以 `python -m pip install './machinepilot-0.3.0-py3-none-any.whl[platform]'` 安装。需要模型 SDK 时再选择 `models` extras；安装 SDK 本身不配置凭据、不调用模型。
-
-## 八个管理插件
-
-| 插件 | 可以做什么 | 开始前要知道 |
+| Tool | What it helps you do | Key boundary |
 | --- | --- | --- |
-| SmartClean | 清理预览、可恢复隔离、归档与撤销；对接成熟专业清理 | 普通隔离不释放磁盘空间；专业永久清理不是回收站 |
-| SmartGit | 变更审查；通过成熟领域策略维护仓库 | 新 YAML `maintain` 委托尚未实现，明确阻断 |
-| SmartBackup | restic 备份、检查、快照、恢复到新目录、保留策略 | 需要 restic 与独立目标授权；SQLite 在线快照，数据库不盲拷贝 |
-| SmartHealth | 主机指标、持续阈值/EWMA、可选异常诊断 | 正常零 AI 调用；不会擅自结束进程 |
-| SmartService | systemd user / 已部署 rootless Compose 服务检查与受限恢复 | 仅登记服务；重启需授权、冷却和次数预算 |
-| SmartOrganizer | 规则分类、根内不覆盖移动、撤销 | 正文读取与 AI 外发分别授权；冲突保留原文件 |
-| SmartDependency | 依赖盘点、uv/pip/npm 候选副本验证与锁文件更新 | 不直接替换生产环境，不默认升级系统包 |
-| SmartWorkspace | 有界发现项目、venv、worktree 与端口，生成其他插件提案 | 不根据文件年龄断言闲置；提案默认禁用且不继承权限 |
+| SmartClean | Preview cleanup, quarantine, archive, and undo supported actions | Quarantine retains disk usage; permanent cleanup is a separate operation |
+| SmartGit | Review changes and apply established repository policies | New YAML `maintain` delegation is not implemented |
+| SmartBackup | Back up with restic, inspect snapshots, and restore to a new directory | Requires restic and an authorized destination |
+| SmartHealth | Monitor host metrics and thresholds; request optional diagnosis | Routine checks make no AI calls |
+| SmartService | Inspect registered systemd user and rootless Compose services | Recovery requires explicit permissions and budgets |
+| SmartOrganizer | Classify files and move them within authorized roots | Content access and AI egress are authorized separately |
+| SmartDependency | Inspect dependencies and validate updates in candidate copies | Production environments are not replaced directly |
+| SmartWorkspace | Discover projects, environments, worktrees, and ports | Suggested resources start disabled |
 
-每个插件有独立 Schema、依赖检查和执行边界。详细示例、Runtime/provider 配置与扩展 SDK 见[平台指南](docs/platform.md)。
+Each tool has its own schema and dependency checks. See the [platform guide and SDK](docs/platform.md) for resource examples, automation triggers, runtime configuration, and recovery boundaries.
 
-## 日常使用
+## Scope and safety
 
-- **八页控制台**：总览、资源、自动化、插件、扩展市场、运行时、活动、设置。
-- **自动化**：手动、间隔/Cron、文件变化与健康异常；每个资源只有一个调度 owner，不重复触发既有 timer。
-- **扩展**：安装、启停、固定版本更新、回退、卸载和保留版本恢复。附带本地示例索引，没有公共托管市场。
-- **持久运行**：确认默认布局和权限后使用 `mach console install`；它会切换本机 Web unit，不是新用户必做步骤。部署与回退见[平台指南](docs/platform.md#安装部署与常见问题)。
-- **已有 T-C/T-G 部署**：保留原策略、冻结、预算与调度 owner；参考[迁移和成熟引擎命令](docs/legacy.md)，不要用新手示例重建生产授权。
+MachinePilot is an **early 0.3.0 release**. Begin with recoverable test resources rather than production cleanup or updates. Cancellation is not rollback; available recovery depends on the operation.
 
-## 当前限制
+Full live acceptance is still pending for OpenCode, rootless Docker, cloud restic, and paid-model combinations. Some network adapters retain local proxy assumptions; see [network limitations](docs/platform.md#网络与代理). Sandbox failures block execution rather than silently disabling isolation. Existing deployments should follow the [legacy and migration guide](docs/legacy.md).
 
-这是 **0.3.0 早期版本**，适合先在可恢复的测试资源上体验，不应直接拿生产数据验证清理或更新。
+## Contribute
 
-- 新 YAML Git 写维护的 Runtime/角色/认证委托未完成；成熟 `git:owner/repo` 路径不等于任意 Harness 都可写维护。
-- 平台 provider 映射由 MicroAgent 消费。CLI 使用自己的认证与明确模型；不支持的组合会拒绝保存，不静默回退。
-- OpenCode、rootless Docker、云 restic 和付费模型未做完整真实环境验收；协议 fixture 不是生产可用性承诺。
-- 部分联网适配仍有本地代理约定，首次只读健康体验不受影响。详见[网络限制](docs/platform.md#网络与代理)。
-- 沙箱受操作系统限制时会阻断，不自动关闭安全机制。取消不等于撤销，未知发布结果不自动重放。
+Bring a reproducible maintenance problem, improve a resource example, or help make the first-run experience clearer. [Contributing](CONTRIBUTING.md) covers setup and targeted tests; the [community guide](docs/community.md) suggests small, verifiable starting points.
 
-## 开发与反馈
+[Report a bug or suggest a feature](https://github.com/zhouguuyuan/MachinePilot/issues/new/choose) with sanitized reproduction details. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
-[贡献指南](CONTRIBUTING.md)包含开发安装、前端构建、针对性测试与改动约束。普通问题请提交 [Issue](https://github.com/zhouguuyuan/MachinePilot/issues/new/choose)，附版本和脱敏复现；安全问题请走[私密报告](SECURITY.md)，不要把凭据或私人策略贴到公开 Issue。
+## License
 
-## 许可证
-
-MachinePilot 自有代码采用 **[MIT](LICENSE)**。Baton 保留 Apache-2.0，React 与图标保留各自许可和版权；详见[第三方来源与许可](THIRD_PARTY.md)。
+MachinePilot-owned code is [MIT licensed](LICENSE). Baton retains Apache-2.0; other dependencies retain their respective licenses. See [third-party notices](THIRD_PARTY.md).
