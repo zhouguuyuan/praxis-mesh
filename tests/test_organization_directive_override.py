@@ -50,7 +50,7 @@ def test_replacement_cannot_erase_an_existing_predecessor(organization):
     other = directive(service, workspace, org, role, 'Another independent constraint')
     successor = directive(service, workspace, org, role, 'Explicitly replace first')
     service.override_directive(first['id'], successor['id'])
-    with pytest.raises(ValueError, match='history|replacement'):
+    with pytest.raises(ValueError, match='historical relationships cannot be overwritten'):
         service.override_directive(other['id'], successor['id'])
     assert service.get_directive(successor['id'])['supersedes'] == first['id']
     assert service.get_directive(other['id'])['status'] == 'active'
