@@ -26,7 +26,7 @@ test('the real platform registers a directory, creates a task with acceptance go
     await page.getByRole('button',{name:'Create task',exact:true}).click();
     await expect(page.locator('.task-list')).toContainText('Inspect temporary project structure');
     await page.keyboard.press('Escape');
-    await expect(page.locator('.run-panel')).toContainText('exit code alone does not prove task success');
+    await expect(page.locator('.run-panel')).toContainText('exit code alone does not prove the task succeeded');
     await page.getByRole('button',{name:'Project intelligence',exact:true}).click();
     await page.getByRole('button',{name:'Scan project',exact:true}).click();
     await page.getByRole('button',{name:'Graph',exact:true}).click();
@@ -69,7 +69,7 @@ test('the real platform registers a directory, creates a task with acceptance go
     await expect(page.locator('.memory-record')).toContainText('queued');
     await page.getByRole('button',{name:'Explicitly run one global tick',exact:true}).click();
     await expect(page.locator('.memory-record')).toContainText('blocked');
-    await expect(page.locator('.memory-record')).toContainText('Does not grant high-risk business execution rights');
+    await expect(page.locator('.memory-record')).toContainText('This service does not authorize high-risk business execution');
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   } finally {
     await rm(root,{recursive:true,force:true});
