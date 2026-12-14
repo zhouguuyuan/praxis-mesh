@@ -38,14 +38,14 @@ def test_formal_target_rejects_dependency_outside_its_organization(scope, capsys
     platform = scope['platform']
     target, dependency = scope['target'], scope[source]
     if entry == 'sdk':
-        with pytest.raises(ValueError, match='same organization'):
+        with pytest.raises(ValueError, match='must share an organization'):
             platform.tasks.depend(target.id, dependency.id, 'Must not cross organization ownership')
     else:
         code = main(['--data-home', str(scope['home']), 'task', 'depend', target.id,
                      dependency.id, 'Must not cross organization ownership'])
         captured = capsys.readouterr()
         assert code == 2, captured.out or captured.err
-        assert 'same organization' in json.loads(captured.err)['error']['message']
+        assert 'must share an organization' in json.loads(captured.err)['error']['message']
         assert not captured.out
     assert [item['source_task_id'] for item in platform.tasks.dependencies(target.id)] == [scope['base'].id]
     assert platform.tasks.get(target.id).status == 'pending'
@@ -90,7 +90,7 @@ def test_http_creation_matches_incremental_dependency_organization_boundary(scop
             'acceptance': ['Pass'], 'dependencies': [scope['foreign'].id],
         })
         assert response.status_code == 400, response.text
-        assert 'same organization' in response.json()['detail']
+        assert 'Task dependencies must belong to the same organization' in response.json()['detail']
 
 
 @pytest.mark.parametrize('source', ['foreign', 'legacy'])
@@ -99,7 +99,7 @@ def test_adoption_cannot_import_dependencies_outside_the_selected_organization(s
     target = platform.tasks.create(scope['workspace'].id, 'Explicitly migrate legacy target', acceptance=('Pass',))
     dependency = scope[source]
     platform.tasks.depend(target.id, dependency.id, 'Preserve existing dependency records')
-    with pytest.raises(ValueError, match='same organization'):
+    with pytest.raises(ValueError, match='Migrated task dependencies must belong to the same organization'):
         scope['service'].adopt_task(target.id, scope['role'].id)
     assert platform.tasks.get(target.id).owner_role_id is None
     assert [item['source_task_id'] for item in platform.tasks.dependencies(target.id)] == [dependency.id]

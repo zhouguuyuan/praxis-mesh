@@ -48,7 +48,7 @@ def test_default_ready_tasks_can_declare_dependencies_before_claim(scope, capsys
     events = dependency_events(platform, workspace, target)
     assert len(events) == 1 and events[0]['payload'] == expected
     assert 'source-private' not in json.dumps(events)
-    with pytest.raises(ValueError, match='dependency'):
+    with pytest.raises(ValueError, match='dependencies are unmet'):
         service.claim(lease.id, lease.token, target.id)
     producer = service.claim(lease.id, lease.token, source.id)
     service.finish(producer.id, lease.token, 'done', {'Pass': 'Explicit caller acceptance in Core-only tests'})
@@ -85,7 +85,7 @@ def test_requeued_ready_task_cannot_rewrite_executed_dependency_contract(scope, 
         service.adopt_task(target.id, role.id)
     restored = service.requeue(target.id, reason='Preserve old work and recover explicitly')
     assert restored.status == 'ready'
-    with pytest.raises(ValueError, match='before execution'):
+    with pytest.raises(ValueError, match='before task execution'):
         platform.tasks.depend(target.id, source.id, 'Never retroactively change old contracts')
     assert platform.tasks.get(target.id) == restored
     assert platform.tasks.dependencies(target.id) == []
@@ -105,7 +105,7 @@ def test_ready_dependency_entry_retains_organization_boundary(scope, source_kind
         source = platform.organization.create_task(role.id, workspace.id, 'Must not cross boundaries', ('Pass',))
     else:
         source = platform.tasks.create(workspace.id, 'Task not explicitly migrated', acceptance=('Pass',))
-    with pytest.raises(ValueError, match='same organization'):
+    with pytest.raises(ValueError, match='must share an organization'):
         platform.tasks.depend(target.id, source.id, 'Ready cannot bypass organization boundaries')
     assert platform.tasks.get(target.id).status == 'ready'
     assert platform.tasks.dependencies(target.id) == []
@@ -149,7 +149,7 @@ def test_dependency_and_claim_on_independent_connections_have_one_legal_winner(s
     if results['depend'][0]:
         assert platform.tasks.get(target.id).status == 'pending'
         assert len(dependencies) == 1 and executions == []
-        assert 'dependency' in results['claim'][1]
+        assert 'dependencies are unmet' in results['claim'][1]
     else:
         assert platform.tasks.get(target.id).status == 'running'
         assert dependencies == [] and len(executions) == 1
