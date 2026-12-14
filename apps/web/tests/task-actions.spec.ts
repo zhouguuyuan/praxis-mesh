@@ -268,7 +268,7 @@ test('older Orchestra without native_tasks prompts an upgrade and does not adver
   await page.getByLabel('Select Runtime').selectOption('orchestra');
   const mode=page.getByLabel('Execution mode',{exact:true});
   await expect(mode.locator('option[value="native"]')).toHaveCount(0);
-  await expect(page.locator('.run-panel')).toContainText('Upgrade Orchestra on the Extensions page first');
+  await expect(page.locator('.run-panel')).toContainText('upgrade Orchestra on the Extensions page first');
   expect(nativeReads).toBe(0);
 });
 
@@ -286,7 +286,7 @@ test('withdrawn native capability never silently switches to managed mode',async
   supported=false;
   await page.getByRole('button',{name:'Refresh data',exact:true}).click();
   await expect(page.getByLabel('Execution mode',{exact:true})).toHaveValue('native');
-  await expect(page.locator('.run-panel')).toContainText('Never switches to managed mode automatically');
+  await expect(page.locator('.run-panel')).toContainText('it will not switch to managed mode automatically');
   await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
 });
 

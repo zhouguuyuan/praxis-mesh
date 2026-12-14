@@ -97,7 +97,7 @@ test(`Super/Sub graphical add/remove/reorder saves the candidate without claimin
   await sub.getByRole('button',{name:'Move up third',exact:true}).click();
   await sub.getByRole('button',{name:'Remove first',exact:true}).click();
   await sub.getByRole('button',{name:'Save Sub candidate',exact:true}).click();
-  await expect(sub.getByRole('alert')).toContainText('Configuration was changed by another page');
+  await expect(sub.getByRole('alert')).toContainText('The configuration was changed by another page');
   expect(writes).toHaveLength(1);
   await page.getByRole('button',{name:'Refresh configuration',exact:true}).click();
   await expect.poll(()=>revision).toBe('b'.repeat(64));
