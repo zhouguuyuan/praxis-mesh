@@ -34,7 +34,7 @@ python3 -m praxismesh --help
 python3 -m praxismesh workspace list
 ```
 
-The first command shows the CLI; the second lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](README.zh-CN.md#快速开始).
+The first command shows the CLI; the second lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](docs/usage.zh-CN.md#快速开始).
 
 ### Open the workbench
 
@@ -100,7 +100,7 @@ The package, import, and CLI are named `praxismesh`. Existing legacy data is lef
 
 ## Contribute
 
-Improve an onboarding example, add a focused runtime fixture, or share a reproducible continuity problem. Start with [Contributing](CONTRIBUTING.md) and the [community guide](docs/community.md). [Open an issue](https://github.com/zhouguuyuan/praxis-mesh/issues) with a minimal, sanitized reproduction rather than private project data or session logs.
+Improve an onboarding example, add a focused runtime fixture, or share a reproducible continuity problem. Start with [Contributing](CONTRIBUTING.md) and the [community guide](docs/community.md). [Open an issue](https://github.com/zhouguuyuan/praxis-mesh/issues/new/choose) with a minimal, sanitized reproduction rather than private project data or session logs.
 
 ## License
 

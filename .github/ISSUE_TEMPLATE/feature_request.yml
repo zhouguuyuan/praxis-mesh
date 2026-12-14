@@ -1,0 +1,25 @@
+name: Feature idea / 功能建议
+description: Describe a continuity or collaboration problem PraxisMesh could address.
+body:
+  - type: markdown
+    attributes:
+      value: "English and 简体中文 are welcome. A small, concrete example helps us discuss the organizational model without promising a release date."
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow and need / 使用场景与需求
+      description: Which responsibility, handoff, task, or knowledge connection is difficult to preserve today? Use a synthetic example.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Observable result / 可验证的结果
+      description: What would become possible, and how could someone verify it? Describe the human decision and runtime boundary where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and contribution / 现有替代与参与方式
+      description: Optional tools, workarounds, public references, or help you would like to offer. Keep private memories, source, and session transcripts out of examples.
