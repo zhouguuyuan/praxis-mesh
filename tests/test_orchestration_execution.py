@@ -122,7 +122,8 @@ def test_unknown_or_excess_budget_is_not_silently_executed(case, budget, price, 
     profile = ModelProfile("priced", "sub", pricing=None if price is None else
                            {"input_per_million":price, "output_per_million":price}, availability="available")
     features = TaskFeatures(budget_usd=budget, estimated_input_tokens=1000, estimated_output_tokens=1000)
-    with pytest.raises(ValueError, match="budget"):
+    expected = "Budget estimate unknown" if price is None or not with_profile else "capability/window/budget constraints"
+    with pytest.raises(ValueError, match=expected):
         execute_proposal(api, task.id, features, bindings={"sub":RuntimeBinding("claude-code", profile_id="priced" if with_profile else None)}, profiles=[profile])
     assert not calls and not api.tasks.runs(task.id)
 
