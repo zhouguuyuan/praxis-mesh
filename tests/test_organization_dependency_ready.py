@@ -153,4 +153,4 @@ def test_dependency_and_claim_on_independent_connections_have_one_legal_winner(s
     else:
         assert platform.tasks.get(target.id).status == 'running'
         assert dependencies == [] and len(executions) == 1
-        assert 'before execution' in results['depend'][1]
+        assert 'before task execution' in results['depend'][1]
