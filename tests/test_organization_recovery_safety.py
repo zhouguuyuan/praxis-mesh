@@ -67,7 +67,7 @@ def test_cancel_via_platform_task_entry_keeps_internal_cleanup_unknown(work):
     platform.tasks.cancel(task.id)
     assert service.get_execution(execution.id).cleanup == 'unknown'
     service.release(appointment.id, appointment.token)
-    with pytest.raises(ValueError, match='cleanup'):
+    with pytest.raises(ValueError, match='resources are not confirmed cleaned'):
         service.acquire(agent.id, role.id)
 
 
