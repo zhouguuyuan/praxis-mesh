@@ -1,19 +1,19 @@
-"""浏览器测试专有的合成原生输出程序；只读取显式 argv 数据，不访问工程或调用模型。"""
+"""Synthetic native output program dedicated to browser tests; reads only explicit argv data and does not access the project or call models."""
 import json
 import sys
 
 
-task, _ = json.JSONDecoder().raw_decode(sys.argv[1].split("任务：", 1)[1])
+task, _ = json.JSONDecoder().raw_decode(sys.argv[1].split("Task:", 1)[1])
 request = json.loads(task["context"])["request"]
 payload = request["payload"]
 if request["tier"] == "sub":
-    output = {"region_id": payload["region"]["id"], "summary": "合成测试：局部模块职责。",
+    output = {"region_id": payload["region"]["id"], "summary": "Synthetic test: local module responsibility.",
               "source_paths": [file["path"] for file in payload["files"]], "dependencies": [], "risks": []}
 else:
     modules = payload["module_summaries"]
     paths = [path for module in modules for path in module["source_paths"]]
-    output = {"summary": "合成测试：全局功能区划。", "source_paths": paths,
-              "areas": [{"name": "合成测试功能区", "responsibility": "合成测试职责，不是真实模型理解。",
+    output = {"summary": "Synthetic test: global functional regions.", "source_paths": paths,
+              "areas": [{"name": "Synthetic test functional region", "responsibility": "Synthetic test responsibility, not real model understanding.",
                          "region_ids": [module["region_id"] for module in modules],
                          "source_paths": paths, "risks": []}], "dependencies": []}
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False,

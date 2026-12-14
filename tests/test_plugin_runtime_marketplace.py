@@ -1,4 +1,4 @@
-"""市场 Runtime 是显式宿主能力，不导入包代码，不注册内置网关。"""
+"""Marketplace Runtime is an explicit host capability without package imports or built-in gateway registration."""
 import asyncio
 from pathlib import Path
 
@@ -11,10 +11,10 @@ from praxismesh.runtime import runtime_for, runtime_names
 
 def test_gateway_is_not_builtin(tmp_path):
     assert "orchestra" not in runtime_names()
-    with pytest.raises(ValueError, match="未注册"):
+    with pytest.raises(ValueError, match="not registered"):
         runtime_for("orchestra", tmp_path)
     from praxismesh.cli import parser
-    # 名称语法可解析不代表已安装或可执行；实际创建仍在上面 fail-closed。
+    # A syntactically valid name does not prove installation/executability; actual creation remains fail-closed above.
     assert parser().parse_args(["run", "task_fixture", "--runtime", "orchestra"]).runtime == "orchestra"
 
 
@@ -23,9 +23,9 @@ def test_optional_runtime_declaration_consumes_explicit_host_only(tmp_path):
     package.mkdir()
     (package / "praxismesh-plugin.toml").write_text('''schema_version = 1
 id = "example.runtime"
-name = "可选 Runtime"
+name = "Optional Runtime"
 version = "1.0.0"
-description = "显式宿主能力测试"
+description = "Explicit host capability test"
 requires_praxismesh = ">=2.0.0a1,<3"
 permissions = ["process.execute"]
 profiles = []
@@ -37,10 +37,10 @@ handler = "capability.call"
 [extensions.config]
 capability = "example.runtime"
 ''')
-    (package / "__init__.py").write_text('raise RuntimeError("不得 import 插件包")')
+    (package / "__init__.py").write_text('raise RuntimeError("Plugin packages must not be imported")')
     manager = PluginManager(tmp_path / "state")
     assert manager.install_directory(package)["enabled"] is False
-    with pytest.raises(PluginError, match="权限"):
+    with pytest.raises(PluginError, match="permissions"):
         manager.enable("example.runtime")
     manager.enable("example.runtime", granted_permissions=["process.execute"])
     with pytest.raises(PluginError, match="HostServices"):
@@ -56,7 +56,7 @@ capability = "example.runtime"
     assert calls == [{"target": "fixture"}]
     assert "orchestra" not in runtime_names()
     manager.disable("example.runtime")
-    with pytest.raises(PluginError, match="未启用"):
+    with pytest.raises(PluginError, match="Plugin is disabled"):
         asyncio.run(manager.invoke("example.runtime", "runtime", host=host))
 
 

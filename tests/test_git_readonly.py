@@ -1,4 +1,4 @@
-"""代码变更工作台的真实只读 producer；所有 Git 数据均为临时合成数据。"""
+"""Actual read-only Changes producer, with temporary synthetic Git data only."""
 import os
 import shlex
 
@@ -35,7 +35,7 @@ def test_diff_file_states_are_real(project, change):
     api, workspace, root = project
     path = "base.txt"
     if change == "added":
-        path = "成果.txt"
+        path = "artifact.txt"
         (root / path).write_text("new without final newline")
     elif change == "deleted":
         (root / path).unlink()
@@ -67,7 +67,7 @@ def test_binary_and_preview_limits_do_not_fake_complete_patch(project):
     assert output["truncated"] and output["reason"] == "output_budget"
     assert len(output["patch"].encode()) <= 64 * 1024
     (root / "base.txt").write_bytes(b"x" * (1024 * 1024 + 1))
-    with pytest.raises(GitError, match="工作文件超过"):
+    with pytest.raises(GitError, match="Working file exceeds"):
         service.diff("base.txt")
 
 
@@ -81,7 +81,7 @@ def test_status_and_diff_do_not_execute_configured_filters_or_diff_commands(proj
     git(root, "config", "diff.probe.textconv", command)
     git(root, "config", "diff.external", command)
     (root / "base.txt").write_text("raw changed\n")
-    # 正控：禁用 external diff/textconv 的原生 diff 仍会运行 clean。
+    # Positive control: native diff can still run clean despite disabled external diff/textconv.
     git(root, "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", "base.txt")
     assert marker.exists()
     marker.unlink()

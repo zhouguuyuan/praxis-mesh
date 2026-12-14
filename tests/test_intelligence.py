@@ -1,4 +1,4 @@
-"""Project Intelligence 的确定性、增量和只读边界验收。"""
+"""Project Intelligence acceptance: determinism, incremental updates and read-only boundaries."""
 import json
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ def test_initial_map_symbols_regions_entries_and_unknowns(tmp_path):
     assert result["operational"]["test_methods"][0]["executed"] is False
     assert json.loads(json.dumps(result)) == result
     md = render_markdown(result)
-    assert "unknown" in md and "src/example" in md and "未执行" in md
+    assert "unknown" in md and "src/example" in md and "not executed" in md
 
 
 def test_incremental_reuses_ast_detects_same_stat_changes_and_deletions(tmp_path):
@@ -138,7 +138,7 @@ def test_syntax_error_is_not_empty_success(tmp_path):
 
 def test_other_language_remains_unsupported_not_fake_semantics(tmp_path, monkeypatch):
     def unavailable(name):
-        raise ImportError("可选依赖未安装")
+        raise ImportError("Optional dependency is not installed")
     monkeypatch.setattr("praxismesh.intelligence_parsers._installed", unavailable)
     write(tmp_path, "src/app.ts", "export function start() { return 1; }")
     result = analyze(tmp_path)
@@ -249,7 +249,7 @@ def test_previous_schema_and_file_root_rejected(tmp_path):
     with pytest.raises(ValueError, match="schema"):
         analyze(tmp_path, {"schema": "wrong", "root": str(tmp_path)})
     file = write(tmp_path, "file.py")
-    with pytest.raises(ValueError, match="目录"):
+    with pytest.raises(ValueError, match="directory"):
         analyze(file)
     with pytest.raises(ValueError, match="schema"):
         render_markdown({})

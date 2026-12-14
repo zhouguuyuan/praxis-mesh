@@ -1,4 +1,4 @@
-"""生命周期容量判断只读取有效任职计数，不依赖完整组织投影。"""
+"""Lifecycle capacity queries valid appointments only, without full organization projections."""
 import pytest
 
 from praxismesh.sdk import Platform
@@ -13,9 +13,9 @@ def world(tmp_path):
         service = platform.organization
         service.clock = lambda: now[0]
         workspace = platform.workspaces.attach(project)
-        organization = service.create("容量查询", workspace_id=workspace.id)
-        role = service.create_role(organization.id, "目标职责", capacity=2)
-        other_role = service.create_role(organization.id, "其他职责", capacity=3)
+        organization = service.create("Capacity query", workspace_id=workspace.id)
+        role = service.create_role(organization.id, "Target responsibility", capacity=2)
+        other_role = service.create_role(organization.id, "Other responsibility", capacity=3)
         yield platform, service, now, workspace, organization, role, other_role
 
 
@@ -58,7 +58,7 @@ def test_role_full_counts_switching_and_filters_role_status_and_expiry(world):
 
     with platform.store.transaction() as db:
         db.execute("UPDATE appointments SET status='switching' WHERE id=?", (switching.id,))
-        # 合成历史边界记录仍须保留每角色 token 的唯一性。
+        # Synthetic historical boundaries still preserve per-Role token uniqueness.
         db.execute("UPDATE appointments SET role_id=?,token=?,expires_at=? WHERE id=?",
                    (role.id, switching.token + 1, now[0], expired.id))
         db.execute("UPDATE appointments SET role_id=?,token=?,status='released' WHERE id=?",
@@ -81,12 +81,12 @@ def test_failed_role_selection_does_not_snapshot_or_refresh_queue(world, monkeyp
     for _ in range(role.capacity):
         occupant = service.register(role.organization_id, workspace.id, "manual")
         service.acquire(occupant.id, role.id)
-    work = service.create_task(role.id, workspace.id, "席位满时保留未领任务", ["验收"])
+    work = service.create_task(role.id, workspace.id, "Keep unclaimed tasks when seats are full", ["acceptance"])
     newcomer = service.register(role.organization_id, workspace.id, "manual")
     changes = platform.store.connection.total_changes
 
-    monkeypatch.setattr(service, "snapshot", lambda *_args, **_kwargs: pytest.fail("不应读取完整 snapshot"))
-    monkeypatch.setattr(service, "queue", lambda *_args, **_kwargs: pytest.fail("不应刷新角色队列"))
+    monkeypatch.setattr(service, "snapshot", lambda *_args, **_kwargs: pytest.fail("Must not read full snapshot"))
+    monkeypatch.setattr(service, "queue", lambda *_args, **_kwargs: pytest.fail("Must not refresh Role queue"))
 
     result = lifecycle._select(newcomer, [(role, {"id": work.id})],
                                human_role_id=role.id if explicit_role else None)

@@ -1,4 +1,4 @@
-"""本地能力发现仅投影 metadata；不执行或回传 Hook 命令。"""
+"""Local discovery exposes metadata only, without executing or returning Hook commands."""
 import json
 import os
 
@@ -23,7 +23,7 @@ def skill(root, client, name, content):
 def test_user_project_clients_and_frontmatter(tmp_path):
     home, project = tmp_path / "home", tmp_path / "project"
     skill(home, ".claude", "find-skills", "---\nname: find-skills\ndescription: >\n  Discover skills\n  for tasks\n---\nNever expose this body")
-    skill(project, ".agents", "local", "---\nname: 'local-name'\ndescription: \"项目测试技能\"\n---\n")
+    skill(project, ".agents", "local", "---\nname: 'local-name'\ndescription: \"Project test skill\"\n---\n")
     value = capabilities.discover(user_home=home, project_root=project)
     assert [(s["name"], s["client"], s["scope"]) for s in value["skills"]] == [
         ("find-skills", "claude-code", "user"), ("local-name", "codex", "project")]
@@ -41,7 +41,7 @@ def test_symlink_skill_and_empty_home_have_no_side_effects(tmp_path):
     link = home / ".claude/skills/portable"
     link.parent.mkdir(parents=True)
     link.symlink_to(source.parent, target_is_directory=True)
-    (link.parent / "AGENTS.md").write_text("目录说明不是技能")
+    (link.parent / "AGENTS.md").write_text("Directory notes are not a skill")
     value = capabilities.discover(user_home=home)
     assert value["skills"][0]["description"] == "linked"
     assert not value["warnings"]
@@ -56,7 +56,7 @@ def test_settings_and_enabled_plugin_hooks_redact_secrets(tmp_path):
     plugin = tmp_path / "vendor"
     bundled = plugin / "skills/native-skill/SKILL.md"
     bundled.parent.mkdir(parents=True)
-    bundled.write_text("---\nname: native-skill\ndescription: 插件原生技能\n---\n")
+    bundled.write_text("---\nname: native-skill\ndescription: Native plugin skill\n---\n")
     save(plugin / "hooks/hooks.json", {"hooks": {"SessionStart": [{"hooks": [{"type": "prompt", "prompt": secret}]}]}})
     save(tmp_path / ".claude/plugins/installed_plugins.json", {"plugins": {
         "omc@test": [{"scope": "user", "installPath": str(plugin)}],
@@ -98,7 +98,7 @@ def test_directory_limit_is_reported(tmp_path, monkeypatch):
         skill(tmp_path, ".claude", str(i), "---\ndescription: test\n---\n")
     value = capabilities.discover(user_home=tmp_path)
     assert len(value["skills"]) == 2
-    assert any("扫描上限" in warning for warning in value["warnings"])
+    assert any("scan limit" in warning for warning in value["warnings"])
 
 
 def test_symlink_settings_are_not_read(tmp_path):
@@ -107,11 +107,11 @@ def test_symlink_settings_are_not_read(tmp_path):
     directory.mkdir()
     (directory / "settings.json").symlink_to(source)
     value = capabilities.discover(user_home=tmp_path)
-    assert not value["hooks"] and any("符号链接" in warning for warning in value["warnings"])
+    assert not value["hooks"] and any("Symbolic-link" in warning for warning in value["warnings"])
 
 
 def test_missing_project_is_actionable(tmp_path):
-    with pytest.raises(ValueError, match="不存在"):
+    with pytest.raises(ValueError, match="does not exist"):
         capabilities.discover(user_home=tmp_path, project_root=tmp_path / "missing")
 
 

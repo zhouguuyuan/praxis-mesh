@@ -1,4 +1,4 @@
-"""只读目标目录绑定插件自有实例，不泄露配置，不宣称模型验收。"""
+"""Read-only target catalog binds plugin-owned instances without exposing configuration or claiming model acceptance."""
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -137,8 +137,8 @@ def test_run_parameters_reach_actual_child_process(tmp_path, explicit):
         with TestClient(create_app(tmp_path/'state',token='synthetic-only'),base_url='http://127.0.0.1:8766',
                         headers={'Authorization':'Bearer synthetic-only'}) as client:
             workspace=client.post('/api/workspaces',json={'path':str(project)}).json()
-            task=client.post('/api/tasks',json={'workspace_id':workspace['id'],'goal':'参数传递',
-                                              'acceptance':['调用方检查参数文件']}).json()
+            task=client.post('/api/tasks',json={'workspace_id':workspace['id'],'goal':'Argument forwarding',
+                                              'acceptance':['Caller checks the argument file']}).json()
             body={'runtime':'parameter-fixture'}
             if explicit:body.update(model='selected-target-id',timeout=23)
             result=client.post(f"/api/tasks/{task['id']}/runs",json=body)

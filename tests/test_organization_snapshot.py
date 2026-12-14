@@ -1,4 +1,4 @@
-"""组织快照是同一 SQLite 读视图，不是隐式依赖刷新或写事务。"""
+"""Organization snapshots share SQLite read views, not implicit dependency refresh/write transactions."""
 import json
 import subprocess
 import sys
@@ -16,14 +16,14 @@ def scope(tmp_path):
     with Platform(tmp_path / "data") as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        organization = service.create("读取之前", workspace_id=workspace.id)
-        role = service.create_role(organization.id, "工程", purpose="读取之前的职责")
-        source = service.create_task(role.id, workspace.id, "先交付", ["验收"])
-        waiting = service.create_task(role.id, workspace.id, "等待队列刷新", ["验收"], dependencies=[source.id])
+        organization = service.create("Before reading", workspace_id=workspace.id)
+        role = service.create_role(organization.id, "Project", purpose="Role before reading")
+        source = service.create_task(role.id, workspace.id, "Deliver first", ["acceptance"])
+        waiting = service.create_task(role.id, workspace.id, "Wait for queue refresh", ["acceptance"], dependencies=[source.id])
         agent = service.register(organization.id, workspace.id, "manual")
         lease = service.acquire(agent.id, role.id)
         execution = service.claim(lease.id, lease.token, source.id)
-        service.finish(execution.id, lease.token, "done", {"验收": "本地测试的实际调用方声明"})
+        service.finish(execution.id, lease.token, "done", {"acceptance": "Actual caller attestation in local tests"})
         assert platform.tasks.get(waiting.id).status == "pending"
         yield platform, service, organization, role, waiting
 
@@ -44,7 +44,7 @@ def test_snapshot_does_not_refresh_tasks_or_open_a_write_transaction(scope):
     assert not any(statement.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE", "BEGIN IMMEDIATE"))
                    for statement in statements)
     assert set(snapshot) == {"organization", "roles", "agents", "appointments", "tasks", "messages", "memories", "directives"}
-    # 消费队列才推进已满足依赖的任务，读取快照不代替该明确入口。
+    # Consumer queues advance satisfied dependencies; reading snapshots never substitutes that explicit step.
     assert next(task for task in service.queue(waiting.owner_role_id) if task["id"] == waiting.id)["status"] == "ready"
 
 
@@ -83,8 +83,8 @@ def test_snapshot_keeps_one_committed_view_while_wal_writer_commits(scope, monke
 
         def commit_between_reads(org_id):
             with writer.transaction() as db:
-                db.execute("UPDATE organizations SET name=? WHERE id=?", ("读取期间的新名称", organization.id))
-                db.execute("UPDATE roles SET purpose=? WHERE id=?", ("读取期间的新职责", role.id))
+                db.execute("UPDATE organizations SET name=? WHERE id=?", ("New name during read", organization.id))
+                db.execute("UPDATE roles SET purpose=? WHERE id=?", ("New Role during read", role.id))
                 Store.emit(db, "snapshot.fixture_changed", payload={"organization_id": organization.id})
             return read_roles(org_id)
 
@@ -92,9 +92,9 @@ def test_snapshot_keeps_one_committed_view_while_wal_writer_commits(scope, monke
         snapshot = service.snapshot(organization.id)
     assert snapshot["organization"]["name"] == organization.name
     assert snapshot["roles"][0]["purpose"] == role.purpose
-    # 写入确实在独立连接提交；快照结束后才能在本连接读到新版本。
-    assert service.get(organization.id).name == "读取期间的新名称"
-    assert service.get_role(role.id).purpose == "读取期间的新职责"
+    # Independent connection actually committed; this connection sees it only after snapshot ends.
+    assert service.get(organization.id).name == "New name during read"
+    assert service.get_role(role.id).purpose == "New Role during read"
     assert not platform.store.connection.in_transaction
 
 
@@ -102,19 +102,19 @@ def test_snapshot_can_read_while_another_connection_holds_the_writer(scope):
     platform, service, organization, _, _ = scope
     platform.store.connection.execute("PRAGMA busy_timeout=200")
     with Store(platform.store.home) as writer, writer.transaction() as db:
-        db.execute("UPDATE organizations SET name=? WHERE id=?", ("尚未提交", organization.id))
+        db.execute("UPDATE organizations SET name=? WHERE id=?", ("Not yet committed", organization.id))
         snapshot = service.snapshot(organization.id)
         assert snapshot["organization"]["name"] == organization.name
         assert writer.connection.in_transaction
-    assert service.get(organization.id).name == "尚未提交"
+    assert service.get(organization.id).name == "Not yet committed"
 
 
 def test_snapshot_joins_existing_transaction_without_committing_it(scope):
     platform, service, organization, _, waiting = scope
     with pytest.raises(RuntimeError, match="owner rollback"), platform.store.transaction() as db:
-        db.execute("UPDATE organizations SET name=? WHERE id=?", ("未提交的调用方状态", organization.id))
+        db.execute("UPDATE organizations SET name=? WHERE id=?", ("Uncommitted caller state", organization.id))
         snapshot = service.snapshot(organization.id)
-        assert snapshot["organization"]["name"] == "未提交的调用方状态"
+        assert snapshot["organization"]["name"] == "Uncommitted caller state"
         assert next(task for task in snapshot["tasks"] if task["id"] == waiting.id)["status"] == "pending"
         assert platform.store.connection.in_transaction
         Store.emit(db, "snapshot.must_rollback", workspace_id="fixture")

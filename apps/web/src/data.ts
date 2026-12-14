@@ -64,24 +64,24 @@ export function semanticRegions(map: ProjectMap): Region[] {
       file_ids: [...new Set(physical.flatMap(region => region.file_ids))],
       dependencies: [...new Set(dependencies)],
       entries: physical.flatMap(region => region.entries), tests: physical.flatMap(region => region.tests),
-      risk_assessment: area.risks?.length ? `模型推断，未验证：${area.risks.map(risk => risk.description).join('；')}` : 'unknown'};
+      risk_assessment: area.risks?.length ? `Model-inferred, unverified: ${area.risks.map(risk => risk.description).join('; ')}` : 'unknown'};
   });
 }
 
 const labels: Record<string, string> = {
-  queued: '排队', pending: '待执行', running: '运行中', succeeded: '已完成', awaiting_acceptance: '等待目标验收',
-  failed: '失败', blocked: '受阻', cancelled: '已取消', active: '活跃',
-  idle: '空闲', archived: '已归档', recycled: '已回收', temporary: '临时', ephemeral: '临时', persistent: '持久',
-  external: '外部', unknown: '未知', thinking: '推理中', executing: '执行中',
-  monitoring: '监控中', waiting: '等待', needs_input: '需要输入', completed: '已结束',
-  complete: '完整', partial: '部分完成', analyzed: '已分析', done: '已验收',
-  available: '可使用', unavailable: '未就绪', error: '出错', interrupted: '已中断',
-  observed: '已识别', unsupported: '文件已收录', model_inferred: 'AI 分析',
-  metadata_only: '已收录文件清单', file_too_large: '文件过大，未解析', budget_exhausted: '达到扫描上限',
-  changed_during_scan: '扫描时文件有变化', parse_error: '解析失败', binary: '二进制文件',
+  queued: 'Queued', pending: 'Pending execution', running: 'Running', succeeded: 'Completed', awaiting_acceptance: 'Awaiting goal acceptance',
+  failed: 'Failed', blocked: 'Blocked', cancelled: 'Cancelled', active: 'Active',
+  idle: 'Idle', archived: 'Archived', recycled: 'Reclaimed', temporary: 'Temporary', ephemeral: 'Temporary', persistent: 'Persistent',
+  external: 'External', unknown: 'Unknown', thinking: 'Reasoning', executing: 'Running',
+  monitoring: 'Monitoring', waiting: 'Waiting', needs_input: 'Input required', completed: 'Ended',
+  complete: 'Complete', partial: 'Partially complete', analyzed: 'Analyzed', done: 'Accepted',
+  available: 'Available', unavailable: 'Not ready', error: 'Error', interrupted: 'Interrupted',
+  observed: 'Identified', unsupported: 'File indexed', model_inferred: 'AI analysis',
+  metadata_only: 'Indexed file inventory', file_too_large: 'File too large to parse', budget_exhausted: 'Scan limit reached',
+  changed_during_scan: 'File changed during scan', parse_error: 'Parse failed', binary: 'Binary file',
 };
 export function statusLabel(value?: string): string {
-  if (!value) return '未知';
+  if (!value) return 'Unknown';
   return labels[value.toLowerCase()] ?? value;
 }
 export function statusTone(value?: string): string {
@@ -97,7 +97,7 @@ export function collection<T>(value: unknown, key: string): T[] {
     const found = (value as Record<string, unknown>)[key];
     if (Array.isArray(found)) return found as T[];
   }
-  throw new Error(`服务响应缺少 ${key} 列表；请检查前后端版本`);
+  throw new Error(`Service response lacks ${key} list; check frontend and backend versions`);
 }
 export function mergeEvents(existing: ActivityEvent[], incoming: ActivityEvent[],
                             workspaceId: string, taskId?: string): ActivityEvent[] {
@@ -107,7 +107,7 @@ export function mergeEvents(existing: ActivityEvent[], incoming: ActivityEvent[]
     .sort((a, b) => a.seq - b.seq).slice(-500);
 }
 export function reportedCost(events: ActivityEvent[]): number | null {
-  // 只消费明确的每次 Run 累计费用；不猜测 token 单价或把未知费用填成零。
+  // Consume only explicit per-Run cumulative cost; never guess token prices or fill unknown cost with zero.
   const totals = new Map<string, number>();
   for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
     const value = event.payload?.total_cost_usd;
@@ -117,8 +117,8 @@ export function reportedCost(events: ActivityEvent[]): number | null {
   return totals.size ? [...totals.values()].reduce((sum, value) => sum + value, 0) : null;
 }
 export function formatTime(timestamp?: number): string {
-  if (!timestamp || !Number.isFinite(timestamp)) return '时间未知';
-  return new Date(timestamp * 1000).toLocaleString('zh-CN', { hour12: false });
+  if (!timestamp || !Number.isFinite(timestamp)) return 'Time unknown';
+  return new Date(timestamp * 1000).toLocaleString('en-US', { hour12: false });
 }
 export function eventText(event: ActivityEvent): string {
   const payload = event.payload ?? {};
@@ -126,20 +126,20 @@ export function eventText(event: ActivityEvent): string {
   if (typeof payload.message === 'string') return payload.message;
   if (event.kind === 'project_map.updated') {
     const changes = payload.incremental as {added?:unknown[];changed?:unknown[];deleted?:unknown[]}|undefined;
-    return `项目结构已更新${payload.status==='partial'?'（部分文件尚未扫描）':''}：新增 ${changes?.added?.length??0}，变化 ${changes?.changed?.length??0}，移除 ${changes?.deleted?.length??0}。`;
+    return `Project structure updated${payload.status==='partial'?' (some files have not been scanned)':''}: added ${changes?.added?.length??0}, changed ${changes?.changed?.length??0}, removed ${changes?.deleted?.length??0}. `;
   }
-  if (event.kind === 'workspace.attached') return '项目已接入本机工作台。';
-  if (event.kind.startsWith('task.')) return typeof payload.goal==='string'?payload.goal:'任务记录已更新。';
-  if (event.kind.startsWith('run.')) return typeof payload.status==='string'?`执行状态：${statusLabel(payload.status)}`:'执行记录已更新。';
-  return Object.keys(payload).length ? '记录已更新，展开查看原始数据。' : '已记录。';
+  if (event.kind === 'workspace.attached') return 'Project connected to the local workbench.';
+  if (event.kind.startsWith('task.')) return typeof payload.goal==='string'?payload.goal:'Task record updated.';
+  if (event.kind.startsWith('run.')) return typeof payload.status==='string'?`Execution status: ${statusLabel(payload.status)}`:'Run record updated.';
+  return Object.keys(payload).length ? 'Record updated; expand to view raw data.' : 'Recorded.';
 }
 
 export function eventLabel(kind:string):string {
-  if(kind==='project_map.updated')return '项目识别';
-  if(kind.startsWith('workspace.'))return '项目';
-  if(kind.startsWith('task.'))return '任务';
-  if(kind.startsWith('run.'))return '执行';
-  if(kind.startsWith('memory.'))return '记忆';
-  if(kind.startsWith('organization.'))return '协作';
-  return '活动';
+  if(kind==='project_map.updated')return 'Project scan';
+  if(kind.startsWith('workspace.'))return 'Project';
+  if(kind.startsWith('task.'))return 'Tasks';
+  if(kind.startsWith('run.'))return 'Execution';
+  if(kind.startsWith('memory.'))return 'Memory';
+  if(kind.startsWith('organization.'))return 'Collaboration';
+  return 'Activity';
 }

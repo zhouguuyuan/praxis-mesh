@@ -1,4 +1,4 @@
-"""官方 MCP 协议内存／stdio 测试；只执行合成 Runtime，不调用模型。"""
+"""Official MCP memory/stdio protocol checks using synthetic Runtimes, never models."""
 import asyncio
 from contextlib import nullcontext
 from dataclasses import asdict
@@ -105,7 +105,7 @@ def test_memory_vector_uses_host_platform_index_without_exposing_private_scopes(
                     calls.append(query)
                     if mode == "degraded":
                         raise RuntimeError("synthetic vector failure")
-                    # 故意返回其他作用域候选；真实 ContextEngine 必须再次过滤。
+                    # Deliberately return out-of-scope candidates; actual ContextEngine must filter again.
                     return [row[0] for row in store.connection.execute("SELECT id FROM contexts")]
             return Search()
         def close(self):
@@ -130,7 +130,7 @@ def test_memory_vector_uses_host_platform_index_without_exposing_private_scopes(
             assert set(schema["properties"]) == {"query", "limit"}
             assert not {"memory_write", "task_run"} & {tool.name for tool in tools}
     asyncio.run(check())
-    assert bool(calls) is (mode != "default") and not index.closed  # 借用资源由宿主关闭。
+    assert bool(calls) is (mode != "default") and not index.closed  # The host closes borrowed resources.
 
 
 def test_host_vector_index_also_reaches_actual_adaptive_runtime_thread(tmp_path):
@@ -183,11 +183,11 @@ def test_workspace_only_server_has_no_task_or_run_tools(scoped):
 
 
 def test_invalid_scope_and_execution_settings_are_rejected(scoped):
-    with pytest.raises(PermissionError, match="不属于"):
+    with pytest.raises(PermissionError, match="does not belong"):
         create_server(scoped["home"], workspace_id=scoped["other_workspace"].id, task_id=scoped["task"].id)
-    with pytest.raises(ValueError, match="选择 Task"):
+    with pytest.raises(ValueError, match="explicit Task"):
         create_server(scoped["home"], workspace_id=scoped["workspace"].id, enable_execution=True)
-    with pytest.raises(ValueError, match="明确 bool"):
+    with pytest.raises(ValueError, match="explicit bool"):
         create_server(scoped["home"], workspace_id=scoped["workspace"].id, enable_execution="false")
 
 
@@ -255,7 +255,7 @@ def test_read_and_explicit_cancel_remain_available_during_execution(tmp_path, to
                 await asyncio.sleep(0.03)
             assert run_id is not None
             duplicate = await session.call_tool(tool_name, arguments)
-            assert duplicate.isError  # 并发重复执行不能排队到本次结束之后再启动。
+            assert duplicate.isError  # Concurrent duplicates must not queue and start after this execution.
             cancelled = await session.call_tool("run_cancel", {"run_id":run_id})
             assert not cancelled.isError and cancelled.structuredContent["result"] is True
             result = await asyncio.wait_for(running, timeout=5)
@@ -292,7 +292,7 @@ def test_real_stdio_session_uses_official_protocol_and_same_state(scoped, tmp_pa
 
 def test_missing_optional_sdk_is_actionable_and_not_auto_installed(scoped, monkeypatch):
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", None)
-    with pytest.raises(RuntimeError, match="官方可选依赖"):
+    with pytest.raises(RuntimeError, match="optional official"):
         create_server(scoped["home"], workspace_id=scoped["workspace"].id)
 
 
@@ -317,7 +317,7 @@ def test_adaptive_registration_requires_both_host_switch_and_bindings(scoped, ex
 
 def test_route_preview_is_readonly_even_when_task_has_run(scoped):
     def forbidden_factory(*args, **kwargs):
-        pytest.fail("建议不能初始化 Runtime")
+        pytest.fail("Recommendations must not initialize a Runtime")
     server = create_server(scoped["home"], workspace_id=scoped["workspace"].id,
                            task_id=scoped["task"].id, runtime_factory=forbidden_factory,
                            routing_profiles=[ModelProfile("public-sub", "sub", availability="available")])
@@ -356,7 +356,7 @@ def test_adaptive_dispatch_consumes_host_snapshot_once_and_persists_real_run(tmp
     bindings.clear()
     async def check():
         async with create_connected_server_and_client_session(server) as session:
-            # 同服务并发重复请求只有第一次能看到尚无 Run 的 Task。
+            # Only the first concurrent request in this service sees a Task without a Run.
             results = await asyncio.gather(*(
                 session.call_tool("task_run_adaptive", {"features": {"complexity": complexity}})
                 for _ in range(2)
@@ -385,7 +385,7 @@ def test_persisted_run_facts_cannot_be_removed_by_model_features(tmp_path, statu
         run = api.tasks.create_run(task.id, "previous-native")
         api.tasks.finish_run(run.id, status, {"native_started": started, "error": {"code": "permission_required"}})
     def forbidden_factory(*args, **kwargs):
-        pytest.fail("既有 Run 不得通过 MCP 自适应入口跨通道重放")
+        pytest.fail("Existing Runs must not be replayed across channels through adaptive MCP")
     server = create_server(home, workspace_id=workspace.id, task_id=task.id,
                            enable_execution=True, runtime_factory=forbidden_factory,
                            routing_bindings={"super": RuntimeBinding("different-channel")})
@@ -408,7 +408,7 @@ def test_persisted_run_facts_cannot_be_removed_by_model_features(tmp_path, statu
 def test_model_features_cannot_override_host_controls(tmp_path, extra):
     home, _, workspace, task = execution_scope(tmp_path)
     def forbidden_factory(*args, **kwargs):
-        pytest.fail("无效模型需求不能执行")
+        pytest.fail("Invalid model requirements must not execute")
     server = create_server(home, workspace_id=workspace.id, task_id=task.id,
                            enable_execution=True, runtime_factory=forbidden_factory,
                            routing_bindings={"sub": RuntimeBinding("host-target")})
@@ -461,7 +461,7 @@ def test_adaptive_real_stdio_loads_host_json_and_executes_synthetic_native(tmp_p
 def test_two_servers_delayed_factory_reproduces_old_race_and_task_lock_prevents_it(tmp_path, monkeypatch, guarded):
     home, _, workspace, task = execution_scope(tmp_path)
     if not guarded:
-        # 受控移除新增跨实例保护，保留真实 Core 和每个 server 原有本地锁，复现旧竞态。
+        # Remove only the new cross-instance guard; retain real Core/local locks to reproduce the old race.
         monkeypatch.setattr(mcp_module, "_task_execution_lock", lambda *args: nullcontext())
     entered, release = threading.Event(), threading.Event()
     calls = []
@@ -474,9 +474,9 @@ def test_two_servers_delayed_factory_reproduces_old_race_and_task_lock_prevents_
     def factory_a(name, home, **options):
         return Synthetic(home, executable=sys.executable)
     def factory_b(name, home, **options):
-        entered.set()  # fresh 检查之后、Core create_run 之前。
+        entered.set()  # After freshness check, before Core create_run.
         if not release.wait(5):
-            raise RuntimeError("测试 barrier 未及时释放")
+            raise RuntimeError("Test barrier was not released before the deadline")
         return factory_a(name, home, **options)
     options = dict(workspace_id=workspace.id, task_id=task.id, enable_execution=True,
                    routing_bindings={"sub": RuntimeBinding("claude-code", options={"timeout": 5})})
@@ -490,15 +490,15 @@ def test_two_servers_delayed_factory_reproduces_old_race_and_task_lock_prevents_
                     assert await asyncio.to_thread(entered.wait, 3)
                     result_a = await a.call_tool("task_run_adaptive", {"features": {}})
                     if not guarded:
-                        assert not result_a.isError  # A 已结束，Task 进入 awaiting_acceptance。
+                        assert not result_a.isError  # A finished; Task is awaiting_acceptance.
                     else:
-                        assert result_a.isError and not calls  # 立即拒绝，不等 B。
+                        assert result_a.isError and not calls  # Reject immediately without waiting for B.
                 finally:
                     release.set()
                 result_b = await asyncio.wait_for(pending, 5)
                 assert not result_b.isError
                 retry = await a.call_tool("task_run_adaptive", {"features": {"complexity": "high"}})
-                assert retry.isError  # 解锁后仍须读 Core 的既有 Run，不能换 tier 重放。
+                assert retry.isError  # After unlock, reread existing Core Runs rather than replaying with another tier.
     asyncio.run(check())
     with Platform(home) as api:
         runs = api.tasks.runs(task.id)
@@ -551,7 +551,7 @@ server.run(transport="stdio")
                     result_a = await a.call_tool("task_run_adaptive", {"features": {}})
                     assert result_a.isError and not native_calls.exists()
                     listed = await a.call_tool("runs_list", {})
-                    assert not listed.isError  # 执行锁不阻塞另一服务的构造或读取。
+                    assert not listed.isError  # Execution locks do not block other services’ construction or reads.
                 finally:
                     release.write_text("release")
                 result_b = await asyncio.wait_for(pending, 5)

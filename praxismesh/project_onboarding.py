@@ -1,4 +1,4 @@
-"""为已登记的持久工作空间准备本地使用说明。"""
+"""Prepare local usage notes for a registered persistent workspace."""
 from __future__ import annotations
 
 import fcntl
@@ -13,29 +13,29 @@ SCHEMA = "praxismesh.project-onboarding/1"
 TASK_MARKER = SCHEMA
 _MAX_BYTES = 2 * 1024 * 1024
 
-_GUIDE = """# PraxisMesh 本地项目使用指南
+_GUIDE = """# PraxisMesh local project guide
 
-## 这是什么
+## Overview
 
-PraxisMesh 是连接多个项目的全局本地平台。它不移动项目源码；项目仍在当前目录中。默认平台状态位于 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，也可以用 `PRAXISMESH_DATA_HOME` 指定。平台状态目录与项目源码分开；不要把凭据、会话或平台私有状态提交到项目。
+PraxisMesh is a global local-first platform connecting multiple projects. Project source stays in its current directory. Platform state defaults to `$XDG_DATA_HOME/praxismesh` or `~/.local/share/praxismesh`, or an explicit `PRAXISMESH_DATA_HOME`. Keep platform state separate from source; never commit credentials, sessions or private platform state into the project.
 
-普通项目使用不需要额外治理、地图或审查。工作空间登记只让平台发现项目，不代表业务授权；原生 Agent 权限、费用、账号条款和上线授权仍由调用者明确提供。
+Ordinary project work needs no extra governance, map or review. Workspace registration enables discovery, not business authorization; callers still explicitly supply native Agent permissions, spending approval, account terms and deployment authorization.
 
-## 先查看
+## Inspect first
 
 ```bash
 praxismesh open
 praxismesh runtimes
 praxismesh workspace list
-praxismesh map show WORKSPACE_ID  # 可选；地图不是普通任务的执行门禁
+praxismesh map show WORKSPACE_ID  # Optional; maps are not execution gates for ordinary work
 praxismesh task --help
 ```
 
-`open` 通过本机私有凭据打开已登录工作台；它不会把长期凭据写入 URL。`runtimes` 只显示可发现的执行资源，不会替你选择或授权资源。
+`open` opens an authenticated workbench through private local credentials without putting long-lived credentials in URLs. `runtimes` lists discoverable execution resources without selecting or authorizing them for you.
 
-## 推荐的 SDK 用法
+## Recommended SDK usage
 
-优先在项目目录中用 SDK 接入已登记的持久工作空间，并让 SDK 返回对象，避免手抄 ID：
+Use the SDK from the project directory to connect the registered persistent workspace and consume returned objects instead of copying IDs manually:
 
 ```python
 from pathlib import Path
@@ -45,18 +45,18 @@ with Platform() as platform:
     workspace = platform.workspaces.attach(Path.cwd(), kind="persistent")
     task = platform.create_task(
         workspace.id,
-        "填写明确的项目目标",
-        context="填写必要的项目上下文",
-        constraints=("保留已有未提交修改",),
-        acceptance=("填写可验证的验收条件",),
+        "Enter an explicit project goal",
+        context="Enter necessary project context",
+        constraints=("Preserve existing uncommitted changes",),
+        acceptance=("Enter verifiable acceptance criteria",),
     )
-    # 只有获得明确的 Runtime、原生权限和资源授权后才执行：
-    # run = platform.run(task.id, runtime="已明确选择的 runtime")
+    # Execute only after explicit Runtime, native-permission and resource authorization:
+    # run = platform.run(task.id, runtime="explicitly-selected-runtime")
 ```
 
-平台中的 **Task** 是目标、约束和验收条件；**Run** 是某次明确 Runtime 执行及其原生收据。Run 成功不等于用户验收，任务仍须由调用者依据真实证据完成验收。退出码、非空正文或模型结束本身都不是业务完成证明。
+A platform Task records a goal, constraints and acceptance criteria; a Run records one explicit Runtime execution and native receipt. Run success is not user acceptance: callers still check actual evidence against the goal. Exit codes, nonempty text and model completion alone never prove business completion.
 
-真实执行必须显式选择并授权 `runtime`；不要静默切换模型、账号或付费回退。项目说明和本指南是参考资料，不是权限批准、业务授权或 OS sandbox；平台的工作空间边界不能替代操作系统隔离。
+Real execution requires explicit selection and authorization of `runtime`; never switch models/accounts or enable paid fallback silently. Project notes and this guide are reference material, not permission grants, business authorization or OS sandboxes. Workspace boundaries do not replace operating-system isolation.
 """
 _GUIDE_BYTES = _GUIDE.encode("utf-8")
 
@@ -68,7 +68,7 @@ _AGENTS_BLOCK = (
 
 
 class ProjectOnboardingError(ValueError):
-    """项目说明目标不满足安全文件约束。"""
+    """Project explanation target violates safe-file constraints."""
 
 
 def _error(message: str) -> ProjectOnboardingError:
@@ -78,18 +78,18 @@ def _error(message: str) -> ProjectOnboardingError:
 def _validate_options(*, workspace_id: str, apply: bool, agent_task: bool, runtime: str | None,
                       model: str | None, timeout: Any) -> None:
     if not isinstance(workspace_id, str) or not workspace_id.strip():
-        raise _error("workspace_id 必须是非空文本")
+        raise _error("workspace_id must be nonempty text")
     if type(apply) is not bool or type(agent_task) is not bool:
-        raise _error("apply 与 agent_task 必须是明确 bool")
+        raise _error("apply and agent_task must be explicit bool values")
     if not apply and (agent_task or runtime is not None or model is not None):
-        raise _error("runtime、agent_task 和 model 只能在 apply=True 时使用")
+        raise _error("runtime, agent_task and model require apply=True")
     if model is not None and runtime is None:
-        raise _error("model 需要同时指定 runtime")
+        raise _error("model also requires runtime")
     for name, value in (("runtime", runtime), ("model", model)):
         if value is not None and (not isinstance(value, str) or not value.strip()):
-            raise _error(f"{name} 必须是非空文本")
+            raise _error(f"{name} must be nonempty text")
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
-        raise _error("timeout 必须是正有限数")
+        raise _error("timeout must be finite and positive")
 
 
 def _lstat(path: Path):
@@ -98,28 +98,28 @@ def _lstat(path: Path):
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise _error(f"无法检查目标 {path}: {exc}") from exc
+        raise _error(f"Cannot inspect target {path}: {exc}") from exc
 
 
 def _check_ancestors(root: Path, target: Path) -> None:
-    """不解析路径，逐个检查 root 到 target 的现有目录组件。"""
+    """Check existing directory components from root to target individually without resolving paths."""
     try:
         relative = target.relative_to(root)
     except ValueError as exc:
-        raise _error("目标文件必须位于工作空间 root 内") from exc
+        raise _error("Target file must stay within workspace root") from exc
     current = root
     root_info = _lstat(root)
     if root_info is None or stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
-        raise _error("工作空间 root 必须是非符号链接普通目录")
+        raise _error("Workspace root must be a regular non-symlink directory")
     for part in relative.parts[:-1]:
         current /= part
         info = _lstat(current)
         if info is None:
             continue
         if stat.S_ISLNK(info.st_mode):
-            raise _error(f"目标祖先不能是符号链接: {current}")
+            raise _error(f"Target ancestor must not be a symbolic link: {current}")
         if not stat.S_ISDIR(info.st_mode):
-            raise _error(f"目标祖先必须是目录: {current}")
+            raise _error(f"Target ancestor must be a directory: {current}")
 
 
 def _read_regular(path: Path, *, label: str) -> bytes | None:
@@ -127,22 +127,22 @@ def _read_regular(path: Path, *, label: str) -> bytes | None:
     if info is None:
         return None
     if stat.S_ISLNK(info.st_mode):
-        raise _error(f"{label} 不能是符号链接: {path}")
+        raise _error(f"{label} must not be a symbolic link: {path}")
     if not stat.S_ISREG(info.st_mode):
-        raise _error(f"{label} 必须是普通文件: {path}")
+        raise _error(f"{label} must be a regular file: {path}")
     if info.st_size > _MAX_BYTES:
-        raise _error(f"{label} 超过 {_MAX_BYTES} 字节上限: {path}")
+        raise _error(f"{label} exceeds {_MAX_BYTES} byte limit: {path}")
     flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
-        raise _error(f"{label} 不可读: {path}: {exc}") from exc
+        raise _error(f"{label} unreadable: {path}: {exc}") from exc
     try:
         current = os.fstat(fd)
         if stat.S_ISLNK(current.st_mode) or not stat.S_ISREG(current.st_mode):
-            raise _error(f"{label} 必须是稳定的普通文件: {path}")
+            raise _error(f"{label} must be a stable regular file: {path}")
         if current.st_size > _MAX_BYTES:
-            raise _error(f"{label} 超过 {_MAX_BYTES} 字节上限: {path}")
+            raise _error(f"{label} exceeds {_MAX_BYTES} byte limit: {path}")
         chunks: list[bytes] = []
         remaining = _MAX_BYTES + 1
         while remaining:
@@ -153,15 +153,15 @@ def _read_regular(path: Path, *, label: str) -> bytes | None:
             remaining -= len(chunk)
         content = b"".join(chunks)
         if len(content) > _MAX_BYTES:
-            raise _error(f"{label} 超过 {_MAX_BYTES} 字节上限: {path}")
+            raise _error(f"{label} exceeds {_MAX_BYTES} byte limit: {path}")
     except OSError as exc:
-        raise _error(f"{label} 不可读: {path}: {exc}") from exc
+        raise _error(f"{label} unreadable: {path}: {exc}") from exc
     finally:
         os.close(fd)
     try:
         content.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise _error(f"{label} 必须是 UTF-8 文本: {path}") from exc
+        raise _error(f"{label} must be UTF-8 text: {path}") from exc
     return content
 
 
@@ -178,10 +178,10 @@ def _preflight(root: Path) -> dict[str, bytes | None]:
     paths = _paths(root)
     for path in paths.values():
         _check_ancestors(root, path)
-    # docs 若已存在只能是目录；缺失时 apply 阶段才创建。
+    # Existing docs must be a directory; create missing docs only during apply.
     docs_info = _lstat(root / "docs")
     if docs_info is not None and (stat.S_ISLNK(docs_info.st_mode) or not stat.S_ISDIR(docs_info.st_mode)):
-        raise _error(f"docs 必须是非符号链接目录，不能覆盖冲突: {root / 'docs'}")
+        raise _error(f"docs must be a non-symlink directory; conflicting targets are not overwritten: {root / 'docs'}")
     return {
         "guide": _read_regular(paths["guide"], label="docs/PRAXISMESH.md"),
         "agents": _read_regular(paths["agents"], label="AGENTS.md"),
@@ -209,22 +209,22 @@ def _append_agents(path: Path, original: bytes | None) -> str:
     try:
         fd = os.open(path, flags, 0o644)
     except FileExistsError:
-        # 竞争者已经创建目标；不覆盖它，调用方可重试以获取新计划。
-        raise _error(f"AGENTS.md 在预检后发生变化，未覆盖: {path}")
+        # Another writer created the target; preserve it and let the caller request a fresh plan.
+        raise _error(f"AGENTS.md changed after preflight; not overwritten: {path}")
     except OSError as exc:
-        raise _error(f"无法追加 AGENTS.md: {path}: {exc}") from exc
+        raise _error(f"Cannot append to AGENTS.md: {path}: {exc}") from exc
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise _error(f"AGENTS.md 必须是普通文件: {path}")
+            raise _error(f"AGENTS.md must be a regular file: {path}")
         fcntl.flock(fd, fcntl.LOCK_EX)
         current = os.pread(fd, _MAX_BYTES + 1, 0)
         if len(current) > _MAX_BYTES:
-            raise _error(f"AGENTS.md 超过 {_MAX_BYTES} 字节上限: {path}")
+            raise _error(f"AGENTS.md exceeds {_MAX_BYTES} byte limit: {path}")
         try:
             current.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise _error(f"AGENTS.md 必须是 UTF-8 文本: {path}") from exc
+            raise _error(f"AGENTS.md must be UTF-8 text: {path}") from exc
         if b"docs/PRAXISMESH.md" in current:
             return "unchanged"
         prefix = b"" if not current or current.endswith(b"\n") else b"\n"
@@ -240,9 +240,9 @@ def _create_guide(path: Path) -> str:
     try:
         fd = os.open(path, flags, 0o644)
     except FileExistsError:
-        raise _error(f"docs/PRAXISMESH.md 在预检后发生变化，未覆盖: {path}")
+        raise _error(f"docs/PRAXISMESH.md changed after preflight; not overwritten: {path}")
     except OSError as exc:
-        raise _error(f"无法创建 docs/PRAXISMESH.md: {path}: {exc}") from exc
+        raise _error(f"Cannot create docs/PRAXISMESH.md: {path}: {exc}") from exc
     try:
         os.write(fd, _GUIDE_BYTES)
         os.fsync(fd)
@@ -254,25 +254,25 @@ def _create_guide(path: Path) -> str:
 def _task_context() -> str:
     return f"""{TASK_MARKER}
 
-这是一次显式的一次性项目说明任务。只新增 docs/PRAXISMESH_PROJECT.md；先阅读 README.md、AGENTS.md、CLAUDE.md（若存在）及其他现有项目说明，再写出该项目如何使用 PraxisMesh。说明真实入口、Task/Role/Memory 的实际使用场景、实际测试命令；没有可确认的测试命令就写 unknown。说明原生权限、费用与上线边界，并明确平台约束不冒充 OS sandbox。
+This is an explicit one-shot project explanation task. Add only docs/PRAXISMESH_PROJECT.md. First read README.md, AGENTS.md, CLAUDE.md when present and existing project notes, then explain how this project uses PraxisMesh. Document actual entry points, Task/Role/Memory use cases and real test commands; write unknown if no test command is verifiable. State native-permission, spending and deployment boundaries, and that platform constraints are not OS sandboxes.
 
-必须尊重 AGENTS.md 和 CLAUDE.md 原文；不得读取 .env、凭据、生产状态或复制会话；不得修改业务代码、设置、hooks 或任何原有项目文档。目标项目专属文档若已存在，保留它，不覆盖或清空。不要把机器绝对路径、workspace ID、凭据或假测试结果写入共享文档。"""
+Respect the original AGENTS.md and CLAUDE.md. Never read .env, credentials or production state, copy sessions, or modify business code, settings, hooks or existing project documents. Preserve any existing project-specific target document without overwriting or clearing it. Keep machine absolute paths, workspace IDs, credentials and fabricated test results out of shared documents."""
 
 
 def _task_constraints() -> tuple[str, ...]:
     return (
-        "仅新增 docs/PRAXISMESH_PROJECT.md；不得修改业务代码、设置、hooks 或原有项目文档",
-        "不得读取 .env、凭据、生产状态或复制会话；尊重 AGENTS.md 与 CLAUDE.md 原文",
-        "只写可由项目文件确认的真实入口、Task/Role/Memory 场景、测试命令和权限/费用/上线边界；未知测试写 unknown",
-        "平台约束不是 OS sandbox，不得把文档或任务冒充权限和业务授权；已有目标文件不得覆盖",
+        "Add only docs/PRAXISMESH_PROJECT.md; never modify business code, settings, hooks or existing project documents",
+        "Never read .env, credentials or production state, or copy sessions; respect original AGENTS.md and CLAUDE.md",
+        "Write only entry points, Task/Role/Memory cases, test commands and permission/spending/deployment boundaries verifiable from project files; unknown tests stay unknown",
+        "Platform constraints are not OS sandboxes; documents/tasks do not grant permissions or business authorization; existing target files must not be overwritten",
     )
 
 
 def _task_acceptance() -> tuple[str, ...]:
     return (
-        "docs/PRAXISMESH_PROJECT.md 可读且非空，并只新增该项目专属说明文件",
-        "说明包含真实入口、Task/Role/Memory 使用场景、实际测试命令或 unknown，以及原生权限/费用/上线边界",
-        "AGENTS.md 与 CLAUDE.md 原文、业务代码、设置、hooks 和原有项目文档均未被修改",
+        "docs/PRAXISMESH_PROJECT.md is readable and nonempty, and is the only added project explanation file",
+        "Notes include actual entry points, Task/Role/Memory cases, real test commands or unknown, and native-permission/spending/deployment boundaries",
+        "Original AGENTS.md and CLAUDE.md, business code, settings, hooks and existing project documents are unchanged",
     )
 
 
@@ -283,12 +283,12 @@ def _existing_task(platform, workspace_id: str):
 
 def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: bool = False,
             runtime: str | None = None, model: str | None = None, timeout: Any = 600) -> dict:
-    """准备项目指南，并可显式创建/运行一次项目专属说明任务。"""
+    """Prepare a project guide and optionally create/run one explicitly selected project-specific explanation task."""
     _validate_options(workspace_id=workspace_id, apply=apply, agent_task=agent_task,
                       runtime=runtime, model=model, timeout=timeout)
     workspace = platform.workspaces.get(workspace_id)
     if workspace.kind != "persistent":
-        raise _error("project onboarding 只接受已登记 kind='persistent' 的工作空间")
+        raise _error("project onboarding accepts only registered workspaces with kind='persistent' workspaces")
 
     root = Path(workspace.root)
     snapshots = _preflight(root)
@@ -309,7 +309,7 @@ def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: boo
 
     if not apply:
         if agent_task or runtime is not None:
-            raise _error("runtime、agent_task 和 model 只能在 apply=True 时使用")
+            raise _error("runtime, agent_task and model require apply=True")
         return {
             "schema": SCHEMA,
             "status": "planned",
@@ -321,7 +321,7 @@ def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: boo
             "verification": "unverified",
         }
 
-    # 所有目标已经完成预检后才创建缺失目录和文件。
+    # Create missing directories/files only after every target passes preflight.
     if snapshots["guide"] is None:
         docs = root / "docs"
         if _lstat(docs) is None:
@@ -330,9 +330,9 @@ def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: boo
             except FileExistsError:
                 docs_info = _lstat(docs)
                 if docs_info is None or stat.S_ISLNK(docs_info.st_mode) or not stat.S_ISDIR(docs_info.st_mode):
-                    raise _error(f"docs 在预检后变为冲突目标，未写入: {docs}")
+                    raise _error(f"docs became a conflicting target after preflight; nothing written: {docs}")
             except OSError as exc:
-                raise _error(f"无法创建 docs 目录: {docs}: {exc}") from exc
+                raise _error(f"Cannot create docs directory: {docs}: {exc}") from exc
         _create_guide(paths["guide"])
         files[0]["action"] = "create"
     else:
@@ -350,12 +350,12 @@ def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: boo
         elif not project_present:
             task = platform.create_task(
                 workspace_id,
-                "为当前项目编写可核验的 PraxisMesh 项目使用说明",
+                "Write verifiable PraxisMesh usage notes for the current project",
                 context=_task_context(),
                 constraints=_task_constraints(),
                 acceptance=_task_acceptance(),
             )
-        # 已有项目说明且没有自有任务时，明确保留，不创建新的文档任务。
+        # Existing project notes without an owned task are preserved without creating another explanation task.
         if task is not None:
             previous_runs = platform.tasks.runs(task.id)
             if previous_runs:

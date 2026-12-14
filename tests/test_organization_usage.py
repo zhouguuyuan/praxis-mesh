@@ -1,4 +1,4 @@
-"""收据派生资源归属：合成数据测字段边界，真实本机子进程测消费者。"""
+"""Receipt-derived resource ownership: synthetic field tests and actual local subprocess consumption."""
 import json
 import sys
 
@@ -17,17 +17,17 @@ def world(tmp_path):
     with Platform(tmp_path / 'state') as platform:
         workspace = platform.workspaces.attach(root)
         service = platform.organization
-        org = service.create('合成资源收据测试', workspace_id=workspace.id)
-        role = service.create_role(org.id, '持续职责')
+        org = service.create('Synthetic resource receipt test', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Ongoing responsibility')
         agent = service.register(org.id, workspace.id, 'claude-code', model='requested-not-served')
         yield platform, service, workspace, org, role, agent
 
 
 def recorded(world, receipt, *, task=None, internal=None, included=False):
-    """只为字段单测构造持久收据，不声称运行了模型或验收了业务成果。"""
+    """Persist field-test receipts only, not claims of model/business acceptance."""
     platform, service, workspace, _, role, agent = world
     lease = service.acquire(agent.id, role.id)
-    task = task or service.create_task(role.id, workspace.id, '合成收据范围验证', ['实际业务验收未执行'])
+    task = task or service.create_task(role.id, workspace.id, 'Synthetic receipt scope verification', ['Actual business acceptance not performed'])
     execution = service.claim(lease.id, lease.token, task.id)
     run = platform.tasks.create_run(task.id, 'claude-code', execution_id=execution.id, token=lease.token)
     if internal is not None:
@@ -76,7 +76,7 @@ def test_missing_usage_and_cost_are_not_free_and_acp_context_is_not_token_spend(
 
 
 def test_seatmux_reported_total_thought_and_cache_fields_are_preserved_without_inference(world):
-    # 字段形状来自实际原生收据；值为合成夹具，不拷贝真实会话或业务数据。
+    # Field shapes follow actual native receipts; values are synthetic, not copied sessions/business data.
     reported = {'input_tokens': 10, 'output_tokens': 3, 'total_tokens': 99,
                 'thought_tokens': 2, 'cached_read_tokens': 80, 'cached_write_tokens': 0}
     recorded(world, {'usage': reported})
@@ -119,7 +119,7 @@ def test_resumed_cumulative_session_uses_deltas_and_historical_appointment(world
     platform, service, _, org, first_role, agent = world
     task, _, _ = recorded(world, {'session_id': 'resumed', 'total_cost_usd': 2,
                                   'modelUsage': {'model': {'inputTokens': 100, 'outputTokens': 20}}})
-    target = service.create_role(org.id, '新职责')
+    target = service.create_role(org.id, 'New responsibility')
     platform.organization_evolution.transfer(first_role.id, target.id)
     current_world = (*world[:4], target, agent)
     recorded(current_world, {'session_id': 'resumed', 'total_cost_usd': 3,
@@ -167,7 +167,7 @@ def test_missing_cumulative_baseline_does_not_charge_earlier_work_to_successor(w
 
 def test_adopted_legacy_cost_stays_unattributed_and_only_new_delta_belongs_to_role(world):
     platform, service, workspace, org, role, agent = world
-    old_task = platform.tasks.create(workspace.id, '历史身份未知的任务', acceptance=['人工验收'])
+    old_task = platform.tasks.create(workspace.id, 'Task with unknown historical identity', acceptance=['Human acceptance'])
     old_run = platform.tasks.create_run(old_task.id, 'claude-code')
     platform.tasks.finish_run(old_run.id, 'unknown', {'receipt': {'session_id': 'legacy', 'total_cost_usd': 2}},
                               session_id='legacy')
@@ -185,12 +185,12 @@ def test_adopted_legacy_cost_stays_unattributed_and_only_new_delta_belongs_to_ro
 def test_routing_operational_run_has_real_parent_and_is_deduplicated(world):
     platform, service, workspace, org, role, agent = world
     lease = service.acquire(agent.id, role.id)
-    task = service.create_task(role.id, workspace.id, '父任务', ['人工验收'])
+    task = service.create_task(role.id, workspace.id, 'Parent task', ['Human acceptance'])
     execution = service.claim(lease.id, lease.token, task.id)
-    tracking = platform.tasks.create(workspace.id, '合成语义调用', acceptance=['未验证语义质量'])
+    tracking = platform.tasks.create(workspace.id, 'Synthetic semantic call', acceptance=['Semantic quality unverified'])
     run = platform.tasks.create_run(tracking.id, 'codex')
     platform.tasks.finish_run(run.id, 'unknown', {'receipt': {'cost_usd': 0.2, 'usage': {'input_tokens': 7}}})
-    input_record = service.intake(org.id, '保留原话', 'usage-provenance')
+    input_record = service.intake(org.id, 'Preserve original wording', 'usage-provenance')
     detail = {'task_id': tracking.id, 'run_id': run.id, 'parent_agent_id': agent.id,
               'parent_appointment_id': lease.id, 'parent_execution_id': execution.id}
     with platform.store.transaction() as db:
@@ -201,7 +201,7 @@ def test_routing_operational_run_has_real_parent_and_is_deduplicated(world):
     assert usage['receipt_count'] == 1 and usage['cost_usd'] == 0.2
     assert usage['receipts'][0]['task_id'] == task.id
     assert usage['agents'][0]['agent_id'] == agent.id and usage['roles'][0]['role_id'] == role.id
-    other = service.create('隔离组织', workspace_id=workspace.id)
+    other = service.create('Isolated organization', workspace_id=workspace.id)
     assert organization_usage(service, other.id)['receipt_count'] == 0
 
 
@@ -222,15 +222,15 @@ def test_real_local_runtime_receipt_flows_through_execution_to_metrics(tmp_path)
     with Platform(tmp_path / 'state', runtime_factory=factory) as platform:
         workspace = platform.workspaces.attach(root)
         service = platform.organization
-        org = service.create('真实进程合成协议', workspace_id=workspace.id)
-        role = service.create_role(org.id, '原职责')
+        org = service.create('Actual process, synthetic protocol', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Original responsibility')
         agent = service.register(org.id, workspace.id, 'claude-code', model='requested-only')
         lease = service.acquire(agent.id, role.id)
-        task = service.create_task(role.id, workspace.id, '保留实际文件', ['人工验收尚未发生'])
+        task = service.create_task(role.id, workspace.id, 'Retain actual files', ['Human acceptance has not happened'])
         execution = service.claim(lease.id, lease.token, task.id)
         run = platform.run_execution(execution.id, lease.token)
         assert run.status == 'succeeded' and (root / 'artifact.txt').read_text() == 'preserved'
-        service.switch(agent.id, service.create_role(org.id, '下一职责').id)
+        service.switch(agent.id, service.create_role(org.id, 'Next responsibility').id)
         usage = platform.organization_evolution.metrics(org.id)['usage']
         assert usage['cost_usd'] == 1.5 and usage['reported_tokens'] == {'input_tokens': 12, 'output_tokens': 4}
         assert usage['agents'][0]['agent_id'] == agent.id and usage['roles'][0]['role_id'] == role.id

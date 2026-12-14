@@ -2,94 +2,92 @@
 
 ## Agents act. Roles persist. Humans decide.
 
-**Agent 执行，角色延续，人类决策。**
+PraxisMesh is an open framework for human-led Agent organizations. Its Entity–Role Decoupled Organization model (ERDO) separates the concrete Agent, enduring Role and dynamic Appointment. Tasks and knowledge should outlive a model call or session.
 
-PraxisMesh 是面向人类主导型 Agent 组织的开放工作框架。新平台正式采用 PraxisMesh 命名，这是一次 breaking change：发行包、Python 导入、CLI 与 `python -m` 入口均使用 `praxismesh`，不保留新平台的 `agentos` 兼容层；新平台环境变量使用 `PRAXISMESH_*`，默认数据目录为 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，项目配置为 `.praxismesh.toml`，旧数据与配置不自动搬迁。一级 `praxismesh/` 是平台 Python 包，源码通过 `python -m praxismesh` 启动，旧框架及其专属部署、治理技能和测试源码已删除，不再保留并行的旧架构；旧生产安装 `~/.claude/AgentOS` 保持不动。名称不代表已完成公开发布、商标或包索引清权，也不代表目标机制已经全部实现。实际能力与验收以代码、测试及运行证据为准。
+The platform naming change is breaking: distribution, Python import, CLI and `python -m` entry use `praxismesh`, without a new-platform `agentos` compatibility layer. Environment variables use `PRAXISMESH_*`; state defaults to `$XDG_DATA_HOME/praxismesh` or `~/.local/share/praxismesh`, with project configuration in `.praxismesh.toml`. Old data and configuration are left in place. The flat `praxismesh/` package starts with `python -m praxismesh`. Retired framework source and its dedicated deployment, governance skills and tests have been removed, while old production installations such as `~/.claude/AgentOS` remain untouched. Naming establishes neither public release, trademark/package-index clearance nor complete implementation. Code, tests and runtime evidence determine actual capability and acceptance.
 
-本项目采用实体—角色解耦组织（Entity–Role Decoupled Organization，ERDO）：Agent 是具体工作实体，Role 是持续职责，Appointment 是动态任职关系。任务与知识不应随着某次模型调用或会话结束而消失。
+## 1. Concrete identity
 
-## 1. 实在性
+An Agent is the smallest independent, concrete work entity in an organization.
 
-Agent 是组织中独立、具体、不可再分的最小工作单位。
+Each Agent has identifiable identity, lifecycle, capabilities and execution responsibility. Agent, Role, Model, Task and underlying process are separate concepts; rebuilding a primary session need not change the logical Agent identity.
 
-每个 Agent 具有可识别的身份、生命周期、工作能力与执行责任。Agent 不是角色、模型、任务或底层进程；主要会话重建不必改变逻辑 Agent 身份。
+## 2. Enduring responsibilities
 
-## 2. 抽象性
+A Role is an organizational responsibility that exists independently of a particular Agent.
 
-Role 是独立于具体 Agent 存在的持续组织职责。
+Roles have explicit purpose, responsibilities, authority, queues, specialist knowledge and historical decisions. They may be vacant, and an organization may persist with no online Agents. A Workspace supplies the working environment; it is not the organization itself.
 
-角色拥有明确目的、职责、权限、工作队列、专业知识与历史决策。角色可以空缺，组织也可以在没有任何在线 Agent 时继续存在。Workspace 是工作环境，不是组织本身。
+## 3. Exclusive appointments
 
-## 3. 任职排他性
+An Agent may qualify for multiple Roles but formally hold at most one at a time.
 
-一个 Agent 可以胜任多个角色，但任意时刻最多正式担任一个角色。
+Appointment is the sole assignment source of truth. Assignments are explicit, dynamic, revocable and recoverable after failure. A Role defaults to one active holder. Any multi-seat extension must explicitly define task claims and unique decision responsibility; it is not implied by the default design.
 
-Appointment 是任职的唯一事实来源。任职必须明确、动态、可撤销并支持异常恢复。默认一个角色只有一个有效任职者；多人席位若被引入，必须另行明确任务认领和唯一决策责任，不从默认设计推断已有支持。
+## 4. Work continuity
 
-## 4. 工作连续性
+Tasks belong to Roles; execution records belong to Agents.
 
-任务归属于角色，执行记录归属于 Agent。
+Agent termination, loss, replacement or model changes must preserve tasks, human directives, knowledge and deliverables. Save progress continuously with the work rather than depending on an exit-time handoff report. Recovery first inspects existing state and artifacts. Verify unknown irreversible external effects before attempting anything again.
 
-Agent 的终止、失联、替换或模型变化，不应导致任务、人类指令、知识与成果丢失。进度随工作持续保存，而不是依赖退出前生成交接报告。接管首先检查已有状态与成果；外部不可逆操作结果不明时先核实，不盲目重试。
+## 5. Internal encapsulation
 
-## 5. 内部封装
+An Agent’s internal implementation is outside organizational division of responsibility.
 
-Agent 的内部实现不属于组织层的分工范围。
+Within native permissions and resource authorization, an Agent may use Subagents, Teammates, tools and heterogeneous models. Internal workers do not automatically become organization members, acquire roles or expand parent permissions. Their organizational results, consumption and responsibility belong to the parent Agent. Once the parent appointment expires, they cannot continue protected organization writes.
 
-Agent 可以在原生权限和资源授权内使用 Subagent、Teammate、工具及异构模型。内部执行者不自动成为组织成员，不独立获得角色，不扩大父 Agent 权限。其组织级成果、消耗与责任归属于父 Agent；父任职失效后，不得继续提交受保护的组织修改。
+## 6. Human sovereignty
 
-## 6. 人类主权
+Humans retain the highest decision authority and may interact directly with any top-level Agent.
 
-人类拥有最高决策权，可以直接与任意顶层 Agent 交互。
+No mandatory central Agent mediates access. Separate advisory, execution and specialist decision authority; no Role may monopolize human information or authorization channels. Organization messages and task identity do not authorize deployment, money movement, expanded permissions or new spending.
 
-不存在强制的总 Agent 中介。建议权、执行权和专业决策权需要区分，任何角色都不能垄断人类的信息或授权渠道。组织消息和任务身份不等于上线、资金、权限扩大或新增费用的授权。
+## 7. General organizational intake
 
-## 7. 通用组织接入
+Any top-level Agent may be an entry point for a human accessing the organization.
 
-任何顶层 Agent 都可以成为人类访问组织的入口。
+Persist and route formal tasks and directives by their actual meaning rather than ignoring them because the receiving Agent holds another Role. Questions, tasks, ongoing directives and discussion remain distinct. Retain original input with an explicit unresolved status when ownership is unclear. Discussion never becomes a decision automatically, and keyword matches do not establish reliable semantic understanding.
 
-正式任务和指令按实际意义归属并持久投递，不因接收 Agent 当前任职不同而被忽略。问题、任务、长期指令与讨论不能混为一谈。归属不明时保存原文并明确标记待定；不把讨论自动升级为决定，不把关键词命中冒充可靠语义理解。
+## 8. Organizational memory
 
-## 8. 组织记忆
+Knowledge belongs to the organizational scope of its meaning, not only the session that produced it.
 
-知识归属于其实际意义所在的组织范围，而不只属于产生它的会话。
+Organization, Workspace, Role, Task and Agent memories need explicit sources, ownership, validity and access scope. Load active organization/role directives and current task constraints deterministically; retrieve historical knowledge and experience on demand. Retrieval never grants instruction authority. Invalidated directives retain necessary history while ceasing to apply.
 
-组织、Workspace、Role、Task 与 Agent 的记忆需要明确来源、归属、有效性和访问范围。有效组织指令、角色指令及当前任务约束确定性加载；历史知识和经验才进行按需检索。检索资料不能自动取得指令权限，失效指令应保留必要历史而停止生效。
+## 9. Minimal coordination
 
-## 9. 最小协调
+Collaboration exists to advance actual work.
 
-协作必须服务于实际工作。
+Coordinate for real dependencies, shared problems or specialist needs. Use Collaboration for temporary deep cooperation, Service for stable capabilities and Assistance for focused specialist support. Task slices bound temporary collaboration without routing every Role through a Planner. Avoid indiscriminate broadcasts, duplicate reviews, ceremonial reports and repeated progress requests.
 
-只有真实依赖、共同问题或专业需求才产生协调。临时深入合作使用 Collaboration，稳定能力通过 Service 消费，局部专业支持使用 Assistance。任务片限定临时合作范围，不要求所有角色经过 Planner。反对无差别广播、重复审查、形式报告和持续进度询问。
+## 10. Adaptive organization
 
-## 10. 自适应组织
+Organization structure evolves around value streams, ongoing responsibility, cognitive load and observed collaboration cost.
 
-组织结构围绕价值流、持续责任、认知负荷与实际协作成本演化。
+Small projects use the simplest useful organization; larger ones separate domains and specialties as needed. Roles neither map mechanically to directories nor appear temporarily for every task. Splitting, merging or archiving Roles must handle unfinished work, active directives and necessary knowledge. Redrawing a chart is not delivery.
 
-小项目采用最简单的组织，大项目按实际需要划分领域与专业责任。Role 不机械对应目录，也不为每个任务临时创建。角色拆分、合并或归档必须处理未完成工作、有效指令及必要知识，不以重画组织图代替交付。
+## 11. Capability decoupling
 
-## 11. 能力解耦
+Agent, Role, Model, Session and Runtime are distinct concepts.
 
-Agent、Role、Model、Session 与 Runtime 是不同概念。
+Models provide cognitive capability, Runtimes provide execution environments, Sessions carry interactions, Agents own execution responsibility and Roles own ongoing duties. Roles declare capability requirements rather than forcing a brand. Organization Core is independent of specific clients, gateways and SeatMux. Model unavailability must not alter persisted work ownership or trigger unauthorized paid fallback.
 
-模型提供认知能力，Runtime 提供运行环境，会话承载具体交互，Agent 承担执行责任，Role 承担持续职责。角色声明能力需求，不强制某个品牌。组织核心不依赖特定客户端、网关或 SeatMux；模型不可用不能改变工作持久归属或触发未经授权的付费回退。
+## 12. Deterministic foundations
 
-## 12. 确定性基础
+Reliable program operations should not be repeatedly delegated to model judgment.
 
-能够由程序可靠完成的工作，不交给模型重复判断。
+Deterministic code owns identity, assignments, task claims, state, concurrency and controlled-write consistency. Models supply understanding, reasoning, specialist judgment and creativity. Leases, heartbeats and fencing tokens protect verified operations. Database locks are not filesystem sandboxes and cannot automatically terminate Shells or isolate shared directories.
 
-身份、任职、任务认领、状态、并发与受控提交一致性由确定性程序保证。模型负责理解、推理、专业判断和创造。租约、心跳和 fencing token 保护经过验证的操作；数据库锁不是文件系统沙箱，不能自动终止 Shell 或隔离共享目录。
+## 13. Outcome orientation
 
-## 13. 结果导向
+The organization exists to complete valuable work continuously, not to maintain its own complexity.
 
-组织存在的目的是持续完成有价值的工作，而不是维持自身复杂性。
+Protocols, Roles, modules, plugins and abstractions must improve quality, efficiency, cost, continuity or human control. Simplify or remove mechanisms that add no value. Process exit, a completed model turn, mock success and green status are insufficient evidence of task success. Preserve unknown, untested and failed outcomes honestly.
 
-协议、角色、模块、插件和抽象必须改善工作质量、效率、成本、连续性或人类控制。无法产生价值的机制应被简化或删除。进程退出、模型回合结束、Mock 成功及状态标绿都不是用户任务成功的充分证据；未知、未测和失败必须如实保留。
+## Design and implementation boundaries
 
-## 设计与实现的边界
+This document states design direction; it is neither an Agent runtime prompt nor an additional permission grant. Source development must not automatically migrate installed instances, import production credentials or business data, modify user settings, alter production routing or change running services.
 
-本文是设计方向，不是 Agent 运行 Prompt，也不额外授予权限。源码开发不得自动迁移部署实例、导入生产凭据或业务数据、修改用户设置、生产路由与运行服务。
+Implementation favors a modular monolith, Python and SQLite, reusing Task/Run/Events and Runtime capabilities. Assignment locking, task claiming and resource-write conflicts are separate concerns, not one project-wide lock.
 
-实现优先使用模块化单体、Python 和 SQLite，复用现有 Task/Run/Events 与 Runtime 能力。任职锁、任务认领和资源写入冲突是三个不同问题，不能用一把项目级锁混为一谈。
-
-理论来源与候选实现研究见 [组织核心说明](docs/ORGANIZATION.md#研究与取舍)。书籍章节、网页案例与目标架构只能支持设计推导，不能替代本仓库实现和实际验收。
+See [organization research and tradeoffs](docs/ORGANIZATION.md#research-and-tradeoffs) for theory and candidate implementation references. Book chapters, web cases and target architectures support design reasoning but do not substitute for repository implementation and actual acceptance.

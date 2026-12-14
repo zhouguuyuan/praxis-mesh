@@ -1,4 +1,4 @@
-"""真实 SQLite/文件地图的确定性维护；不调用模型或安装服务。"""
+"""Actual SQLite/file-map deterministic maintenance, without models/services."""
 import json
 
 import pytest
@@ -27,7 +27,7 @@ def test_program_uses_task_run_events_without_fake_process_exit(scope):
     assert run.result["process_exit_code"] is None
     assert api.tasks.get(task.id).status == "awaiting_acceptance"
     assert "program.completed" in {e["kind"] for e in api.events(workspace.id, task_id=task.id)}
-    assert not api.project_map(workspace.id)  # 缺地图不阻断普通确定性任务。
+    assert not api.project_map(workspace.id)  # Missing maps do not block ordinary deterministic tasks.
 
 
 @pytest.mark.parametrize("kind", ["exception", "invalid_output"])
@@ -58,7 +58,7 @@ def test_interval_disabled_default_and_restart_consumes_same_queue(scope):
     scheduler = api.automation(clock=lambda: job["next_due_at"] + 1)
     assert scheduler.tick() == [] and api.project_map(workspace.id) is None
     scheduler.set_enabled(job["id"], True)
-    # 新宿主消费同一持久队列，不为每次重启重复登记维护 job。
+    # New hosts consume the persisted queue, not recreate maintenance jobs on each restart.
     with Platform(api.store.home) as restarted:
         scheduler = restarted.automation(clock=lambda: job["next_due_at"] + 1)
         result = scheduler.tick()
@@ -91,7 +91,7 @@ def test_partial_scan_is_not_relabelled_complete(scope, monkeypatch):
     assert api.project_map(workspace.id)["status"] == "partial"
     task = api.tasks.list(workspace.id)[0]
     assert api.tasks.runs(task.id)[0].result["output"]["scan_status"] == "partial"
-    assert "完整或部分" in task.acceptance[0]
+    assert "complete or partial" in task.acceptance[0]
     assert api.map_maintenance_status(workspace.id)["freshness"] == "unknown"
     assert api.store.connection.execute("SELECT 1 FROM map_baselines WHERE workspace_id=?", (workspace.id,)).fetchone() is None
 
@@ -108,4 +108,4 @@ def test_cli_schedule_status_and_bounded_worker(scope, capsys):
     assert main(base + ["automation", "worker", "--max-ticks", "0"]) == 2
     assert json.loads(capsys.readouterr().err)["error"]["type"] == "ValueError"
     assert main(base + ["map", "schedule", workspace.id]) == 2
-    assert "已存在" in capsys.readouterr().err
+    assert "already exists" in capsys.readouterr().err

@@ -1,4 +1,4 @@
-"""工作台 → 固定本机候选配置 API，不访问生产配置或模型。"""
+"""Workbench → fixed local candidate API, without production configuration/models."""
 import json
 import threading
 from contextlib import contextmanager

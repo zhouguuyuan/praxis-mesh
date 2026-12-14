@@ -1,4 +1,4 @@
-"""统一作用域记忆与有界上下文；检索数据从不自动提升为执行指令。"""
+"""Unified scoped memory and bounded context; retrieved data never becomes execution instructions automatically."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ from .core.store import Store, encode, new_id
 
 
 class VectorSearch(Protocol):
-    """可选本地检索器；只返回候选 ID，不授予读取记录的权限。"""
+    """Optional local retriever returning candidate IDs only, without permission to read records."""
     def search(self, query: str, limit: int) -> list[str]: ...
 
 
@@ -25,7 +25,7 @@ class ContextScope:
 
 def reciprocal_rank_fusion(channels: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
     if k < 1:
-        raise ValueError("RRF k 必须为正")
+        raise ValueError("RRF k must be positive")
     scores: dict[str, float] = {}
     for channel in channels:
         seen = set()
@@ -42,7 +42,7 @@ class ContextEngine:
         self.store = store
         self.vector = vector
         self.vector_status = {"status": "not_configured"}
-        # 能力自有的兼容迁移；不要求 Core 加载记忆插件才可工作。
+        # Capability-owned compatibility migration; Core works without loading a memory plugin.
         columns = {row[1] for row in store.connection.execute("PRAGMA table_info(contexts)")}
         if "updated_at" not in columns:
             with store.schema_transaction() as db:
@@ -52,7 +52,7 @@ class ContextEngine:
 
     def workspace_scope(self, workspace_id: str) -> ContextScope:
         if not self.store.connection.execute("SELECT 1 FROM workspaces WHERE id=?", (workspace_id,)).fetchone():
-            raise ValueError("工作空间不存在")
+            raise ValueError("Workspace does not exist")
         return ContextScope(workspace_id)
 
     def scope_for_run(self, run_id: str) -> ContextScope:
@@ -61,8 +61,8 @@ class ContextEngine:
             (run_id,),
         ).fetchone()
         if row is None:
-            raise ValueError("Run 不存在；不能从调用方自报的任务片推导权限")
-        # 同一原生 Session 也不能跨 Task 获取临时上下文。
+            raise ValueError("Run does not exist; caller-supplied task slices cannot establish permissions")
+        # Even the same native Session cannot obtain temporary context across Tasks.
         owner = encode([row["id"], row["session_id"] or run_id])
         return ContextScope(row["workspace_id"], row["id"], row["slice_id"], owner)
 
@@ -71,23 +71,23 @@ class ContextEngine:
         if scope.task_id:
             row = self.store.connection.execute("SELECT workspace_id,slice_id FROM tasks WHERE id=?", (scope.task_id,)).fetchone()
             if row is None or row["workspace_id"] != scope.workspace_id or row["slice_id"] != scope.slice_id:
-                raise ValueError("任务身份或任务片与工作空间不匹配")
+                raise ValueError("Task identity or task slice does not match workspace")
         elif scope.slice_id or scope.session_owner:
-            raise ValueError("任务片/会话上下文必须具有实际 Task 归属")
+            raise ValueError("Task-slice/session context requires actual Task ownership")
         if scope.session_owner:
             try:
                 owner = json.loads(scope.session_owner)
             except (TypeError, json.JSONDecodeError) as exc:
-                raise ValueError("会话作用域无效") from exc
+                raise ValueError("Invalid session scope") from exc
             if (not isinstance(owner, list) or len(owner) != 2 or owner[0] != scope.task_id
                     or not isinstance(owner[1], str)):
-                raise ValueError("会话与当前 Task 不匹配")
+                raise ValueError("Session does not match the current Task")
             session = self.store.connection.execute(
                 "SELECT 1 FROM runs WHERE task_id=? AND (session_id=? OR (session_id IS NULL AND id=?))",
                 (scope.task_id, owner[1], owner[1]),
             ).fetchone()
             if session is None:
-                raise ValueError("会话没有对应的实际 Run")
+                raise ValueError("Session has no corresponding actual Run")
 
     def _visibility(self, scope: ContextScope) -> tuple[str, list]:
         self._validate_scope(scope)
@@ -106,17 +106,17 @@ class ContextEngine:
         owners = {"global": "global", "workspace": scope.workspace_id,
                   "task": scope.task_id, "session": scope.session_owner}
         if target not in owners or not owners[target]:
-            raise ValueError("目标作用域不可用：global/workspace/task/session；私有作用域须从 Run 推导")
+            raise ValueError("Unavailable target scope: global/workspace/task/session; private scopes must be derived from a Run")
         return owners[target]
 
     def write(self, scope: ContextScope, content: str, *, source: str,
               kind="knowledge", target="workspace") -> dict:
         if not isinstance(content, str) or not content.strip() or len(content) > 64_000:
-            raise ValueError("记忆须为 1–64000 字符；不要无差别存入完整会话")
+            raise ValueError("Memory must be 1–64000 characters; do not indiscriminately store complete sessions")
         if not isinstance(source, str) or not source.strip() or len(source) > 2000:
-            raise ValueError("记忆须有明确且有界的来源")
+            raise ValueError("Memory requires an explicit bounded source")
         if kind not in {"knowledge", "decision", "experience", "procedure"}:
-            raise ValueError("kind 须为 knowledge/decision/experience/procedure")
+            raise ValueError("kind must be knowledge/decision/experience/procedure")
         owner = self._owner(scope, target)
         record_id = new_id("mem")
         now = time.time()
@@ -133,7 +133,7 @@ class ContextEngine:
         condition, params = self._visibility(scope)
         row = self.store.connection.execute(f"SELECT * FROM contexts WHERE id=? AND {condition}", [record_id, *params]).fetchone()
         if row is None:
-            raise ValueError("记忆不存在、已失效或超出当前上下文作用域")
+            raise ValueError("Memory does not exist, is invalidated or is outside the current context scope")
         return {**dict(row), "instruction_priority": "data_only"}
 
     def update(self, scope: ContextScope, record_id: str, *, content: str | None = None,
@@ -142,9 +142,9 @@ class ContextEngine:
         body = current["content"] if content is None else content
         origin = current["source"] if source is None else source
         if not isinstance(body, str) or not body.strip() or len(body) > 64_000:
-            raise ValueError("更新记忆须为 1–64000 字符")
+            raise ValueError("Updated memory must be 1–64000 characters")
         if not isinstance(origin, str) or not origin.strip() or len(origin) > 2000:
-            raise ValueError("记忆来源无效")
+            raise ValueError("Invalid memory source")
         with self.store.transaction() as db:
             db.execute("UPDATE contexts SET content=?,source=?,updated_at=? WHERE id=?",
                        (body, origin, time.time(), record_id))
@@ -166,7 +166,7 @@ class ContextEngine:
 
     def search(self, scope: ContextScope, query: str, *, limit=10) -> list[dict]:
         if not isinstance(query, str) or not query.strip() or len(query) > 400 or not 1 <= limit <= 100:
-            raise ValueError("查询须为 1–400 字符，limit 须为 1–100")
+            raise ValueError("Query must be 1–400 characters and limit must be 1–100")
         condition, params = self._visibility(scope)
         tokens = re.findall(r"\w+", query, flags=re.UNICODE)[:16]
         channels: list[list[str]] = []
@@ -177,7 +177,7 @@ class ContextEngine:
                 [match, *params, limit * 2],
             )
             channels.append([row[0] for row in rows])
-        # unicode61 不提供中文分词；有界字面匹配补足中文子串，不将用户输入当 FTS 语法。
+        # unicode61 does not segment Chinese words; bounded literal matching covers Chinese substrings without treating input as FTS syntax.
         literal = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         rows = self.store.connection.execute(
             f"SELECT id FROM contexts WHERE {condition} AND content LIKE ? ESCAPE '\\' ORDER BY updated_at DESC,created_at DESC LIMIT ?",
@@ -186,15 +186,15 @@ class ContextEngine:
         channels.append([row[0] for row in rows])
         self.vector_status = {"status": "not_configured"}
         if self.vector is not None:
-            # 向量索引只能提高当前可见记录的排序，不能绕过 SQLite 的作用域/失效过滤。
+            # Vector indexes only rerank currently visible records; SQLite scope and invalidation filters remain authoritative.
             try:
                 candidates = self.vector.search(query, min(limit * 2, 200))
                 if not isinstance(candidates, list) or any(not isinstance(item, str) for item in candidates):
-                    raise ValueError("向量检索器须返回记录 ID 列表")
+                    raise ValueError("Vector retriever must return a list of record IDs")
                 channels.append(candidates[:200])
                 self.vector_status = {"status": "available"}
             except Exception as exc:
-                # 可选能力失败不关闭 FTS5；不将异常中的路径、内容或凭据复制进上下文。
+                # Optional capability failure does not disable FTS5; exception paths, content and credentials never enter context.
                 self.vector_status = {"status": "degraded", "error_type": type(exc).__name__[:80], "fallback": "sqlite_fts5"}
         output = []
         for record_id, score in reciprocal_rank_fusion(channels):
@@ -209,8 +209,8 @@ class ContextEngine:
 
     def build(self, run_id: str, *, query: str | None = None, max_chars=16_000) -> dict:
         if type(max_chars) is not int or not 1000 <= max_chars <= 200_000:
-            raise ValueError("上下文字符预算须为 1000–200000；不是估计 token 数")
-        content_limit = max_chars - 128  # 为预算元数据预留空间，实际返回 JSON 仍落在总预算内。
+            raise ValueError("Context character budget must be 1000–200000; this is not an estimated token count")
+        content_limit = max_chars - 128  # Reserve budget metadata space; actual returned JSON still fits the total budget.
         scope = self.scope_for_run(run_id)
         task = dict(self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (scope.task_id,)).fetchone())
         records = self.search(scope, query or task["goal"][:400], limit=10)
@@ -224,7 +224,7 @@ class ContextEngine:
             "retrieval": {"vector": self.vector_status},
         }
         if len(encode(result)) > content_limit:
-            raise ValueError("任务目标和约束已超过预算；提高 max_chars，不静默截断用户目标")
+            raise ValueError("Task goal and constraints exceed budget; increase max_chars instead of silently truncating the user goal")
         project = self.store.connection.execute("SELECT payload_json FROM project_maps WHERE workspace_id=?", (scope.workspace_id,)).fetchone()
         if project:
             document = json.loads(project[0])

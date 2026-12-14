@@ -1,4 +1,4 @@
-"""正式指令的 HTTP／CLI 范围提示须成为同一持久指令与执行约束。"""
+"""HTTP/CLI scope becomes the same persistent directive/execution constraint."""
 import json
 
 from fastapi.testclient import TestClient
@@ -16,10 +16,10 @@ def setup(tmp_path):
         for root in roots:
             root.mkdir()
         workspaces = [platform.workspaces.attach(root) for root in roots]
-        org = service.create('指令入口范围', workspace_id=workspaces[0].id)
+        org = service.create('Directive entry scope', workspace_id=workspaces[0].id)
         service.link_workspace(org.id, workspaces[1].id)
         role = service.create_role(org.id, 'Generalist', capacity=2)
-        tasks = [service.create_task(role.id, workspace.id, '检查实际约束', ['pass']) for workspace in workspaces]
+        tasks = [service.create_task(role.id, workspace.id, 'Inspect actual constraints', ['pass']) for workspace in workspaces]
     return home, org, role, workspaces, tasks
 
 
@@ -40,7 +40,7 @@ def test_http_persists_workspace_scope_and_refuses_scope_change(tmp_path):
     with TestClient(create_app(home, token='directive-local-test'),
                     base_url='http://127.0.0.1:8765',
                     headers={'Authorization': 'Bearer directive-local-test'}) as client:
-        body = {'content': '仅本环境适用', 'request_id': 'http-scope', 'intent': 'directive',
+        body = {'content': 'Applies only to this environment', 'request_id': 'http-scope', 'intent': 'directive',
                 'role_id': role.id, 'workspace_id': workspaces[0].id}
         first = client.post(f'/api/organizations/{org.id}/intake', json=body)
         assert first.status_code == 201, first.text
@@ -58,7 +58,7 @@ def test_http_persists_workspace_scope_and_refuses_scope_change(tmp_path):
 
 def test_cli_intake_scope_survives_command_and_platform_restarts(tmp_path, capsys):
     home, org, role, workspaces, tasks = setup(tmp_path)
-    arguments = ['--data-home', str(home), 'org', 'intake', org.id, 'CLI明确范围',
+    arguments = ['--data-home', str(home), 'org', 'intake', org.id, 'CLI explicit scope',
                  '--request-id', 'cli-scope', '--intent', 'directive', '--role-id', role.id,
                  '--workspace-id', workspaces[0].id]
     assert main(arguments) == 0

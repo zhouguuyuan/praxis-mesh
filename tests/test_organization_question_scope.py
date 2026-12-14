@@ -1,4 +1,4 @@
-"""通用组织查询遵守明确 Workspace/Task，不把其他环境的工作混入回答。"""
+"""Organization queries respect explicit Workspace/Task, excluding other-environment work."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,11 +14,11 @@ def world(tmp_path):
             project.mkdir()
         first, second = [platform.workspaces.attach(project) for project in projects]
         service = platform.organization
-        org = service.create('多工作环境组织', workspace_id=first.id)
+        org = service.create('Multi-workspace organization', workspace_id=first.id)
         service.link_workspace(org.id, second.id)
-        role = service.create_role(org.id, '持续研究')
-        first_task = service.create_task(role.id, first.id, '第一环境的目标', ['形成结论'])
-        second_task = service.create_task(role.id, second.id, '第二环境的目标', ['形成结论'])
+        role = service.create_role(org.id, 'Ongoing research')
+        first_task = service.create_task(role.id, first.id, 'First environment goal', ['Reach a conclusion'])
+        second_task = service.create_task(role.id, second.id, 'Second environment goal', ['Reach a conclusion'])
         yield platform, org, role, first, second, first_task, second_task
 
 
@@ -35,7 +35,7 @@ def test_question_task_state_matches_resolved_scope(world, scope):
                             workspace_id=first.id if scope == 'workspace' else None,
                             task_id=first_task.id if scope == 'task' else None)
     result = platform.organization_router(resolver=lambda payload: selected).receive(
-        org.id, '所选范围内的工作进展如何？', 'state-' + scope)
+        org.id, 'What is the work progress within the selected scope?', 'state-' + scope)
     expected = {first_task.id, second_task.id} if scope == 'organization' else {first_task.id}
     assert result['error'] is None
     assert result['response']['status'] == 'state'
@@ -49,11 +49,11 @@ def test_question_task_state_matches_resolved_scope(world, scope):
 def test_workspace_filter_precedes_task_limit(world):
     platform, org, role, first, second, first_task, _ = world
     for number in range(101):
-        platform.organization.create_task(role.id, second.id, f'其他环境优先工作{number}',
-                                          ['形成结论'], priority=100)
+        platform.organization.create_task(role.id, second.id, f'Priority work in another environment {number}',
+                                          ['Reach a conclusion'], priority=100)
     selected = status_route(role.id, workspace_id=first.id)
     result = platform.organization_router(resolver=lambda payload: selected).receive(
-        org.id, '只查询第一环境', 'bounded-state',
+        org.id, 'Query first environment only', 'bounded-state',
         role_id=role.id, workspace_id=first.id)
     assert result['error'] is None
     assert [task['id'] for task in result['response']['tasks']] == [first_task.id]
@@ -69,7 +69,7 @@ def test_http_question_persists_only_selected_workspace_state(world):
     with TestClient(app, base_url='http://127.0.0.1:8765',
                     headers={'Authorization': 'Bearer ' + token}) as client:
         result = client.post(f'/api/organizations/{org.id}/interact', json={
-            'content': '第一环境的进展如何？', 'request_id': 'http-scope',
+            'content': 'What is the progress in the first environment?', 'request_id': 'http-scope',
             'workspace_id': first.id, 'role_id': role.id,
         })
         assert result.status_code == 201, result.text

@@ -1,4 +1,4 @@
-"""对显式选择的本机网关作有界只读投影；不导入网关配置或凭据。"""
+"""Bounded read-only projection of an explicitly selected local gateway without importing configuration or credentials."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +17,7 @@ def validate_gateway_url(value: str | None) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or any(character.isspace() for character in value):
-        raise ValueError("gateway-url 须为不含空白的本机 HTTP(S) 地址")
+        raise ValueError("gateway-url must be a local HTTP(S) address without whitespace")
     try:
         parsed = urlsplit(value)
         port = parsed.port
@@ -29,7 +29,7 @@ def validate_gateway_url(value: str | None) -> str | None:
     except (TypeError, ValueError):
         valid = False
     if not valid:
-        raise ValueError("gateway-url 须为不含凭据、查询或子路径的本机 HTTP(S) 地址")
+        raise ValueError("gateway-url must be a local HTTP(S) address without credentials, query or subpaths")
     return value.rstrip("/")
 
 
@@ -39,16 +39,16 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _get(base: str, path: str) -> dict:
-    # 本机服务不经过环境代理，不携带平台 Bearer/cookie，不跟随重定向。
+    # Local services bypass environment proxies; send no platform Bearer/cookies and follow no redirects.
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     req = Request(base + path, headers={"Accept": "application/json", "User-Agent": "local-readonly-client"})
     with opener.open(req, timeout=1.5) as response:
         raw = response.read(_LIMIT + 1)
     if len(raw) > _LIMIT:
-        raise ValueError("网关响应超过 1MiB 上限")
+        raise ValueError("Gateway response exceeds 1 MiB")
     data = json.loads(raw)
     if not isinstance(data, dict):
-        raise ValueError("网关响应不是 JSON 对象")
+        raise ValueError("Gateway response is not a JSON object")
     return data
 
 
@@ -66,14 +66,14 @@ def _boolean(value):
 
 def _rows(value, *, tail=False):
     if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
-        raise ValueError("网关响应缺少预期列表，请检查网关版本")
+        raise ValueError("Gateway response lacks an expected list; inspect the gateway version")
     return value[-200:] if tail else value[:200]
 
 
 def _health(data):
     stats = data.get("stats")
     if not isinstance(stats, dict) or not isinstance(stats.get("by_provider"), dict):
-        raise ValueError("网关响应缺少运行统计，请检查网关版本")
+        raise ValueError("Gateway response lacks runtime statistics; inspect the gateway version")
     active = [{key: _text(row.get(key)) for key in ("alias", "provider", "model", "phase")}
               | {"elapsed_s": _number(row.get("elapsed_s"))} for row in _rows(stats.get("active"))]
     recent = [{key: _text(row.get(key)) for key in ("alias", "provider", "model", "error_class")}
@@ -94,7 +94,7 @@ def _health(data):
 def _models(data):
     running = data.get("running")
     if not isinstance(running, dict):
-        raise ValueError("网关响应缺少运行模型快照，请检查网关版本")
+        raise ValueError("Gateway response lacks runtime model snapshots; inspect the gateway version")
     providers = [{"id": _text(row.get("id")),
                   "models": [_text(model) for model in row.get("models", [])[:200] if isinstance(model, str)]}
                  for row in _rows(running.get("providers"))]
@@ -104,7 +104,7 @@ def _models(data):
                for row in _rows(running.get("execution_targets", [])) if isinstance(row.get("id"), str)}
     raw_pools = running.get("model_pools", {})
     if not isinstance(raw_pools, dict):
-        raise ValueError("网关模型池格式无效")
+        raise ValueError("Invalid gateway model-pool schema")
     pools = [{"id": _text(name), "targets": [targets.get(target, {"id": _text(target), "model": "",
                                                                 "provider": None, "agent": None})
                                             for target in members[:200] if isinstance(target, str)]}
@@ -115,7 +115,7 @@ def _models(data):
 def _quota(data):
     providers = data.get("providers")
     if not isinstance(providers, dict):
-        raise ValueError("网关响应缺少额度来源，请检查网关版本")
+        raise ValueError("Gateway response lacks quota provenance; inspect the gateway version")
     result = []
     for provider, row in list(providers.items())[:200]:
         if not isinstance(row, dict):
@@ -142,11 +142,11 @@ def _section(base, path, transform, empty):
     try:
         return {"status": "ok", "error": None} | transform(_get(base, path))
     except HTTPError as exc:
-        error = f"网关读取失败：HTTP {exc.code}"
+        error = f"Gateway read failed: HTTP {exc.code}"
     except (URLError, TimeoutError, OSError):
-        error = "无法连接本机网关或读取超时；请检查服务及启动参数"
+        error = "Cannot connect to local gateway or read timed out; inspect service/startup arguments"
     except (ValueError, TypeError, KeyError):
-        error = "网关响应格式不兼容或超过限制；请检查网关版本"
+        error = "Gateway response schema is incompatible or oversized; inspect the gateway version"
     return {"status": "error", "error": error} | empty
 
 
@@ -158,9 +158,9 @@ def snapshot(url: str | None) -> dict:
     result = {"schema": SCHEMA, "configured": base is not None, "url": base,
               "sampled_at": time.time(), "status": "disabled"}
     if base is None:
-        return result | {name: {"status": "error", "error": "未配置网关连接"} | empty
+        return result | {name: {"status": "error", "error": "Gateway connection is unconfigured"} | empty
                          for name, (_, _, empty) in sections.items()}
-    # 三个固定只读接口独立采样，单个失败不把其他来源伪装成空数据。
+    # Sample three fixed read-only endpoints independently; one failure must not turn other sources into apparently empty data.
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {name: pool.submit(_section, base, path, transform, empty)
                    for name, (path, transform, empty) in sections.items()}

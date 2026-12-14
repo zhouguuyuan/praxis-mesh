@@ -1,4 +1,4 @@
-"""可信宿主配置与资源生命周期；不加载权重、不启动监听服务。"""
+"""Trusted host configuration/resource lifetime without weights or listeners."""
 from contextlib import contextmanager
 from pathlib import Path
 import subprocess
@@ -21,9 +21,9 @@ def test_default_is_stdlib_only_and_does_not_import_vectors():
 
 @pytest.mark.parametrize("options", [{"model_path": "/model"}, {"index_path": "/index"}])
 def test_partial_configuration_fails_without_creating_paths(options):
-    with pytest.raises(ValueError, match="同时指定"):
+    with pytest.raises(ValueError, match="Specify both"):
         with open_context_index(**options):
-            pytest.fail("不完整配置不能开启宿主")
+            pytest.fail("Incomplete configuration must not start the host")
 
 
 @pytest.mark.parametrize("fail", [False, True])

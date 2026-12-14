@@ -1,4 +1,4 @@
-"""Claude Code 原生无头适配；不设置 permission bypass 或重写模型服务。"""
+"""Native headless Claude Code adapter; no permission bypass or model-service rewrite."""
 from __future__ import annotations
 
 from .process import ProcessRuntime, RuntimeEvent, RuntimeRequest
@@ -52,7 +52,7 @@ class ClaudeCodeRuntime(ProcessRuntime):
                         "content": block.get("content"),
                     }))
         elif kind == "result":
-            # 原生轮次终态原样交给上层；这里绝不据此标记 Task succeeded。
+            # Pass native turn terminal states through unchanged; never mark a Task succeeded here.
             events.append(RuntimeEvent("agent.turn_ended", record))
             if "usage" in record:
                 events.append(RuntimeEvent("usage.updated", {"usage": record["usage"]}))

@@ -1,4 +1,4 @@
-"""扩展适配只使用合成 CLI、官方 ACP echo Agent 和临时 Git 仓库。"""
+"""Extension adapters use synthetic CLIs, the official ACP echo Agent and temporary Git repositories only."""
 from dataclasses import replace
 import importlib.util
 import json
@@ -20,7 +20,7 @@ from praxismesh.runtime.process import ProcessRuntime
 def run_request(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    return RuntimeRequest("extension_run", "本地合成任务", project, timeout=8)
+    return RuntimeRequest("extension_run", "Local synthetic task", project, timeout=8)
 
 
 class FixtureRuntime(ProcessRuntime):
@@ -68,7 +68,7 @@ def git_project(tmp_path):
     (root / "module").mkdir()
     (root / "module" / "source.txt").write_text("module")
     subprocess.run(["git", "-C", str(root), "add", "."], check=True)
-    # 仅提交本测试生成的临时 fixture，不提交用户工程。
+    # Commit only this test’s temporary fixture, never user projects.
     subprocess.run(["git", "-C", str(root), "-c", "user.name=Fixture", "-c",
                     "user.email=fixture@example.invalid", "commit", "-qm", "fixture"], check=True)
     return root
@@ -115,7 +115,7 @@ def test_worktree_consumed_by_runtime_not_just_planned(tmp_path, git_project):
 
 
 def test_worktree_cannot_be_created_inside_source(tmp_path, git_project):
-    with pytest.raises(ValueError, match="源仓库之外"):
+    with pytest.raises(ValueError, match="outside the source repository"):
         WorktreeEnvironment(git_project / "bad").prepare(["echo", "x"], git_project)
     assert not (git_project / "bad").exists()
 
@@ -128,12 +128,12 @@ def test_ssh_remote_shell_quotes_every_argument_without_connecting(tmp_path):
     plan = env.prepare([sys.executable, "-I", "-c", "import sys,json; print(json.dumps(sys.argv[1:]))", argument], tmp_path)
     assert "BatchMode=yes" in plan.argv and "StrictHostKeyChecking=yes" in plan.argv
     assert plan.argv[-2] == "user@known-host"
-    # 只本地执行已quote的命令字符串，不连接任何远程主机。
+    # Execute the quoted command locally only, never connect to a remote host.
     echoed = subprocess.run(["sh", "-c", plan.argv[-1]], cwd=tmp_path, text=True, capture_output=True, check=True)
     assert json.loads(echoed.stdout) == [argument]
     assert not (tmp_path / "BAD").exists() and not (remote / "BAD").exists()
     assert plan.close()["cleanup"]["status"] == "remote_unknown"
-    with pytest.raises(NotImplementedError, match="只读"):
+    with pytest.raises(NotImplementedError, match="read-only"):
         env.prepare(["echo", "x"], tmp_path, "read-only")
 
 
@@ -150,7 +150,7 @@ def test_container_is_offline_unprivileged_and_owned_cleanup(tmp_path, monkeypat
     assert "--host=unix:///var/run/docker.sock" in plan.argv
     assert "--cap-drop=ALL" in plan.argv and "--security-opt=no-new-privileges" in plan.argv
     assert "--read-only" in plan.argv and "--privileged" not in plan.argv
-    # 宿主客户端连接本机 socket 不等于把 socket 挂进容器。
+    # A host client using a local socket does not mount that socket inside a container.
     mount = plan.argv[plan.argv.index("--mount") + 1]
     assert "docker.sock" not in mount
     assert mount.endswith(",readonly")
@@ -181,7 +181,7 @@ def test_container_cleanup_will_not_delete_wrong_owner(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    with pytest.raises(RuntimeError, match="归属标签"):
+    with pytest.raises(RuntimeError, match="ownership labels"):
         plan.close()
     assert len(calls) == 1 and "rm" not in calls[0]
 
@@ -194,7 +194,7 @@ def sdk_python():
         return configured
     if importlib.util.find_spec("acp"):
         return sys.executable
-    pytest.skip("ACP SDK 未安装；可用 ACP_TEST_PYTHON 指定已装官方 SDK 的独立解释器")
+    pytest.skip("ACP SDK absent; ACP_TEST_PYTHON may select a separate interpreter with the official SDK installed")
 
 
 @pytest.fixture
@@ -301,5 +301,5 @@ def test_acp_model_selection_is_negotiated_without_permission_changes(tmp_path, 
     assert runtime.capabilities()["model_selection"] == "negotiated"
     assert runtime.capabilities()["permission_requests"] == "deny-only"
     assert not runtime.capabilities()["send"]
-    with pytest.raises(NotImplementedError, match="仅支持 Local"):
+    with pytest.raises(NotImplementedError, match="supports Local"):
         ACPRuntime(tmp_path, environment=ContainerEnvironment("fixture:1"))

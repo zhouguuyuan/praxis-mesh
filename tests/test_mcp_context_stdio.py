@@ -1,6 +1,6 @@
-"""实际 root CLI → 官方 MCP stdio → 本地 ONNX/Qdrant。
+"""Actual root CLI → official MCP stdio → local ONNX/Qdrant.
 
-复用微型合成模型，仅验证宿主配置、进程边界和真实检索，不是 BGE 权重／质量验收。
+Tiny synthetic model verifies host configuration/process boundaries/actual retrieval, not BGE weights/quality.
 """
 import asyncio
 import os
@@ -16,7 +16,7 @@ from mcp.client.stdio import stdio_client
 
 from praxismesh.sdk import Platform
 from praxismesh.vectors import BGEM3ONNXEmbedder, QdrantMemoryIndex
-from test_bge_onnx import tiny_model  # 复用已验证的离线图夹具，不复制模型生成器。
+from test_bge_onnx import tiny_model  # Reuse the verified offline graph, not another generator.
 
 
 def test_real_cli_stdio_consumes_explicit_local_index_and_releases_it(tmp_path, tiny_model):
@@ -34,7 +34,7 @@ def test_real_cli_stdio_consumes_explicit_local_index_and_releases_it(tmp_path, 
         with QdrantMemoryIndex(index_path, embedder) as index:
             assert index.index(service.store, scope, [record["id"]])["indexed"] == 1
     entry = Path(__file__).resolve().parents[1] / "scripts" / "praxismesh"
-    # 只读复用现成官方 SDK 依赖；实际执行根 CLI，不初始化部署实例。
+    # Reuse existing official SDK dependencies read-only; execute actual root CLI without deployment state.
     dependencies = str(Path(mcp.__file__).resolve().parents[1])
     environment = {**os.environ, "PYTHONPATH": dependencies, "HF_HUB_OFFLINE": "1",
                    "HF_HUB_DISABLE_TELEMETRY": "1", "OPENBLAS_NUM_THREADS": "2",
@@ -63,6 +63,6 @@ def test_real_cli_stdio_consumes_explicit_local_index_and_releases_it(tmp_path, 
                     assert [row["id"] for row in result["records"]] == [record["id"]]
                     assert result["records"][0]["instruction_priority"] == "data_only"
     asyncio.run(consume())
-    # stdio 宿主退出后同目录可重新打开；不能仅凭进程退出宣称检索成功。
+    # After stdio exit the index can reopen; process exit alone does not prove retrieval success.
     with QdrantMemoryIndex(index_path, embedder) as reopened:
         assert reopened.client.count(reopened.collection).count == 1

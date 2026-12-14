@@ -1,4 +1,4 @@
-"""原生检索消费五层 Memory；私有两层只来自有效的宿主固定执行。"""
+"""Native retrieval consumes five Memory tiers; private tiers require valid host-bound Execution."""
 import asyncio
 import sqlite3
 
@@ -18,9 +18,9 @@ def setup(tmp_path):
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('五层检索', workspace_id=workspace.id)
+        org = service.create('Five-tier retrieval', workspace_id=workspace.id)
         role = service.create_role(org.id, 'Research')
-        task = service.create_task(role.id, workspace.id, '检索自己知识', ['已核对'])
+        task = service.create_task(role.id, workspace.id, 'Retrieve own knowledge', ['Checked'])
         actor = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(actor.id, role.id, ttl=300)
         execution = service.claim(lease.id, lease.token, task.id)
@@ -28,7 +28,7 @@ def setup(tmp_path):
                   ('task', task.id), ('agent', actor.id)]
         visible = [service.remember(org.id, scope, owner, f'scopefixture own-{scope}', 'human')
                    for scope, owner in scopes]
-        other_task = service.create_task(role.id, workspace.id, '其他任务', ['已核对'])
+        other_task = service.create_task(role.id, workspace.id, 'Other task', ['Checked'])
         other_actor = service.register(org.id, workspace.id, 'manual')
         other_role = service.create_role(org.id, 'Other')
         for scope, owner in [('task', other_task.id), ('agent', other_actor.id), ('role', other_role.id)]:

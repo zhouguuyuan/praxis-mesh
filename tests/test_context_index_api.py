@@ -1,4 +1,4 @@
-"""真实 Qdrant + API 线程池接线；二维确定性编码不是 BGE 质量或模型调用验收。"""
+"""Actual Qdrant + API threadpool; deterministic 2D encoding is not BGE/model acceptance."""
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -26,7 +26,7 @@ class Encoder:
         self.active += 1
         self.maximum = max(self.maximum, self.active)
         try:
-            time.sleep(0.005)  # 释放 GIL，允许重叠请求暴露缺失的模型锁。
+            time.sleep(0.005)  # Release GIL so overlapping requests reveal missing model locks.
             self.calls.append((threading.get_ident(), list(texts)))
             return [[1.0, 0.0] for _ in texts]
         finally:
@@ -47,7 +47,7 @@ def connected(tmp_path):
         app = create_app(home, token="vector-fixture", context_index=index)
         with TestClient(app, base_url="http://127.0.0.1", headers={"Authorization": "Bearer vector-fixture"}) as client:
             yield client, home, workspaces, index, encoder
-        # create_app 借用、不关闭共享索引。
+        # create_app borrows the shared index without closing it.
         assert index.client.count(index.collection).count >= 0
 
 
@@ -66,7 +66,7 @@ def search(client, workspace, query="中文无词面交集"):
 def test_explicit_producer_api_thread_consumption_and_stale_versions(connected):
     client, _, (workspace, _), index, encoder = connected
     record = write(client, workspace)
-    assert encoder.calls == []  # 写 SQLite 不自动启动模型。
+    assert encoder.calls == []  # SQLite writes never automatically start models.
     assert search(client, workspace)["records"] == []
     route = f"/api/workspaces/{workspace.id}/memory"
     indexed = client.post(route + "/index", json={"record_ids": [record["id"]]})
@@ -77,7 +77,7 @@ def test_explicit_producer_api_thread_consumption_and_stale_versions(connected):
     assert [row["id"] for row in response["records"]] == [record["id"]]
     assert response["records"][0]["instruction_priority"] == "data_only"
     assert all(thread != threading.get_ident() for thread, _ in encoder.calls)
-    # 更新正文不会偷偷重建向量；旧向量不为新版本背书。
+    # Content updates never secretly reindex; old vectors cannot endorse new versions.
     assert client.patch(route + "/" + record["id"], json={"content": "replacement policy"}).status_code == 200
     assert search(client, workspace)["records"] == []
     assert search(client, workspace, "replacement")["records"]

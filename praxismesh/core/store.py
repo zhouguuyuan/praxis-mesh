@@ -1,4 +1,4 @@
-"""SQLite 是状态和事件的唯一真源；领域更新与事件在同一事务提交。"""
+"""SQLite exclusively owns state/events; domain updates and events commit in one transaction."""
 from __future__ import annotations
 
 import fcntl
@@ -80,27 +80,27 @@ class Store:
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = self.home / "platform.sqlite3"
         if self.path.is_symlink():
-            raise ValueError("平台数据库不能是符号链接")
-        # 在 SQLite 打开前限制新文件权限；不改变调用方 umask。
+            raise ValueError("Platform database must not be a symbolic link")
+        # Restrict new-file permissions before opening SQLite without changing the caller’s umask.
         fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
         os.close(fd)
         self.connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys=ON")
-        # WAL 切换与 DDL 只由初始化者执行；并发入口不能各自在新连接抢 journal 锁。
+        # Only the initializer performs WAL switching/DDL; concurrent entry points must not compete for journal locks.
         lock_fd = os.open(self.home / "initialize.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, 3, 4, 5, 6, 7):
-                raise ValueError(f"不支持数据库版本 {version}；请使用匹配版本，不能自动降级")
+                raise ValueError(f"Unsupported database version {version}; use a matching version. Automatic downgrade is forbidden")
             mode = self.connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode.lower() != "wal":
                 self.connection.execute("PRAGMA journal_mode=WAL")
             if version < 7:
                 from .organization_schema import migrate
-                # 初建、历史升级与组织迁移是同一次提交；executescript 会隐式提交，
-                # 因此与组织迁移一样逐条执行受控 DDL，不在失败时留下中间版本。
+                # Initial creation, historical upgrades and organization migration share one commit. executescript implicitly commits,
+                # so execute controlled DDL individually, avoiding intermediate versions on failure.
                 with self.transaction() as db:
                     if version == 0:
                         for statement in _SCHEMA.split(';'):
@@ -128,20 +128,20 @@ class Store:
 
     @contextmanager
     def transaction(self, *, immediate=True):
-        """写路径默认先取得写锁；多查询快照可显式选择 deferred 事务。"""
+        """Write paths acquire locks by default; multiquery snapshots may explicitly choose deferred transactions."""
         self.connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
         try:
             yield self.connection
             self.connection.execute("COMMIT")
         except BaseException:
-            # SQLite 的冲突策略或错误可能已回滚；不能用清理错误掩盖原始失败。
+            # SQLite conflict handling/errors may already roll back; cleanup errors must not hide original failures.
             if self.connection.in_transaction:
                 self.connection.execute("ROLLBACK")
             raise
 
     @contextmanager
     def schema_transaction(self):
-        """扩展初始化独立提交或使用 savepoint；不取得调用方事务的提交权。"""
+        """Extension initialization commits independently or uses savepoints without owning the caller’s transaction commit."""
         if not self.connection.in_transaction:
             with self.transaction() as db:
                 yield db
@@ -152,7 +152,7 @@ class Store:
             yield self.connection
             self.connection.execute(f"RELEASE SAVEPOINT {name}")
         except BaseException:
-            # 原生错误可能已经撤销整个事务与 savepoint，不能掩盖原始失败。
+            # Native errors may already remove the entire transaction/savepoint; never hide the original failure.
             if self.connection.in_transaction:
                 self.connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
                 self.connection.execute(f"RELEASE SAVEPOINT {name}")
@@ -167,9 +167,9 @@ class Store:
 
     def events(self, workspace_id: str, *, task_id: str | None = None, after: int = 0, limit: int = 100):
         if not 1 <= limit <= 1000 or after < 0:
-            raise ValueError("事件分页须为 after>=0、1<=limit<=1000")
+            raise ValueError("Event pagination requires after>=0、1<=limit<=1000")
         if task_id is None:
-            # 工作空间视图只返回公共事件；任务私有事件必须指定任务。
+            # Workspace views return public events only; private task events require an explicit task.
             rows = self.connection.execute(
                 "SELECT * FROM events WHERE workspace_id=? AND task_id IS NULL AND seq>? ORDER BY seq LIMIT ?",
                 (workspace_id, after, limit),

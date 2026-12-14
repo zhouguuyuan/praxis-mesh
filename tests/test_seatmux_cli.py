@@ -1,4 +1,4 @@
-"""公开 harness 契约的 CLI 薄接线；不查询账号、不调用 SeatMux 或模型。"""
+"""Thin public harness CLI contracts, without account queries/SeatMux/models."""
 import pytest
 
 from praxismesh.cli import parser
@@ -18,7 +18,7 @@ def test_seatmux_cli_exposes_same_public_agents(agent):
 def test_seatmux_cli_default_keeps_external_auto_policy():
     args = parser().parse_args(['run', 'synthetic-task', '--runtime', 'seatmux', '--seatmux-agent', 'antigravity'])
     assert args.seatmux_account == 'auto'
-    assert args.model is None  # 是否缺必需输入由同一个 Runtime 在启动前明确拒绝。
+    assert args.model is None  # The same Runtime rejects missing required inputs before launch.
 
 
 def test_seatmux_cli_rejects_unknown_harness(capsys):

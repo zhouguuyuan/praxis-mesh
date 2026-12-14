@@ -1,4 +1,4 @@
-"""通过官方 ACP SDK 工作进程接入 stdio Agent；SDK 是可选依赖。"""
+"""Connect a stdio Agent through an official ACP SDK worker; SDK dependency is optional."""
 from __future__ import annotations
 
 import importlib.util
@@ -18,14 +18,14 @@ class ACPRuntime(ProcessRuntime):
 
     def __init__(self, home, *, agent_command=None, python_executable=None, environment=None):
         if environment is not None and getattr(environment, "name", None) not in {"local", "worktree"}:
-            raise NotImplementedError("ACP SDK worker 目前仅支持 Local/Worktree 环境；不会把宿主路径转发给远端或容器")
+            raise NotImplementedError("ACP SDK worker currently supports Local/Worktree only; host paths are never forwarded to remote hosts or containers")
         super().__init__(home, executable=python_executable or sys.executable, environment=environment)
         self.agent_command = list(agent_command or ["opencode", "acp"])
         if not self.agent_command or any(not isinstance(arg, str) or "\x00" in arg
                                          for arg in self.agent_command):
-            raise ValueError("ACP Agent 命令必须是非空的参数列表")
+            raise ValueError("ACP Agent command must be a nonempty argument list")
         if not self.agent_command[0] or self.agent_command[0].startswith("-"):
-            raise ValueError("ACP Agent 可执行程序无效")
+            raise ValueError("Invalid ACP Agent executable")
 
     def capabilities(self):
         result = super().capabilities()
@@ -41,18 +41,18 @@ class ACPRuntime(ProcessRuntime):
             "environments": ["local", "worktree"],
             "permission_requests": "deny-only",
             "cancel_transport": "session/cancel with process-group fallback",
-            "detail": "复用官方 ACP SDK；不提供文件/终端客户端工具；权限请求明确拒绝，不自动授权",
+            "detail": "Reuse official ACP SDK without file/terminal client tools; explicitly reject permission requests rather than auto-approve",
         })
         return result
 
     def command(self, request: RuntimeRequest):
         if not shutil.which(self.agent_command[0]):
-            raise FileNotFoundError(f"未安装 ACP Agent：{self.agent_command[0]}")
+            raise FileNotFoundError(f"ACP Agent not installed:{self.agent_command[0]}")
         if os.path.abspath(self.executable) == os.path.abspath(sys.executable):
             if importlib.util.find_spec("acp") is None:
-                raise ImportError("ACP 需要可选依赖：安装 praxismesh 的 acp extra，不会自动安装或联网")
+                raise ImportError("ACP requires the optional praxismesh acp extra; no automatic installation or network access")
         worker = Path(__file__).with_name("acp_worker.py")
-        # worker 从环境准备后的实际进程 cwd 建立 ACP session，避免 Worktree 被原始宿主路径覆盖。
+        # Create ACP sessions from the environment-prepared worker cwd, not the original host path overriding Worktree.
         command = [self.executable, "-I", str(worker), "--agent-json", json.dumps(self.agent_command)]
         if request.session_id:
             command += [f"--session={request.session_id}"]
@@ -85,7 +85,7 @@ class ACPRuntime(ProcessRuntime):
             if update_kind == "tool_call":
                 return [RuntimeEvent("tool.started", update)]
             if update_kind == "tool_call_update":
-                # 非终态更新不伪造成工具完成。
+                # Nonterminal updates are not fabricated tool completions.
                 if update.get("status") in {"completed", "failed"}:
                     return [RuntimeEvent("tool.finished", update)]
             if update_kind == "usage_update":

@@ -1,4 +1,4 @@
-"""受控进程的有界二进制诊断采集；启动、期限和进程组回收归调用方。"""
+"""Bounded binary diagnostics from controlled processes; caller owns start/deadline/process-group cleanup."""
 from __future__ import annotations
 
 import os
@@ -15,7 +15,7 @@ def validate_output_limit(value: int) -> int:
 
 
 class BoundedLog:
-    """累计日志预算，包括头尾；不拥有底层binary sink，不暴露直写fd。"""
+    """Aggregate head/tail log budget without ownership of the binary sink or exposed direct-write descriptors."""
 
     def __init__(self, sink, limit_bytes=DEFAULT_OUTPUT_LIMIT_BYTES):
         self.limit_bytes = validate_output_limit(limit_bytes)
@@ -64,7 +64,7 @@ class BoundedLog:
 
 
 class OutputCapture:
-    """每次pump至多4个64KiB块；不会替调用方启动/终止/等待进程。"""
+    """Pump at most four 64 KiB chunks per call; never start/terminate/wait on behalf of callers."""
 
     def __init__(self, proc, *, stdout_sink, stderr_sink=None,
                  limit_bytes=DEFAULT_OUTPUT_LIMIT_BYTES):

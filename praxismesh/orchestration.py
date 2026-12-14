@@ -1,4 +1,4 @@
-"""提出模型能力需求并向既有 Platform 一次派工；Provider、账号和重试仍归网关／Runtime。"""
+"""Describe model requirements and dispatch once through Platform; gateway/Runtime retain Provider/account/retry ownership."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -12,7 +12,7 @@ FailureKind = Literal["capacity", "environment", "timeout", "permission", "rate_
 
 def _text(value, field_name):
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{field_name} 必须是非空字符串")
+        raise ValueError(f"{field_name} must be a nonempty string")
     return value.strip()
 
 
@@ -21,19 +21,19 @@ def _nonnegative(value, field_name):
         isinstance(value, bool) or not isinstance(value, (int, float))
         or not math.isfinite(value) or value < 0
     ):
-        raise ValueError(f"{field_name} 必须是有限非负数或 None")
+        raise ValueError(f"{field_name} must be finite and nonnegative or None")
 
 
 def _tokens(value, field_name):
     if value is not None and (type(value) is not int or value < 0):
-        raise ValueError(f"{field_name} 必须是非负整数或 None")
+        raise ValueError(f"{field_name} must be a nonnegative integer or None")
 
 
 def _capabilities(values):
     if values is None:
         return None
     if isinstance(values, str):
-        raise ValueError("capabilities 必须是字符串集合，而非单个字符串")
+        raise ValueError("capabilities must be a collection of strings, not a single string")
     return frozenset(_text(value, "capability") for value in values)
 
 
@@ -49,14 +49,14 @@ class ModelProfile:
     def __post_init__(self):
         object.__setattr__(self, "id", _text(self.id, "id"))
         if self.tier not in {"sub", "super"}:
-            raise ValueError("模型 tier 必须显式为 sub 或 super，不能从名称或角色推断")
+            raise ValueError("Model tier must explicitly be sub or super, never inferred from name/Role")
         object.__setattr__(self, "capabilities", _capabilities(self.capabilities))
         _tokens(self.context_limit, "context_limit")
         if self.availability not in {"available", "unavailable", "busy", "unknown"}:
-            raise ValueError("未知 availability")
+            raise ValueError("Unknown availability")
         if self.pricing is not None:
             if not isinstance(self.pricing, Mapping):
-                raise ValueError("pricing 必须是公开数值映射或 None")
+                raise ValueError("pricing must be a public numeric mapping or None")
             pricing = dict(self.pricing)
             for key, value in pricing.items():
                 _text(key, "pricing key")
@@ -74,7 +74,7 @@ class ModelProfile:
 
 
 class GatewayDiscovery(Protocol):
-    """由外部适配器提供公开目录；核心不导入 gateway 或读取认证配置。"""
+    """External adapters supply public catalogs; Core imports no gateway or authentication configuration."""
     def model_profiles(self) -> Sequence[ModelProfile]: ...
 
 
@@ -87,11 +87,11 @@ class Failure:
 
     def __post_init__(self):
         if self.kind not in {"capacity", "environment", "timeout", "permission", "rate_limit", "task_unclear", "unknown"}:
-            raise ValueError("未知故障类型；不能凭任意错误文本推断模型能力不足")
+            raise ValueError("Unknown failure kind; arbitrary error text cannot establish model capability insufficiency")
         if self.native_started is not None and type(self.native_started) is not bool:
-            raise ValueError("native_started 必须为 bool 或 None")
+            raise ValueError("native_started must be bool or None")
         if type(self.partial_work) is not bool:
-            raise ValueError("partial_work 必须为 bool")
+            raise ValueError("partial_work must be bool")
         if self.evidence is not None:
             _text(self.evidence, "failure evidence")
 
@@ -110,12 +110,12 @@ class TaskFeatures:
 
     def __post_init__(self):
         if self.complexity not in {"low", "medium", "high"} or self.risk not in {"low", "medium", "high"}:
-            raise ValueError("complexity/risk 必须是 low、medium 或 high")
+            raise ValueError("complexity/risk must be low, medium or high")
         if type(self.deterministic) is not bool:
-            raise ValueError("deterministic 必须是明确的 bool")
+            raise ValueError("deterministic must be an explicit bool")
         caps = _capabilities(self.required_capabilities)
         if caps is None:
-            raise ValueError("required_capabilities 必须是明确集合，可以为空")
+            raise ValueError("required_capabilities must be an explicit collection, possibly empty")
         object.__setattr__(self, "required_capabilities", caps)
         _tokens(self.context_tokens, "context_tokens")
         _tokens(self.estimated_input_tokens, "estimated_input_tokens")
@@ -123,7 +123,7 @@ class TaskFeatures:
         _nonnegative(self.budget_usd, "budget_usd")
         history = tuple(self.history)
         if any(not isinstance(item, Failure) for item in history):
-            raise ValueError("history 必须由结构化 Failure 组成")
+            raise ValueError("history must contain structured Failure records")
         object.__setattr__(self, "history", history)
 
 
@@ -159,7 +159,7 @@ class RouteProposal:
     transport: Literal["gateway", "native"]
     matches: tuple[ProfileMatch, ...]
     notes: tuple[str, ...] = ()
-    # 目录、请求等级及候选不是执行证据，不能推导以下字段。
+    # Catalogs, requested tiers and candidates are not execution evidence and cannot imply the following fields.
     served_model: None = field(default=None, init=False)
     usage: None = field(default=None, init=False)
     cost_usd: None = field(default=None, init=False)
@@ -171,7 +171,7 @@ class RouteProposal:
 
 
 def estimate_cost(profile: ModelProfile, features: TaskFeatures) -> float | None:
-    """仅算明确给出的未缓存 token 估算；未知价格／token 不补零。"""
+    """Estimate explicit uncached tokens only; missing prices/tokens never become zero."""
     if profile.pricing is None:
         return None
     input_rate = profile.pricing.get("input_per_million")
@@ -240,24 +240,24 @@ def match_profile(profile: ModelProfile, requirement: ModelRequirement,
 
 def propose(features: TaskFeatures, *, profiles: Sequence[ModelProfile] = (),
             discovery: GatewayDiscovery | None = None, transport="gateway") -> RouteProposal:
-    """纯建议，不启动、重试、降级、选号或改配置；候选顺序保持调用方目录顺序。"""
+    """Pure recommendations without startup/retry/downgrade/account selection/config edits; retain caller catalog order."""
     if transport not in {"gateway", "native"}:
-        raise ValueError("transport 只能是 gateway 或 native")
+        raise ValueError("transport must be gateway or native")
     if profiles and discovery is not None:
-        raise ValueError("profiles 与 discovery 只能选择一个目录来源")
+        raise ValueError("profiles and discovery are mutually exclusive catalog sources")
     if features.deterministic:
         return RouteProposal(ModelRequirement(
             "deterministic", features.required_capabilities, features.context_tokens,
             features.budget_usd, ("explicit_deterministic_operation",),
         ), transport, (), ("no_model_discovery_or_inference_needed",))
-    # native 模式不触发网关发现；没有网关不妨碍原生 Agent 使用。
+    # Native mode performs no gateway discovery and remains usable without a gateway.
     if discovery is not None and transport == "gateway":
         profiles = tuple(discovery.model_profiles())
     profiles = tuple(profiles)
     if any(not isinstance(profile, ModelProfile) for profile in profiles):
-        raise ValueError("目录必须返回 ModelProfile")
+        raise ValueError("Catalog must return ModelProfile objects")
     if len({profile.id for profile in profiles}) != len(profiles):
-        raise ValueError("模型目录 id 重复；不能合并为另一套隐式优先级")
+        raise ValueError("Duplicate model catalog IDs cannot create an implicit priority system")
     tier: Tier = "sub"
     reasons = ["bounded_local_cognition"]
     if features.complexity == "high":
@@ -276,7 +276,7 @@ def propose(features: TaskFeatures, *, profiles: Sequence[ModelProfile] = (),
     if tier == "sub" and (features.required_capabilities or features.context_tokens is not None):
         sub = [profile for profile in profiles if profile.tier == "sub" and profile.availability == "available"]
         strong = [profile for profile in profiles if profile.tier == "super" and profile.availability == "available"]
-        # 缺少元数据不等于能力不足；只在当前公开目录有明确适配项时建议较高等级。
+        # Missing metadata does not mean insufficient capability; suggest upgrades only for explicit compatible public entries.
         if (not any(_technical_fit(profile, features) is not False for profile in sub)
                 and any(_technical_fit(profile, features) is True for profile in strong)):
             tier = "super"
@@ -311,23 +311,23 @@ class RecoveryAdvice:
 
 def advise_recovery(current_tier: Tier, failure: Failure) -> RecoveryAdvice:
     if current_tier not in {"deterministic", "sub", "super"}:
-        raise ValueError("未知 current_tier")
+        raise ValueError("Unknown current_tier")
     if failure.kind == "permission":
-        return RecoveryAdvice("stop_permission", "真实权限拒绝；不能换模型、账号或通道绕过")
+        return RecoveryAdvice("stop_permission", "Actual permission denial; no model/account/channel switching to bypass it")
     if failure.native_started is not False or failure.partial_work:
-        return RecoveryAdvice("inspect_existing_execution", "已启动、启动状态未知或有局部产物；先恢复事实，不自动重放", requires_approval=False)
+        return RecoveryAdvice("inspect_existing_execution", "Started, unknown startup or partial work; recover facts before any replay", requires_approval=False)
     if failure.kind == "capacity":
         if not failure.evidence:
-            return RecoveryAdvice("need_capacity_evidence", "不能把未证实的能力标签当作升级依据", requires_approval=False)
+            return RecoveryAdvice("need_capacity_evidence", "Unverified capability labels cannot justify upgrades", requires_approval=False)
         if current_tier == "sub":
-            return RecoveryAdvice("suggest_upgrade", "已有未启动的能力不足依据；升级仍需遵守预算与授权", "super")
-        return RecoveryAdvice("inspect_capacity", "当前等级无自动后继，不新增模型池或付费回退", requires_approval=False)
+            return RecoveryAdvice("suggest_upgrade", "Confirmed not-started capability insufficiency; upgrades still require budget and authorization", "super")
+        return RecoveryAdvice("inspect_capacity", "No automatic successor for this tier; no new pool or paid fallback", requires_approval=False)
     actions = {
-        "environment": ("repair_environment", "依赖或执行环境故障不是模型能力不足"),
-        "timeout": ("inspect_timeout", "超时不证明模型能力不足，不自动重放"),
-        "rate_limit": ("defer_to_gateway", "可用性与启动前选路归既有 canonical 池所有"),
-        "task_unclear": ("request_input", "目标或验收信息不足，需要必要补充"),
-        "unknown": ("inspect_failure", "故障类型未知，不推断能力不足"),
+        "environment": ("repair_environment", "Dependency/environment failure does not establish model insufficiency"),
+        "timeout": ("inspect_timeout", "Timeout does not prove model insufficiency or authorize automatic replay"),
+        "rate_limit": ("defer_to_gateway", "The existing canonical pool owns availability and prelaunch routing"),
+        "task_unclear": ("request_input", "Goal/acceptance information is insufficient; necessary clarification required"),
+        "unknown": ("inspect_failure", "Unknown failure kind; do not infer capability insufficiency"),
     }
     action, reason = actions[failure.kind]
     return RecoveryAdvice(action, reason, requires_approval=failure.kind == "task_unclear")
@@ -335,13 +335,13 @@ def advise_recovery(current_tier: Tier, failure: Failure) -> RecoveryAdvice:
 
 def profiles_from_gateway_targets(targets: Sequence[Mapping], *, tiers: Mapping[str, str],
                                   metadata: Mapping[str, Mapping] | None = None) -> tuple[ModelProfile, ...]:
-    """消费 ExecutionTarget.to_dict 的公开快照；等级与价格必须由真正生产者显式提供。"""
+    """Consume public ExecutionTarget.to_dict snapshots; real producers must explicitly supply tiers/prices."""
     metadata = metadata or {}
     profiles = []
     for target in targets:
         key = _text(target.get("id"), "target id")
         if key not in tiers:
-            raise ValueError(f"目标 {key} 缺少明确 tier；不能从 alias、model 或 agent 名称推断")
+            raise ValueError(f"Target {key} lacks explicit tier; never infer it from alias, model or agent name")
         extra = metadata.get(key, {})
         profiles.append(ModelProfile(
             key, tiers[key],
@@ -349,13 +349,13 @@ def profiles_from_gateway_targets(targets: Sequence[Mapping], *, tiers: Mapping[
             extra.get("context_limit"), extra.get("pricing"), extra.get("availability", "unknown"),
         ))
     if len({profile.id for profile in profiles}) != len(profiles):
-        raise ValueError("公开目标 id 重复")
+        raise ValueError("Duplicate public target ID")
     return tuple(profiles)
 
 
 @dataclass(frozen=True)
 class RuntimeBinding:
-    """可信宿主的显式执行目标，不是平台新建的模型池或 provider 选择器。"""
+    """Explicit trusted host execution binding, not another platform model pool/provider selector."""
     runtime: str
     model: str | None = None
     profile_id: str | None = None
@@ -368,41 +368,41 @@ class RuntimeBinding:
         if self.profile_id is not None:
             object.__setattr__(self, "profile_id", _text(self.profile_id, "profile_id"))
         if not isinstance(self.options, Mapping) or any(not isinstance(key, str) for key in self.options):
-            raise ValueError("options 必须是可信宿主的 Runtime 参数映射")
+            raise ValueError("options must be a trusted host Runtime-parameter mapping")
         if set(self.options) & {"task_id", "runtime", "model", "session_id"}:
-            raise ValueError("options 不能覆盖 Task/runtime/model 或隐式恢复会话；恢复使用原生明确入口")
+            raise ValueError("options cannot override Task/runtime/model or implicitly resume; use explicit native recovery")
         object.__setattr__(self, "options", dict(self.options))
 
 
 @dataclass(frozen=True)
 class ProgramBinding:
-    """确定性工作使用现有 Platform.program；不从配置或模型输出导入 callable。"""
+    """Use existing Platform.program for deterministic work; never import callables from configuration/model output."""
     operation: str
     callback: Callable[[], dict]
 
     def __post_init__(self):
         object.__setattr__(self, "operation", _text(self.operation, "operation"))
         if not callable(self.callback):
-            raise ValueError("确定性操作需要可信宿主的 callable")
+            raise ValueError("Deterministic operations require a trusted host callable")
 
 
 def execute_proposal(platform, task_id: str, features: TaskFeatures, *,
                      bindings: Mapping[Tier, RuntimeBinding | ProgramBinding],
                      profiles: Sequence[ModelProfile] = (), discovery: GatewayDiscovery | None = None,
                      transport="native", allow_upgrade=False):
-    """一次明确获授权的派工；能力推断与账号选择之间不加入重试循环。
+    """One explicitly authorized dispatch without a retry loop between capability reasoning and account selection.
 
-    allow_upgrade 仅承接宿主已有的升级批准，不授予新费用、权限或生产操作权。
-    budget 检查的是明确价格与 token 的估算，不是供应商账单硬上限。
+    allow_upgrade carries existing host approval only, never new spending, permissions or production authority.
+    budget checks explicit price/token estimates, not provider billing hard limits.
     """
     import uuid
 
     if not isinstance(features, TaskFeatures):
-        raise ValueError("features 必须是 TaskFeatures")
+        raise ValueError("features must be TaskFeatures")
     if type(allow_upgrade) is not bool:
-        raise ValueError("allow_upgrade 必须是明确 bool，不能从角色或字符串推断授权")
+        raise ValueError("allow_upgrade must be an explicit bool; Roles/strings cannot imply authorization")
     if not isinstance(bindings, Mapping) or set(bindings) - {"deterministic", "sub", "super"}:
-        raise ValueError("bindings 仅接受 deterministic/sub/super 的显式绑定")
+        raise ValueError("bindings accept only explicit deterministic/sub/super bindings")
     task = platform.tasks.get(task_id)
     route_id = uuid.uuid4().hex
     dispatched = False
@@ -414,8 +414,8 @@ def execute_proposal(platform, task_id: str, features: TaskFeatures, *,
 
     try:
         if profiles and discovery is not None:
-            raise ValueError("profiles 与 discovery 只能选择一个目录来源")
-        # 与 propose 一样，普通程序和 native 路径不触发网关目录探测。
+            raise ValueError("profiles and discovery are mutually exclusive catalog sources")
+        # Like propose, ordinary programs/native paths perform no gateway discovery.
         catalog = () if features.deterministic else tuple(profiles)
         if not features.deterministic and discovery is not None and transport == "gateway":
             catalog = tuple(discovery.model_profiles())
@@ -423,37 +423,37 @@ def execute_proposal(platform, task_id: str, features: TaskFeatures, *,
         tier = proposal.requirement.tier
         emit("route.proposed", {"proposal": proposal.to_dict()})
         if any(item.kind == "permission" for item in features.history):
-            raise PermissionError("存在原生权限拒绝，不能通过选路换模型、账号或通道重放")
+            raise PermissionError("Native permission denial exists; routing cannot replay through another model/account/channel")
         if any(item.native_started is not False or item.partial_work for item in features.history):
-            raise ValueError("历史执行已启动、启动未知或有局部成果；先核实原运行，不自动重放")
+            raise ValueError("Historical execution started, has unknown startup or partial work; inspect the original Run before replay")
         capacity_upgrade = tier == "super" and any(
             item.kind == "capacity" and item.native_started is False and not item.partial_work
             and item.evidence is not None for item in features.history[-1:]
         )
         if capacity_upgrade and not allow_upgrade:
-            raise PermissionError("已建议模型能力升级；需宿主已有真实批准，不自动增加费用")
+            raise PermissionError("Model upgrade recommended; real existing host approval required, without automatic spending increase")
         binding = bindings.get(tier)
         if tier == "deterministic":
             if not isinstance(binding, ProgramBinding):
-                raise NotImplementedError("确定性需求缺少 ProgramBinding；不会改用模型执行")
+                raise NotImplementedError("Deterministic requirements lack ProgramBinding; no model substitution")
             dispatched = True
             run = platform.program(task_id, binding.operation, binding.callback)
         else:
             if not isinstance(binding, RuntimeBinding):
-                raise NotImplementedError(f"{tier} 需求没有显式 RuntimeBinding；不静默降级或换池")
+                raise NotImplementedError(f"{tier} Requirements lack explicit RuntimeBinding; no silent downgrade/pool switch")
             match = None
             if binding.profile_id is not None:
                 match = next((item for item in proposal.matches if item.profile_id == binding.profile_id), None)
                 if match is None:
-                    raise ValueError("绑定的 profile_id 没有对应公开目录元数据，不能从模型名称补造")
+                    raise ValueError("Bound profile_id has no public metadata; model names cannot fabricate it")
                 if match.status in {"incompatible", "unavailable"}:
-                    raise ValueError("绑定的模型不满足能力/窗口/预算约束或明确不可用：" + ",".join(match.reasons))
+                    raise ValueError("Bound model violates capability/window/budget constraints or is explicitly unavailable:" + ",".join(match.reasons))
             if features.budget_usd is not None:
                 if match is None or match.estimated_cost_usd is None:
-                    raise ValueError("预算估算未知；需要明确 profile、单价和输入/输出 token，不把未知当免费")
+                    raise ValueError("Budget estimate unknown; explicit profile/prices/input-output tokens required, never assume free")
                 if match.estimated_cost_usd > features.budget_usd:
-                    raise ValueError("所需能力估算超预算，不静默降级或执行")
-            # options 可能包含私有连接信息，不能广播到事件。
+                    raise ValueError("Required capability estimate exceeds budget; no silent downgrade or execution")
+            # options may contain private connectivity details; never broadcast them in events.
             emit("route.selected", {"tier": tier, "runtime": binding.runtime,
                                     "requested_model": binding.model, "profile_id": binding.profile_id,
                                     "fit_status": match.status if match else "unknown",
@@ -462,7 +462,7 @@ def execute_proposal(platform, task_id: str, features: TaskFeatures, *,
             run = platform.run(task_id, binding.runtime, model=binding.model, **binding.options)
         persisted = platform.tasks.get_run(run.id)
         if persisted.task_id != task_id:
-            raise ValueError("执行入口没有返回选定 Task 的真实 Run，不视为派工成功")
+            raise ValueError("Execution entry returned no actual Run for the selected Task; dispatch is not successful")
         emit("route.dispatched", {"tier": tier, "run_status": persisted.status,
                                   "automatic_replay": False}, run_id=persisted.id)
         return persisted

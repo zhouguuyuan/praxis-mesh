@@ -1,15 +1,15 @@
 ---
 name: praxismesh
-description: 当用户要持久组织任务、角色接管或共享知识时接入 PraxisMesh；普通任务无需治理。
+description: Connect to PraxisMesh when the user needs persistent organizational tasks, role handoffs, or shared knowledge. Ordinary tasks do not require governance.
 ---
 
-# PraxisMesh 接入路由
+# PraxisMesh integration
 
-仅在用户明确要**持久组织任务、角色接管或共享知识**时使用本技能。普通一次性任务不要求接入治理。
+Use this skill only when the user explicitly needs **persistent organizational tasks, role handoffs, or shared knowledge**. Ordinary one-off tasks do not require governance.
 
-## 可靠起步
+## Reliable startup
 
-先查看实例状态；确认当前目录是用户选择的项目后，再登记工作区；需要组织语义时先看组织命令帮助：
+Check the instance status first. Confirm that the current directory is the project selected by the user before attaching a workspace. Read the organization command help before using organizational features:
 
 ```bash
 {{command}} status
@@ -17,16 +17,16 @@ description: 当用户要持久组织任务、角色接管或共享知识时接�
 {{command}} organization --help
 ```
 
-任务、任职、认领或记忆操作都必须先读取对应命令的 `--help`，只使用当前 CLI 实际列出的参数；不要猜参数或把一次执行当成持久任职。`Agent` 是执行实体，`Role` 是持续职责；身份本身不是权限。需要进一步操作时，保留原生审批，并把未知结果如实保留为未知。
+Before operating on tasks, appointments, claims, or memory, read the corresponding command's `--help` and use only the arguments actually listed by the current CLI. Do not guess arguments or treat a single execution as a persistent appointment. An `Agent` is an execution entity; a `Role` is an ongoing responsibility. Identity alone grants no permissions. Preserve native approvals and report unknown outcomes as unknown.
 
-## 会话接入边界
+## Session integration boundaries
 
-已安装的 Claude Code 接入只复用这一条有界 SessionStart hook：
+The installed Claude Code integration uses only this bounded SessionStart hook:
 
 ```bash
 {{command}} hook --client claude-code
 ```
 
-它读取客户端原生 stdin 中的 `cwd` 并登记 Workspace，不声称 Agent 已任职、任务已完成或事件已经触发。技能接入不会自动付费、重放、审批或设置 Stop 门禁，也不复制 transcript、凭据或项目设置；不需要时不要主动启用治理。
+It reads `cwd` from the client's native stdin and registers a Workspace. It does not claim that an Agent has an appointment, a task is complete, or an event has fired. Skill integration does not automatically authorize spending, replay, or approvals, and does not install Stop gates. It does not copy transcripts, credentials, or project settings. Do not enable governance when it is unnecessary.
 
-接入、升级和卸载先运行 `{{command}} integration --help`，再使用只读 `plan`／`status` 检查明确选择的客户端根目录；只有显式 `--apply` 才写配置。普通平台安装不等于安装客户端集成，不能静默覆盖已有接入。
+Before installing, upgrading, or removing an integration, run `{{command}} integration --help`. Use read-only `plan` and `status` commands to inspect the explicitly selected client root. Configuration is written only with an explicit `--apply`. Installing the platform does not install client integrations or authorize silently overwriting an existing integration.

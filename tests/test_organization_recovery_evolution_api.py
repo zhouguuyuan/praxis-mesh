@@ -1,4 +1,4 @@
-"""HTTP 身份恢复不能重新激活已归档组织或已回收工作环境。"""
+"""HTTP identity recovery cannot reactivate archived organizations/reclaimed environments."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,7 +13,7 @@ def test_http_recovery_rejects_retired_scope_without_changing_identity(tmp_path,
     home = tmp_path / "state"
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project)
-        org = platform.organization.create("保留历史，停止接纳工作", workspace_id=workspace.id)
+        org = platform.organization.create("Preserve history and stop accepting work", workspace_id=workspace.id)
         agent = platform.organization.register(org.id, workspace.id, "manual")
         platform.organization.close_agent(agent.id)
         if retired == "organization":
@@ -28,7 +28,7 @@ def test_http_recovery_rejects_retired_scope_without_changing_identity(tmp_path,
                     headers={"Authorization": "Bearer " + token}) as client:
         response = client.post(f"/api/agents/{agent.id}/recover")
         assert response.status_code == 400, response.text
-        assert "已归档" in response.text if retired == "organization" else "已回收" in response.text
+        assert "archived" in response.text if retired == "organization" else "reclaimed" in response.text
 
     with Platform(home) as platform:
         assert platform.organization.get_agent(agent.id) == before

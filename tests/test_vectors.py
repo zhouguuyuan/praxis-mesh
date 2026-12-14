@@ -1,4 +1,4 @@
-"""真实 Qdrant 本地持久检索；合成向量只验证接线，不代表 BGE 检索质量。"""
+"""Actual local Qdrant persistence/retrieval; synthetic vectors verify integration, not BGE retrieval quality."""
 import json
 from pathlib import Path
 import sys
@@ -45,7 +45,7 @@ def test_real_local_retrieval_and_stale_invalidation(scope):
     payloads, _ = index.client.scroll(index.collection, limit=10, with_payload=True)
     assert "content" not in payloads[0].payload
     engine.update(visible, record["id"], content="updated knowledge")
-    assert engine.search(visible, "semanticquery") == []  # 过时向量不能给新内容背书。
+    assert engine.search(visible, "semanticquery") == []  # Stale vectors must not endorse updated content.
     assert engine.search(visible, "updated")[0]["content"] == "updated knowledge"
     index.index(api.store, visible, [record["id"]])
     assert engine.search(visible, "semanticquery")
@@ -64,7 +64,7 @@ def test_nearest_private_points_cannot_leak_or_starve_scope(scope):
     session = engine.write(private_scope, "session secret", source="private", target="session")
     index.index(api.store, private_scope, [row["id"] for row in private] + [session["id"]])
     assert index.for_scope(api.store, visible).search("semanticquery", 1) == [public["id"]]
-    with pytest.raises(ValueError, match="超出"):
+    with pytest.raises(ValueError, match="outside"):
         index.index(api.store, visible, [private[0]["id"]])
     peer = api.tasks.create(workspace.id, "peer", acceptance=["pass"], slice_id=task.slice_id)
     peer_run = api.tasks.create_run(peer.id, "synthetic")
@@ -90,7 +90,7 @@ def test_model_identity_and_persistence(tmp_path):
         with QdrantMemoryIndex(path, changed) as isolated:
             assert isolated.for_scope(api.store, scope).search("semanticquery", 1) == []
         changed.dimension = 4
-        with pytest.raises(ValueError, match="维度"):
+        with pytest.raises(ValueError, match="dimensions"):
             QdrantMemoryIndex(path, changed)
 
 

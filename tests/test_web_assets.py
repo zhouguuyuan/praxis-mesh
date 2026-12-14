@@ -1,4 +1,4 @@
-"""构建候选→Python 包→同源工作台；不下载资源、不启动 Node／Runtime。"""
+"""Build candidate → Python package → same-origin workbench, without downloads/Node/Runtime launches."""
 import json
 from pathlib import Path
 import subprocess
@@ -52,7 +52,7 @@ def test_unmarked_target_is_preserved(bundle):
     destination = package / "_web"
     destination.mkdir()
     (destination / "user.txt").write_text("do not delete")
-    with pytest.raises(ValueError, match="保留原内容"):
+    with pytest.raises(ValueError, match="retain it"):
         web_assets.prepare_web_bundle(dist, package)
     assert (destination / "user.txt").read_text() == "do not delete"
 
@@ -92,7 +92,7 @@ def test_missing_compiler_license_uses_only_verified_exact_version_reference(bun
         assert "react-compiler-runtime @ 1.0.0" in included
         assert "Copyright (c) Meta Platforms, Inc. and affiliates." in included
     else:
-        with pytest.raises(ValueError, match="缺少 node_modules/react-compiler-runtime"):
+        with pytest.raises(ValueError, match="Missing .*react-compiler-runtime"):
             web_assets.prepare_web_bundle(dist, package)
         assert not (package / "_web").exists()
 
@@ -131,7 +131,7 @@ def test_fixed_assets_are_public_but_api_auth_host_origin_and_404_are_preserved(
         for path in ("/assets/app.js", "/api/nonexistent"):
             with pytest.raises(WebSocketDisconnect) as closed:
                 with client.websocket_connect(path):
-                    pytest.fail("静态资源或不存在的 API 不应升级成 WebSocket")
+                    pytest.fail("Static resources/nonexistent APIs must not upgrade to WebSocket")
             assert closed.value.code == 1008
         assert client.get("/", headers={"Host": "attacker.invalid"}).status_code == 403
         assert client.get("/assets/app.js", headers={"Origin": "https://attacker.invalid"}).status_code == 403

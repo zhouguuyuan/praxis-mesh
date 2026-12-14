@@ -1,4 +1,4 @@
-"""用户从CLI安装、授权、调用；不依赖任意全局配置或模型。"""
+"""CLI installation, grants and invocation without arbitrary global configuration or models."""
 import json
 from pathlib import Path
 
@@ -23,7 +23,7 @@ def test_declarative_plugin_can_be_used_from_documented_cli(tmp_path, capsys):
     assert main(base + ["profile", "Minimal"]) == 0
     capsys.readouterr()
     assert main(base + ["invoke", "example.context", "summary", "--arguments", str(arguments)]) == 2
-    assert "未启用" in capsys.readouterr().err
+    assert "Plugin is disabled" in capsys.readouterr().err
 
 
 def test_registry_cli_does_not_fetch_or_grant(tmp_path, capsys):
@@ -62,7 +62,7 @@ def test_cli_pinned_subdirectory_consumes_safe_archive_installer(tmp_path, capsy
     assert main(base + ["--subdirectory", "examples/plugin"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["id"] == "example.context" and result["enabled"] is False
-    assert len(fetched) == 1  # 合成下载数据，只证明CLI到真实安全解包安装器的消费。
+    assert len(fetched) == 1  # Synthetic download data proves CLI consumption by the actual safe archive installer only.
 
 
 def test_real_process_requires_host_opt_in_as_well_as_manifest_grant(tmp_path, capsys):
@@ -74,8 +74,8 @@ def test_real_process_requires_host_opt_in_as_well_as_manifest_grant(tmp_path, c
     source.mkdir()
     (source / "praxismesh-plugin.toml").write_text('''schema_version=1
 id="example.cli-process"
-name="真实CLI进程"
-description="无模型CLI沙箱验收"
+name="Actual CLI process"
+description="Model-free CLI sandbox acceptance"
 version="1.0.0"
 requires_praxismesh=">=2.0.0a1,<3"
 permissions=["process.execute"]
@@ -90,10 +90,10 @@ command=["/usr/bin/python3","-I","/plugin/worker.py"]
     base = ["--data-home", str(tmp_path / "state"), "plugin"]
     assert main(base + ["install", str(source)]) == 0
     capsys.readouterr()
-    # Manifest 与 --grant 都不能自行打开宿主执行边界。
+    # Manifest and --grant cannot independently enable host execution boundaries.
     assert main(base + ["enable", "example.cli-process", "--grant", "process.execute"]) == 2
     error = capsys.readouterr().err
-    assert "sandbox" in error.lower() or "沙箱" in error
+    assert "sandbox" in error.lower() or "sandbox" in error
     opted = base + ["--process-sandbox"]
     assert main(opted + ["enable", "example.cli-process", "--grant", "process.execute"]) == 0
     capsys.readouterr()

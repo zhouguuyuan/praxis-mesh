@@ -1,4 +1,4 @@
-"""容量调整只计算未过期任职，不借缩容删除执行历史或确认资源清理。"""
+"""Capacity changes count unexpired appointments, never delete history/claim cleanup through downsizing."""
 import pytest
 
 from praxismesh.sdk import Platform
@@ -13,8 +13,8 @@ def world(tmp_path):
         service = platform.organization
         service.clock = lambda: now[0]
         workspace = platform.workspaces.attach(project)
-        organization = service.create("容量演化", workspace_id=workspace.id)
-        role = service.create_role(organization.id, "交付", capacity=2)
+        organization = service.create("Capacity evolution", workspace_id=workspace.id)
+        role = service.create_role(organization.id, "Delivery", capacity=2)
         yield platform, service, now, workspace, organization, role
 
 
@@ -23,9 +23,9 @@ def make_appointment(world, *, reservation=False, ttl=10):
     agent = service.register(organization.id, workspace.id, "manual")
     execution = None
     if reservation:
-        previous = service.create_role(organization.id, "待清理职责")
+        previous = service.create_role(organization.id, "Role pending cleanup")
         lease = service.acquire(agent.id, previous.id)
-        task = service.create_task(previous.id, workspace.id, "保留未完成成果", ["确认已有成果"])
+        task = service.create_task(previous.id, workspace.id, "Preserve unfinished artifacts", ["Confirm existing artifacts"])
         execution = service.claim(lease.id, lease.token, task.id)
         service.checkpoint(execution.id, lease.token, {"artifacts": ["partial.txt"]})
         service.internal(execution.id, lease.token, "native-child")
@@ -49,7 +49,7 @@ def test_resize_ignores_expired_seats_without_claiming_cleanup(world, reservatio
 
     assert resized.capacity == 1
     assert service.heartbeat(live.id, live.token).status == "active"
-    # 缩容不冒充租约回收或子进程清理，也不修改原任职历史。
+    # Downsizing neither reaps leases nor claims child cleanup, and leaves appointment history intact.
     assert service.get_appointment(expired.id) == expired
     with pytest.raises(PermissionError):
         service.heartbeat(expired.id, expired.token)
@@ -59,9 +59,9 @@ def test_resize_ignores_expired_seats_without_claiming_cleanup(world, reservatio
         assert saved.checkpoint["artifacts"] == ["partial.txt"]
         assert len(service.executions(task_id=execution.task_id)) == 1
 
-    # 新容量立即约束后续获取，不能因忽略过期席位而超售。
+    # New capacity immediately limits acquisition; ignoring expired seats cannot oversell.
     newcomer = service.register(organization.id, workspace.id, "manual")
-    with pytest.raises(ValueError, match="席位"):
+    with pytest.raises(ValueError, match="seats"):
         service.acquire(newcomer.id, role.id)
     with Platform(platform.store.home) as reopened:
         assert reopened.organization.get_role(role.id).capacity == 1
@@ -76,7 +76,7 @@ def test_resize_preserves_unexpired_seats_and_reservations(world, reservation):
     now[0] = first.expires_at - 1
     before = platform.store.connection.execute("SELECT count(*) FROM events").fetchone()[0]
 
-    with pytest.raises(ValueError, match="有效任职数"):
+    with pytest.raises(ValueError, match="below active appointments"):
         platform.organization_evolution.resize(role.id, 1)
 
     assert service.get_role(role.id).capacity == 2
@@ -90,7 +90,7 @@ def test_resize_ignores_all_expired_seats_without_reaping_other_roles(world):
     first, _ = make_appointment(world)
     other = service.register(organization.id, workspace.id, "manual")
     second = service.acquire(other.id, role.id, ttl=10)
-    unrelated_role = service.create_role(organization.id, "无关职责")
+    unrelated_role = service.create_role(organization.id, "Unrelated responsibility")
     unrelated_agent = service.register(organization.id, workspace.id, "manual")
     unrelated = service.acquire(unrelated_agent.id, unrelated_role.id, ttl=10)
     now[0] = first.expires_at

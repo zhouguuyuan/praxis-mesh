@@ -1,4 +1,4 @@
-"""真实本地合成子进程消费接入任务；不是外部模型或内容质量验收。"""
+"""A real local synthetic process consumes onboarding tasks; no external model or content-quality acceptance."""
 import sys
 
 import pytest

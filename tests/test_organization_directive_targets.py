@@ -1,4 +1,4 @@
-"""明确多职责条款的真实 SQLite 作用域、迁移与失效保护；不调用模型。"""
+"""Actual SQLite scope/migration/invalidation of explicit multi-role clauses, without models."""
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,7 @@ def scoped(tmp_path):
     with Platform(tmp_path / 'data') as platform:
         workspace = platform.workspaces.attach(source)
         service = platform.organization
-        org = service.create('明确职责范围', workspace_id=workspace.id)
+        org = service.create('Explicit Role scope', workspace_id=workspace.id)
         a = service.create_role(org.id, 'A', capacity=2)
         b = service.create_role(org.id, 'B', capacity=2)
         yield platform, service, org, workspace, a, b
@@ -23,11 +23,11 @@ def test_v5_upgrade_preserves_original_directive_and_does_not_guess_targets(tmp_
     source = tmp_path / 'source'
     source.mkdir()
     home = tmp_path / 'data'
-    original = '  旧版本的职责指令\n'
+    original = '  Legacy Role directive\n'
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(source)
-        org = platform.organization.create('原有组织', workspace_id=workspace.id)
-        role = platform.organization.create_role(org.id, '原职责')
+        org = platform.organization.create('Original organization', workspace_id=workspace.id)
+        role = platform.organization.create_role(org.id, 'Original responsibility')
         record = platform.organization.intake(org.id, original, 'old-id', intent='directive', role_id=role.id)
         platform.store.connection.execute('DROP TABLE directive_targets')
         platform.store.connection.execute('PRAGMA user_version=5')
@@ -39,7 +39,7 @@ def test_v5_upgrade_preserves_original_directive_and_does_not_guess_targets(tmp_
         assert restored['targets'] == []
         assert upgraded.store.connection.execute('SELECT COUNT(*) FROM directives').fetchone()[0] == 1
         assert upgraded.store.connection.execute('SELECT COUNT(*) FROM directive_targets').fetchone()[0] == 0
-        task = upgraded.organization.create_task(role.id, workspace.id, '检查旧指令', ['指令保留'])
+        task = upgraded.organization.create_task(role.id, workspace.id, 'Check old directive', ['Directive retained'])
         agent = upgraded.organization.register(org.id, workspace.id, 'manual')
         appointment = upgraded.organization.acquire(agent.id, role.id)
         execution = upgraded.organization.claim(appointment.id, appointment.token, task_id=task.id)
@@ -52,14 +52,14 @@ def test_targets_match_task_and_explicit_workspace_without_leaking_to_other_work
     other_source.mkdir()
     other = platform.workspaces.attach(other_source)
     service.link_workspace(org.id, other.id)
-    tasks = {(role.id, environment.id): service.create_task(role.id, environment.id, '检查边界', ['作用域正确'])
+    tasks = {(role.id, environment.id): service.create_task(role.id, environment.id, 'Check boundaries', ['Correct scope'])
              for role in (a, b) for environment in (workspace, other)}
     selected = tasks[(a.id, workspace.id)]
     record = platform.organization_router().receive(
-        org.id, 'A仅本任务使用条款，B仅本环境使用条款', 'specific-scopes', intent='directive',
+        org.id, 'A task-only clause, B environment-only clause', 'specific-scopes', intent='directive',
         workspace_id=workspace.id, targets=[
-            {'role_id': a.id, 'task_id': selected.id, 'content': '仅当前任务'},
-            {'role_id': b.id, 'content': '仅当前工作环境'},
+            {'role_id': a.id, 'task_id': selected.id, 'content': 'Current task only'},
+            {'role_id': b.id, 'content': 'Current working environment only'},
         ],
     )
     assert record['status'] == 'active'
@@ -70,7 +70,7 @@ def test_targets_match_task_and_explicit_workspace_without_leaking_to_other_work
             appointment = service.acquire(worker.id, role.id)
             execution = service.claim(appointment.id, appointment.token, task_id=task.id)
             directives = service.build_context(execution.id, appointment.token)['directives']
-            expected = [] if environment.id != workspace.id else ['仅当前任务' if role.id == a.id else '仅当前工作环境']
+            expected = [] if environment.id != workspace.id else ['Current task only' if role.id == a.id else 'Current working environment only']
             assert [item['content'] for item in directives] == expected
     message = service.inbox(a.id, slice_id=selected.slice_id)[0]
     assert message.task_id == selected.id and message.slice_id == selected.slice_id
@@ -81,17 +81,17 @@ def test_targets_match_task_and_explicit_workspace_without_leaking_to_other_work
 
 def test_reassignment_moves_only_task_target_and_active_targets_block_archive(scoped):
     platform, service, org, workspace, a, b = scoped
-    replacement = service.create_role(org.id, '接替任务的职责')
-    task = service.create_task(a.id, workspace.id, '待分配工作', ['交付'])
-    original = 'A执行任务约束，B保留持续职责约束'
+    replacement = service.create_role(org.id, 'Task successor Role')
+    task = service.create_task(a.id, workspace.id, 'Unassigned work', ['Delivery'])
+    original = 'A executes task constraints, B retains ongoing Role constraints'
     result = platform.organization_router().receive(
         org.id, original, 'reassign-target', intent='directive', targets=[
-            {'role_id': a.id, 'task_id': task.id, 'content': '任务约束'},
-            {'role_id': b.id, 'content': '持续职责约束'},
+            {'role_id': a.id, 'task_id': task.id, 'content': 'Task constraint'},
+            {'role_id': b.id, 'content': 'Ongoing Role constraint'},
         ],
     )
     target_ids = [item['id'] for item in result['input']['targets']]
-    with pytest.raises(ValueError, match='指令'):
+    with pytest.raises(ValueError, match='directive'):
         service.archive_role(b.id)
     service.reassign_task(task.id, replacement.id)
     current = service.get_directive(result['input']['id'])
@@ -106,11 +106,11 @@ def test_old_parent_cannot_commit_any_target_after_revocation(scoped):
     platform, service, org, workspace, a, b = scoped
     agent = service.register(org.id, workspace.id, 'manual')
     appointment = service.acquire(agent.id, a.id)
-    record = service.intake(org.id, '失效父任职不能投递新约束', 'stale-parent')
+    record = service.intake(org.id, 'Expired parent appointment cannot deliver new constraints', 'stale-parent')
     service.revoke(appointment.id)
     with pytest.raises(PermissionError):
         service.resolve_intake(record['id'], 'directive', targets=[
-            {'role_id': a.id, 'content': '甲的职责'}, {'role_id': b.id, 'content': '乙的职责'},
+            {'role_id': a.id, 'content': 'Role A'}, {'role_id': b.id, 'content': 'Role B'},
         ], parent_appointment_id=appointment.id, parent_token=appointment.token)
     assert service.get_directive(record['id'])['status'] == 'unresolved'
     assert service.get_directive(record['id'])['targets'] == []

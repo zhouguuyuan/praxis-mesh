@@ -1,4 +1,4 @@
-// 合成 HTTP 只验证操作目标和前端状态，不启动或验收真实模型。
+// Synthetic HTTP verifies only operation targets and frontend state; it does not start or accept real models.
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -8,8 +8,8 @@ function deferred() {
   return {promise,release};
 }
 async function fixture(page:Page, status='pending') {
-  const tasks=[{id:'task-a',workspace_id:'ws-a',slice_id:'slice-a',goal:'目标 A',status,acceptance:['相关回归通过'],created_at:1},
-    {id:'task-b',workspace_id:'ws-b',slice_id:'slice-b',goal:'目标 B',status,acceptance:['相关回归通过'],created_at:2}];
+  const tasks=[{id:'task-a',workspace_id:'ws-a',slice_id:'slice-a',goal:'Goal A',status,acceptance:['Relevant regressions pass'],created_at:1},
+    {id:'task-b',workspace_id:'ws-b',slice_id:'slice-b',goal:'Goal B',status,acceptance:['Relevant regressions pass'],created_at:2}];
   const state={tasks,runsA:[] as {id:string;runtime:string;status:string}[]};
   await page.route('**/api/**',async route=>{
     const url=new URL(route.request().url());
@@ -23,16 +23,16 @@ async function fixture(page:Page, status='pending') {
     return route.fulfill({json:body});
   });
   await page.goto('/?page=tasks&workspace=ws-a&task=task-a');
-  await expect(page.locator('.run-panel')).toContainText('目标 A');
+  await expect(page.locator('.run-panel')).toContainText('Goal A');
   return state;
 }
 async function selectTask(page:Page, name:'a'|'b') {
-  await page.getByLabel('选择工作空间').selectOption(`ws-${name}`);
+  await page.getByLabel('Select workspace').selectOption(`ws-${name}`);
   await page.locator('.task-row').click();
-  await expect(page.locator('.run-panel')).toContainText(`目标 ${name.toUpperCase()}`);
+  await expect(page.locator('.run-panel')).toContainText(`Goal ${name.toUpperCase()}`);
 }
 
-test('本次模型与超时随Run提交，切换任务清空选择且非法值不启动',async({page},testInfo)=>{
+test('this run’s model and timeout are submitted with the Run; switching tasks clears the selection and invalid values do not start',async({page},testInfo)=>{
   await fixture(page);
   const bodies:unknown[]=[];
   await page.route('**/api/tasks/task-a/runs',async route=>{
@@ -40,36 +40,36 @@ test('本次模型与超时随Run提交，切换任务清空选择且非法值�
     bodies.push(route.request().postDataJSON());
     return route.fulfill({json:{id:'run-a',runtime:'fixture-runtime',status:'running'}});
   });
-  await page.getByLabel('选择 Runtime').selectOption('fixture-runtime');
-  const model=page.getByLabel('模型或别名（可选）');
-  const timeout=page.getByLabel('本次超时（秒，可选）');
+  await page.getByLabel('Select Runtime').selectOption('fixture-runtime');
+  const model=page.getByLabel('Model or alias (optional)');
+  const timeout=page.getByLabel('Timeout for this run (seconds, optional)');
   await model.fill('task-model');await timeout.fill('17.5');
   await selectTask(page,'b');
   await expect(model).toHaveValue('');await expect(timeout).toHaveValue('');
   await selectTask(page,'a');
   await model.fill('-not-a-model');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await model.fill('task-model');await timeout.fill('0');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await timeout.fill('86401');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   expect(bodies).toEqual([]);
   await timeout.fill('17.5');
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.locator('.run-panel').screenshot({path:testInfo.outputPath('run-options-phone.png')});
-  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await page.getByRole('button',{name:'Start execution',exact:true}).click();
   await expect.poll(()=>bodies.length).toBe(1);
   expect(bodies[0]).toEqual({runtime:'fixture-runtime',terminal:false,model:'task-model',timeout:17.5});
 });
 
-test('Orchestra只选择可执行目标ID，刷新后撤回的目标不能继续启动',async({page},testInfo)=>{
+test('Orchestraonly executable target IDs can be selected; targets withdrawn after refresh cannot start',async({page},testInfo)=>{
   await fixture(page);
   let available=true;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
   await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[
-    {id:'local-target',model:'different-model-name',channel:'gateway',task_supported:true,available,reason:available?null:'本地程序不可用'},
-    {id:'super-only',model:'codex-model',channel:'codex-native',task_supported:false,available:false,reason:'仅支持Super会话'},
+    {id:'local-target',model:'different-model-name',channel:'gateway',task_supported:true,available,reason:available?null:'Local executable unavailable'},
+    {id:'super-only',model:'codex-model',channel:'codex-native',task_supported:false,available:false,reason:'Super sessions only'},
   ]}}));
   const bodies:unknown[]=[];
   await page.route('**/api/tasks/task-a/runs',async route=>{
@@ -77,46 +77,46 @@ test('Orchestra只选择可执行目标ID，刷新后撤回的目标不能继续
     bodies.push(route.request().postDataJSON());
     return route.fulfill({json:{id:'run-a',runtime:'orchestra',status:'running'}});
   });
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await page.getByLabel('选择 Runtime').selectOption('orchestra');
-  const target=page.getByLabel('执行目标',{exact:true});
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await page.getByLabel('Select Runtime').selectOption('orchestra');
+  const target=page.getByLabel('Execution target',{exact:true});
   await expect(target.locator('option[value="super-only"]')).toBeDisabled();
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await target.selectOption('local-target');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeEnabled();
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect((await target.boundingBox())?.width??0).toBeGreaterThan(300);
   await page.locator('.run-panel').screenshot({path:testInfo.outputPath('orchestra-targets-phone.png')});
   available=false;
-  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Refresh execution targets',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   expect(bodies).toEqual([]);
   available=true;
-  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
-  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh execution targets',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Start execution',exact:true}).click();
   await expect.poll(()=>bodies.length).toBe(1);
   expect(bodies[0]).toEqual({runtime:'orchestra',terminal:false,model:'local-target'});
 });
 
-test('Orchestra目录读取失败不切换其他服务，不自动选择或重试任务',async({page})=>{
+test('Orchestracatalog read failures do not switch to other services or select or retry tasks automatically',async({page})=>{
   await fixture(page);
   let reads=0;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
   await page.route('**/api/plugins/orchestra/execution-targets',route=>{
-    reads++;return route.fulfill({status:503,json:{detail:'插件自有服务不可连接'}});
+    reads++;return route.fulfill({status:503,json:{detail:'Plugin-owned service unreachable'}});
   });
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await page.getByLabel('选择 Runtime').selectOption('orchestra');
-  await expect(page.locator('.run-panel').getByRole('alert')).toContainText('插件自有服务不可连接');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await page.getByLabel('Select Runtime').selectOption('orchestra');
+  await expect(page.locator('.run-panel').getByRole('alert')).toContainText('Plugin-owned service unreachable');
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   expect(reads).toBe(1);
-  await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh execution targets',exact:true}).click();
   await expect.poll(()=>reads).toBe(2);
 });
 
-test('切换任务后仍跟踪原执行请求，并只刷新其执行记录',async({page})=>{
+test('after switching tasks the original execution request remains tracked and refreshes only its run records',async({page})=>{
   const state=await fixture(page);
   const pending=deferred();
   let posts=0;
@@ -129,51 +129,51 @@ test('切换任务后仍跟踪原执行请求，并只刷新其执行记录',asy
     await route.fulfill({json:state.runsA[0]});
   });
   try {
-    await page.getByLabel('选择 Runtime').selectOption('fixture-runtime');
-    await page.getByRole('button',{name:'开始执行',exact:true}).click();
-    await expect(page.getByRole('button',{name:'执行请求处理中…',exact:true})).toBeDisabled();
+    await page.getByLabel('Select Runtime').selectOption('fixture-runtime');
+    await page.getByRole('button',{name:'Start execution',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Processing execution request…',exact:true})).toBeDisabled();
     await selectTask(page,'b');
-    await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeEnabled();
     await selectTask(page,'a');
-    await expect(page.getByRole('button',{name:'执行请求处理中…',exact:true})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'Processing execution request…',exact:true})).toBeDisabled();
     await selectTask(page,'b');
     const done=page.waitForResponse(response=>response.url().endsWith('/api/tasks/task-a/runs')&&response.request().method()==='POST');
     pending.release();await done;
     await selectTask(page,'a');
     await expect(page.locator('.run-row')).toContainText('run-a');
-    await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
-    await expect(page.locator('.run-panel')).toContainText('此任务已有活跃运行');
+    await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
+    await expect(page.locator('.run-panel')).toContainText('This task already has an active run');
     expect(posts).toBe(1);
   } finally {pending.release();}
 });
 
-test('取消错误只保留在原任务，切回后仍可查看实际失败',async({page})=>{
+test('cancellation errors stay with the original task and remain visible on return',async({page})=>{
   const state=await fixture(page,'running');
   state.runsA=[{id:'run-a',runtime:'fixture-runtime',status:'running'}];
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
   const pending=deferred();
   await page.route('**/api/runs/run-a/cancel',async route=>{
     await pending.promise;
-    await route.fulfill({status:409,json:{detail:'测试：Runtime 未确认取消'}});
+    await route.fulfill({status:409,json:{detail:'Test: Runtime did not confirm cancellation'}});
   });
   try {
-    await page.getByRole('button',{name:'取消',exact:true}).click();
-    await expect(page.getByRole('button',{name:'取消请求中…',exact:true})).toBeDisabled();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Requesting cancellation…',exact:true})).toBeDisabled();
     await selectTask(page,'b');
     const done=page.waitForResponse(response=>response.url().endsWith('/api/runs/run-a/cancel'));
     pending.release();await done;
     await expect(page.locator('.run-panel').getByRole('alert')).toHaveCount(0);
     await selectTask(page,'a');
-    await expect(page.locator('.run-panel').getByRole('alert')).toContainText('Runtime 未确认取消');
-    await expect(page.locator('.run-row')).toContainText('运行中');
+    await expect(page.locator('.run-panel').getByRole('alert')).toContainText('Runtime did not confirm cancellation');
+    await expect(page.locator('.run-row')).toContainText('Running');
   } finally {pending.release();}
 });
 
-test('原任务验收返回不会清空当前任务的新证据',async({page})=>{
+test('acceptance response for original task does not clear new evidence for current task',async({page})=>{
   const state=await fixture(page,'awaiting_acceptance');
-  // 使用同一工作空间，让验收后的真实列表刷新成为可观察的完成信号。
+  // Uses the same workspace so the real list refresh after acceptance becomes an observable completion signal.
   state.tasks[1].workspace_id='ws-a';
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
   const pending=deferred();
   let submitted:unknown;
   await page.route('**/api/tasks/task-a/complete',async route=>{
@@ -183,20 +183,20 @@ test('原任务验收返回不会清空当前任务的新证据',async({page})=>
     await route.fulfill({json:state.tasks[0]});
   });
   try {
-    await page.getByRole('textbox',{name:'相关回归通过',exact:true}).fill('A 的实测证据');
-    await page.getByRole('button',{name:'提交验收声明',exact:true}).click();
-    await expect(page.getByRole('button',{name:'提交中…',exact:true})).toBeDisabled();
-    await page.locator('.task-row').filter({hasText:'目标 B'}).click();
-    await page.getByRole('textbox',{name:'相关回归通过',exact:true}).fill('B 的未提交证据');
+    await page.getByRole('textbox',{name:'Relevant regressions pass',exact:true}).fill('Measured evidence for A');
+    await page.getByRole('button',{name:'Submit acceptance claim',exact:true}).click();
+    await expect(page.getByRole('button',{name:'Submitting…',exact:true})).toBeDisabled();
+    await page.locator('.task-row').filter({hasText:'Goal B'}).click();
+    await page.getByRole('textbox',{name:'Relevant regressions pass',exact:true}).fill('Unsubmitted evidence for B');
     const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/tasks');
     pending.release();await refreshed;
-    await expect(page.getByRole('textbox',{name:'相关回归通过',exact:true})).toHaveValue('B 的未提交证据');
-    expect(submitted).toEqual({evidence:{'相关回归通过':'A 的实测证据'}});
+    await expect(page.getByRole('textbox',{name:'Relevant regressions pass',exact:true})).toHaveValue('Unsubmitted evidence for B');
+    expect(submitted).toEqual({evidence:{'Relevant regressions pass':'Measured evidence for A'}});
   } finally {pending.release();}
 });
 
 
-test('Orchestra免网关原生模式切换、省略model、1..3600秒超时与精确POST',async({page})=>{
+test('Orchestragateway-free native mode switch, omitted model, 1..3600 second timeout and exactPOST',async({page})=>{
   await fixture(page);
   let nativeReads=0;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{native_tasks:true}}]}}));
@@ -212,7 +212,7 @@ test('Orchestra免网关原生模式切换、省略model、1..3600秒超时与�
       availability_scope:'local_prerequisites_only',
       channels:[
         {id:'claude-native',task_supported:true,available:true,reason:null,authentication_verified:false,generation_verified:false,served_model:null,selected_account:null},
-        {id:'claude-official',task_supported:true,available:false,reason:'未检测到 claude CLI',authentication_verified:false,generation_verified:false,served_model:null,selected_account:null},
+        {id:'claude-official',task_supported:true,available:false,reason:'claude CLI not found',authentication_verified:false,generation_verified:false,served_model:null,selected_account:null},
       ],
     }});
   });
@@ -222,40 +222,40 @@ test('Orchestra免网关原生模式切换、省略model、1..3600秒超时与�
     bodies.push(route.request().postDataJSON());
     return route.fulfill({json:{id:'run-a',runtime:'orchestra',status:'running'}});
   });
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await page.getByLabel('选择 Runtime').selectOption('orchestra');
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await page.getByLabel('Select Runtime').selectOption('orchestra');
   expect(nativeReads).toBe(0);
-  await page.getByLabel('执行目标',{exact:true}).selectOption('local-target');
-  const mode=page.getByLabel('执行模式',{exact:true});
+  await page.getByLabel('Execution target',{exact:true}).selectOption('local-target');
+  const mode=page.getByLabel('Execution mode',{exact:true});
   await mode.selectOption('native');
   await expect.poll(()=>nativeReads).toBe(1);
-  const channel=page.getByLabel('原生渠道',{exact:true});
+  const channel=page.getByLabel('Native channel',{exact:true});
   await expect(channel.locator('option[value="claude-official"]')).toBeDisabled();
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await channel.selectOption('claude-native');
-  const model=page.getByLabel('原生模型（可选）',{exact:true});
+  const model=page.getByLabel('Native model (optional)',{exact:true});
   await expect(model).toHaveValue('');
   await model.fill('sonnet');
   await mode.selectOption('managed');
   await mode.selectOption('native');
   await expect(model).toHaveValue('');
   await channel.selectOption('claude-native');
-  const timeout=page.getByLabel('本次超时（秒，可选）');
+  const timeout=page.getByLabel('Timeout for this run (seconds, optional)');
   await timeout.fill('0');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await timeout.fill('3601');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
   await timeout.fill('60');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeEnabled();
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect((await channel.boundingBox())?.width??0).toBeGreaterThan(300);
-  await page.getByRole('button',{name:'开始执行',exact:true}).click();
+  await page.getByRole('button',{name:'Start execution',exact:true}).click();
   await expect.poll(()=>bodies.length).toBe(1);
   expect(bodies[0]).toEqual({runtime:'orchestra',terminal:false,execution_mode:'native',channel:'claude-native',timeout:60});
 });
 
-test('旧版Orchestra无native_tasks能力时提示升级且不宣传原生可用',async({page})=>{
+test('older Orchestra without native_tasks prompts an upgrade and does not advertise native availability',async({page})=>{
   await fixture(page);
   let nativeReads=0;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
@@ -264,39 +264,39 @@ test('旧版Orchestra无native_tasks能力时提示升级且不宣传原生可�
     nativeReads++;
     return route.fulfill({json:{}});
   });
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await page.getByLabel('选择 Runtime').selectOption('orchestra');
-  const mode=page.getByLabel('执行模式',{exact:true});
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await page.getByLabel('Select Runtime').selectOption('orchestra');
+  const mode=page.getByLabel('Execution mode',{exact:true});
   await expect(mode.locator('option[value="native"]')).toHaveCount(0);
-  await expect(page.locator('.run-panel')).toContainText('请先在扩展页升级 Orchestra');
+  await expect(page.locator('.run-panel')).toContainText('Upgrade Orchestra on the Extensions page first');
   expect(nativeReads).toBe(0);
 });
 
-test('原生能力撤回后不静默切到托管模式',async({page})=>{
+test('withdrawn native capability never silently switches to managed mode',async({page})=>{
   await fixture(page);
   let supported=true;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{native_tasks:supported}}]}}));
   await page.route('**/api/plugins/orchestra/execution-targets',route=>route.fulfill({json:{source:'running',executed:false,targets:[]}}));
   await page.route('**/api/plugins/orchestra/native-channels',route=>route.fulfill({json:{channels:[{id:'claude-native',task_supported:true,available:true,reason:null}]}}));
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await page.getByLabel('选择 Runtime').selectOption('orchestra');
-  await page.getByLabel('执行模式',{exact:true}).selectOption('native');
-  await page.getByLabel('原生渠道',{exact:true}).selectOption('claude-native');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await page.getByLabel('Select Runtime').selectOption('orchestra');
+  await page.getByLabel('Execution mode',{exact:true}).selectOption('native');
+  await page.getByLabel('Native channel',{exact:true}).selectOption('claude-native');
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeEnabled();
   supported=false;
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
-  await expect(page.getByLabel('执行模式',{exact:true})).toHaveValue('native');
-  await expect(page.locator('.run-panel')).toContainText('不会自动切换到托管模式');
-  await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
+  await expect(page.getByLabel('Execution mode',{exact:true})).toHaveValue('native');
+  await expect(page.locator('.run-panel')).toContainText('Never switches to managed mode automatically');
+  await expect(page.getByRole('button',{name:'Start execution',exact:true})).toBeDisabled();
 });
 
-test('同一Run可展开执行请求和收据，未知值保持null且手机不溢出',async({page})=>{
+test('the same Run can expand its execution request and receipt; unknown values stay null and mobile does not overflow',async({page})=>{
   await fixture(page);
   await page.route('**/api/tasks/task-a/runs',route=>route.fulfill({json:{runs:[{id:'run-native',runtime:'orchestra',status:'blocked',process_exit_code:1,
     result:{execution:{mode:'native',channel:'claude-native',requested_model:null},receipt:{error:{code:'permission_required'},served_model:null,selected_account:null}}}]}}));
-  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh data',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
-  await page.getByText('查看执行请求与收据',{exact:true}).click();
+  await page.getByText('View execution request and receipt',{exact:true}).click();
   const receipt=page.locator('.run-receipt pre');
   await expect(receipt).toContainText('permission_required');
   await expect(receipt).toContainText('"requested_model": null');

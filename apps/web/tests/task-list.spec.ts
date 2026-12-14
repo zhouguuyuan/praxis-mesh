@@ -1,4 +1,4 @@
-// 合成 HTTP 夹具只验证前端任务列表消费，不冒充真实后端、Runtime 或模型验收。
+// The synthetic HTTP fixture verifies only frontend task-list consumption; it does not stand in for real backend, Runtime or model acceptance.
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -36,23 +36,23 @@ async function openTasks(page: Page) {
   await expect(page.locator('.task-row').filter({hasText:'Alpha deployment goal'})).toBeVisible();
 }
 
-test('按目标、ID、验收条件和大小写搜索任务', async ({page}) => {
+test('search tasks by goal, ID, criteria and case', async ({page}) => {
   await openTasks(page);
-  const search = page.getByRole('searchbox', {name:'搜索任务'});
+  const search = page.getByRole('searchbox', {name:'Search tasks'});
   for (const value of ['ALPHA DEPLOYMENT', 'TASK-BETA', 'gAmMa AcCePtAnCe']) {
     await search.fill(value);
     await expect(page.locator('.task-row')).toHaveCount(1);
   }
 });
 
-test('按状态筛选并稳定排序，清除无结果筛选后保留详情', async ({page}) => {
+test('filter status and sort stably; clear empty filters while retaining details', async ({page}) => {
   await openTasks(page);
   const rows = page.locator('.task-row strong');
   await expect(rows).toHaveText(['Alpha deployment goal', 'Beta cleanup goal', 'Gamma research goal']);
-  await page.getByRole('combobox', {name:'任务排序'}).selectOption('oldest');
+  await page.getByRole('combobox', {name:'Task order'}).selectOption('oldest');
   await expect(rows).toHaveText(['Gamma research goal', 'Beta cleanup goal', 'Alpha deployment goal']);
-  const status = page.getByRole('combobox', {name:'任务状态'});
-  await expect(status.locator('option[value="succeeded"]')).toHaveText('已完成');
+  const status = page.getByRole('combobox', {name:'Task status'});
+  await expect(status.locator('option[value="succeeded"]')).toHaveText('Completed');
   await expect(status.locator('option[value="mystery_state"]')).toHaveText('mystery_state');
   await status.selectOption('mystery_state');
   await expect(page.locator('.task-row')).toHaveCount(1);
@@ -60,20 +60,20 @@ test('按状态筛选并稳定排序，清除无结果筛选后保留详情', as
   await expect(page.locator('.task-row')).toHaveCount(1);
   await status.selectOption('');
   await page.locator('.task-row').filter({hasText:'Alpha deployment goal'}).click();
-  await page.getByRole('searchbox', {name:'搜索任务'}).fill('不存在');
-  await expect(page.getByText('没有匹配的任务',{exact:true})).toBeVisible();
-  await page.getByRole('button', {name:'清除筛选'}).click();
+  await page.getByRole('searchbox', {name:'Search tasks'}).fill('Does not exist');
+  await expect(page.getByText('No matching tasks',{exact:true})).toBeVisible();
+  await page.getByRole('button', {name:'Clear filters'}).click();
   await expect(page.locator('.task-row')).toHaveCount(3);
   await expect(page.locator('.inspector h2')).toHaveText('Alpha deployment goal');
 });
 
-test('切换工作空间重置筛选且窄屏不产生水平溢出', async ({page}) => {
+test('workspace switch resets filters and narrow screens have no horizontal overflow', async ({page}) => {
   await openTasks(page);
-  await page.getByRole('searchbox', {name:'搜索任务'}).fill('alpha');
-  await page.getByRole('combobox', {name:'选择工作空间'}).selectOption('ws-b');
+  await page.getByRole('searchbox', {name:'Search tasks'}).fill('alpha');
+  await page.getByRole('combobox', {name:'Select workspace'}).selectOption('ws-b');
   await expect(page).toHaveURL(/workspace=ws-b/);
   await expect(page.locator('.task-row').filter({hasText:'Workspace B only goal'})).toBeVisible();
-  await expect(page.getByRole('searchbox', {name:'搜索任务'})).toHaveValue('');
+  await expect(page.getByRole('searchbox', {name:'Search tasks'})).toHaveValue('');
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

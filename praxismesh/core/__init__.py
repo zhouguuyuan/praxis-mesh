@@ -1,1 +1,1 @@
-"""纯本地平台核心。"""
+"""Purely local platform Core."""

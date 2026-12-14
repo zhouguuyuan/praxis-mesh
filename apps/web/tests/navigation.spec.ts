@@ -50,23 +50,23 @@ async function expectQuery(page: Page, query: Record<string,string>) {
   await expect.poll(() => page.evaluate(() => Object.fromEntries(new URL(location.href).searchParams))).toEqual(query);
 }
 
-test('导航在空间、任务、历史记录和刷新间保持 URL 选择', async ({page}) => {
+test('navigation keeps URL selection across workspaces, tasks, history and reloads', async ({page}) => {
   const state = makeState();
   await fixture(page,state);
   await page.goto('/');
   await expectQuery(page,{page:'overview',workspace:'ws-a'});
   state.workspaceOrder = [workspaceB,workspaceA];
   await page.reload();
-  await expect(page.getByLabel('选择工作空间')).toHaveValue('ws-a');
+  await expect(page.getByLabel('Select workspace')).toHaveValue('ws-a');
 
-  await page.getByRole('combobox',{name:'选择工作空间'}).selectOption('ws-b');
+  await page.getByRole('combobox',{name:'Select workspace'}).selectOption('ws-b');
   await expectQuery(page,{page:'overview',workspace:'ws-b'});
   await page.getByRole('button',{name:/task-b goal/}).click();
   await expectQuery(page,{page:'tasks',workspace:'ws-b',task:'task-b'});
-  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
   await expectQuery(page,{page:'settings',workspace:'ws-b',task:'task-b'});
   const historyLength = await page.evaluate(() => history.length);
-  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
   expect(await page.evaluate(() => history.length)).toBe(historyLength);
 
   await page.goBack();
@@ -77,17 +77,17 @@ test('导航在空间、任务、历史记录和刷新间保持 URL 选择', asy
   state.workspaceOrder = [workspaceA,workspaceB];
   await page.reload();
   await expectQuery(page,{page:'settings',workspace:'ws-b',task:'task-b'});
-  await page.getByRole('button',{name:'任务',exact:true}).click();
+  await page.getByRole('button',{name:'Tasks',exact:true}).click();
   await expect(page.locator('.run-panel')).toContainText('task-b goal');
   expect(page.url()).not.toContain('task-b goal');
 });
 
-test('任务 URL 必须属于当前工作空间后才读取运行和事件', async ({page}) => {
+test('a task URL must belong to the current workspace before runs and events are read', async ({page}) => {
   const state = makeState();
   await fixture(page,state);
   await page.goto('/?page=tasks&workspace=ws-b&task=task-a');
 
-  await expect(page.getByRole('alert')).toContainText('此任务不在当前工作空间中，可能已移除或链接不匹配。');
+  await expect(page.getByRole('alert')).toContainText('This task is not in the current workspace; it may have been removed or the link does not match.');
   expect(state.runRequests).not.toContain('/api/tasks/task-a/runs');
   expect(state.eventTaskIds).not.toContain('task-a');
 
@@ -96,27 +96,27 @@ test('任务 URL 必须属于当前工作空间后才读取运行和事件', asy
   await expect(page.locator('.run-panel')).toContainText('task-b goal');
 });
 
-test('失效工作空间链接可恢复到首个可用空间并清除任务', async ({page}) => {
+test('invalid workspace link recovers to first available workspace and clears task', async ({page}) => {
   const state = makeState();
   await fixture(page,state);
   await page.goto('/?page=tasks&workspace=missing&task=ghost');
 
-  await expect(page.getByRole('alert')).toContainText('此工作空间不可用，可能已移除或链接已失效。');
+  await expect(page.getByRole('alert')).toContainText('This workspace is unavailable; it may have been removed or its link is broken.');
   expect(state.taskListRequests).toEqual([]);
   expect(state.runRequests).toEqual([]);
   expect(state.eventTaskIds).toEqual([]);
 
-  await page.getByRole('button',{name:'返回可用工作空间',exact:true}).click();
+  await page.getByRole('button',{name:'Return to an available workspace',exact:true}).click();
   await expectQuery(page,{page:'tasks',workspace:'ws-a'});
   await expect(page.getByText('task-a goal',{exact:true})).toBeVisible();
   expect(state.taskListRequests).not.toContain('missing');
 });
 
-test('主题刷新保持且存储异常时仍可切换', async ({page}) => {
+test('theme survives reload and remains switchable when storage fails', async ({page}) => {
   const state = makeState();
   await fixture(page,state);
   await page.goto('/');
-  await page.getByRole('button',{name:'切换浅色主题',exact:true}).click();
+  await page.getByRole('button',{name:'Switch to light theme',exact:true}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
   expect(await page.evaluate(() => localStorage.getItem('praxismesh-workbench-theme'))).toBe('light');
   await page.reload();
@@ -131,7 +131,7 @@ test('主题刷新保持且存储异常时仍可切换', async ({page}) => {
   });
   await fixture(storagePage,makeState());
   await storagePage.goto('/');
-  await storagePage.getByRole('button',{name:'切换浅色主题',exact:true}).click();
+  await storagePage.getByRole('button',{name:'Switch to light theme',exact:true}).click();
   await expect(storagePage.locator('html')).toHaveAttribute('data-theme','light');
   expect(errors).toEqual([]);
   await storagePage.close();

@@ -46,7 +46,7 @@ def test_global_registration_is_explicit_not_import_path(tmp_path, native_fixtur
         runtime = runtime_for("third-party", tmp_path)
         assert isinstance(runtime, ThirdPartyRuntime)
         runtime.close()
-        with pytest.raises(ValueError, match="覆盖"):
+        with pytest.raises(ValueError, match="overwrite"):
             register_runtime("third-party", native_fixture)
     finally:
         unregister_runtime("third-party")
@@ -79,7 +79,7 @@ def test_capability_negotiation_closes_unusable_instance(tmp_path, native_fixtur
 def test_invalid_adapter_rejected_without_launch(tmp_path):
     registry = RuntimeRegistry()
     registry.register("bad", lambda home: object())
-    with pytest.raises(ValueError, match="接口"):
+    with pytest.raises(ValueError, match="interface"):
         registry.create("bad", tmp_path)
     assert not (tmp_path / "runs").exists()
 

@@ -1,4 +1,4 @@
-"""真实 Linux 子进程验收；不调用模型、不清理历史 PID、不假装 OS 沙箱。"""
+"""Real Linux process checks without models, historical PID cleanup or OS-sandbox claims."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ from praxismesh.runtime.owner_worker import close_owned, read_owned, spawn_owned
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux" or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"),
-    reason="需要 Linux pidfd",
+    reason="requires Linux pidfd",
 )
 
 
@@ -28,7 +28,7 @@ def _wait(predicate, timeout=10):
         if value:
             return value
         time.sleep(0.02)
-    raise AssertionError("未在期限内观察到实际进程/持久化事实")
+    raise AssertionError("Actual process/persisted facts not observed before the deadline")
 
 
 def _confirmed(path):
@@ -51,7 +51,7 @@ def _finish(process):
     try:
         process.communicate(timeout=8)
     except subprocess.TimeoutExpired:
-        # 仅当前 Popen 的未回收子进程，不用持久 PID 猜测或杀历史组。
+        # Only this Popen’s unreaped child; never infer ownership or kill historical groups from persisted PIDs.
         process.kill()
         process.communicate(timeout=3)
         raise
@@ -79,17 +79,17 @@ def test_owned_preserves_real_exit_seven_and_stdio(tmp_path):
         assert facts["native_pid"] != process.pid
         assert out == b"actual native stdin\n" and err == b"native stderr\n"
         assert stat.S_IMODE((directory / "owner.json").stat().st_mode) == 0o600
-        # 读侧必须绑定本 Run，而不是信任另一个同目录的 JSON/退出码。
+        # Bind reads to this Run, not arbitrary JSON/exit codes in the same directory.
         process._praxismesh_owner_run_id = "different-run"
         with pytest.raises(ValueError, match="run_id"):
             read_owned(process)
         process._praxismesh_owner_run_id = "exit-seven"
         raw = (directory / "owner.json").read_text()
         (directory / "owner.json").write_text(json.dumps({**facts, "scope": "process_group"}))
-        with pytest.raises(ValueError, match="清理确认"):
+        with pytest.raises(ValueError, match="cleanup confirmation"):
             read_owned(process)
         (directory / "owner.json").write_text(json.dumps({**facts, "cleanup": []}))
-        with pytest.raises(ValueError, match="清理事实"):
+        with pytest.raises(ValueError, match="cleanup facts"):
             read_owned(process)
         (directory / "owner.json").write_text(" " * (16 * 1024 + 1))
         with pytest.raises(ValueError, match="16 KiB"):
@@ -97,7 +97,7 @@ def test_owned_preserves_real_exit_seven_and_stdio(tmp_path):
         (directory / "owner.json").write_text(raw)
     finally:
         _finish(process)
-        close_owned(process)  # 幂等，不能关掉之后复用的其他 FD。
+        close_owned(process)  # Idempotent; must not close a different FD that later reuses the number.
 
 
 def test_owner_host_sigkill_cleans_native_and_stubborn_grandchild(tmp_path):
@@ -147,12 +147,12 @@ def test_owner_host_sigkill_cleans_native_and_stubborn_grandchild(tmp_path):
         for pid in [supervisor_pid, *native_pids.values()]:
             assert _live(pid)
             pidfds.append(os.pidfd_open(pid))
-        owner.kill()  # 实际宿主 SIGKILL，绝不先显式 close_owned 或调用取消。
+        owner.kill()  # Actual host SIGKILL, without prior close_owned or cancellation.
         owner.communicate(timeout=5)
         assert owner.returncode == -signal.SIGKILL
         facts = _wait(lambda: _confirmed(directory / "owner.json"))
         assert facts["owner_lost"] is True
-        assert facts["native_exit_code"] == -signal.SIGKILL  # native 明确忽略 TERM。
+        assert facts["native_exit_code"] == -signal.SIGKILL  # native explicitly ignores TERM.
         assert facts["native_pid"] == native_pids["native"]
         assert facts["supervisor_pid"] == supervisor_pid
         assert facts["run_id"] == "host-crash"
@@ -163,7 +163,7 @@ def test_owner_host_sigkill_cleans_native_and_stubborn_grandchild(tmp_path):
         if owner.poll() is None:
             owner.kill()
             owner.communicate(timeout=5)
-        # 失败路径仅使用仍打开的 pidfd，不按日志 PID 杀进程或组。
+        # Failure cleanup uses only still-open pidfds, never log PIDs to kill processes/groups.
         for fd in reversed(pidfds):
             try:
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
@@ -195,13 +195,13 @@ def test_owned_term_preserves_native_negative_signal(tmp_path):
 
 
 def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
-    """合成正常 SeatMux-like CLI：新 SID native、异步 finally、double-fork 辅助进程。"""
+    """Synthetic normal SeatMux-like CLI: new-SID native, async finally and double-fork helper."""
     native_ready = tmp_path / "nested-ready.json"
     daemon_ready = tmp_path / "daemon-ready"
     host_ready = tmp_path / "nested-host.json"
     finally_started = tmp_path / "finally-started"
     directory = tmp_path / "nested-owner"
-    # 写完后原子发布就绪文件，防止消费者把 exists() 当成完整 PID/JSON。
+    # Publish the ready file atomically after writing; exists() alone does not prove complete PID/JSON.
     native = tmp_path / "nested-native.py"
     native.write_text(
         "import json,os,signal,sys,time\n"
@@ -285,7 +285,7 @@ def test_owner_host_sigkill_cleans_nested_sessions_and_double_fork(tmp_path):
         assert not survivors, {"survivors": survivors, "facts": facts}
         assert facts["scope"] == "process_tree" and facts["owner_lost"] is True
         assert facts["native_exit_code"] == -signal.SIGKILL
-        assert unrelated.poll() is None  # 不触碰本次 supervisor 以外的进程树。
+        assert unrelated.poll() is None  # Leave process trees outside this supervisor untouched.
         _wait(lambda: not _live(supervisor))
     finally:
         if owner.poll() is None:

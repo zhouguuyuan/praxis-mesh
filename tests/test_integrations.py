@@ -57,7 +57,7 @@ def test_seatmux_public_agent_names_and_aliases(environment, tmp_path, agent):
 def test_seatmux_missing_public_contract_inputs_do_not_start(environment, tmp_path, agent):
     project, _, executable = environment
     with SeatMuxRuntime(tmp_path / "data", agent=agent, executable=str(executable)) as runtime:
-        with pytest.raises(ValueError, match="明确模型|显式账号"):
+        with pytest.raises(ValueError, match="explicit model|explicit host-provided account"):
             runtime.start(RuntimeRequest("missing_input", "fixture", project))
         assert not runtime._runs
     assert not (project / "actual-argv.json").exists()
@@ -69,10 +69,10 @@ def test_seatmux_canonical_agent_consumes_organization_context(environment, tmp_
     factory = lambda name, home, **options: SeatMuxRuntime(home, agent="antigravity", executable=str(executable))
     with Platform(tmp_path / "data", runtime_factory=factory) as platform:
         workspace = platform.workspaces.attach(project)
-        task = platform.create_task(workspace.id, "通过外部原生服务工作", acceptance=["检查实际成果"])
+        task = platform.create_task(workspace.id, "Work through external native services", acceptance=["Inspect actual deliverables"])
         role = platform.organization.get_role(task.owner_role_id)
         platform.organization.remember(role.organization_id, "role", role.id,
-                                       "不得重放权限拒绝后的原生任务", "fixture", kind="constraint")
+                                       "Native tasks must not be replayed after permission denial", "fixture", kind="constraint")
         run = platform.run(task.id, "seatmux", model="explicit-model")
         assert run.status == "succeeded"
         assert run.result["receipt"]["served_model"] is None
@@ -84,14 +84,14 @@ def test_seatmux_canonical_agent_consumes_organization_context(environment, tmp_
         execution = executions[0]
         assert execution.run_id == run.id and execution.cleanup == "confirmed"
         assert platform.organization.get_agent(execution.agent_id).lifecycle == "closed"
-        assert "不得重放权限拒绝后的原生任务" in (project / "actual-prompt.txt").read_text()
+        assert "Native tasks must not be replayed after permission denial" in (project / "actual-prompt.txt").read_text()
         argv = json.loads((project / "actual-argv.json").read_text())
         assert argv[argv.index("--agent") + 1] == "antigravity"
         assert "--allow-tool" not in argv
 
 
 def test_runtime_registration_lazy(environment, tmp_path):
-    with pytest.raises(ValueError, match="未注册"):
+    with pytest.raises(ValueError, match="not registered"):
         runtime_for("llm-gateway", tmp_path / "data")
     assert isinstance(runtime_for("seatmux", tmp_path / "data", agent="cc"), SeatMuxRuntime)
 
@@ -99,7 +99,7 @@ def test_runtime_registration_lazy(environment, tmp_path):
 def test_unsupported_resume_read_only_no_start(environment, tmp_path):
     project, _, executable = environment
     with SeatMuxRuntime(tmp_path / "data", agent="cc", executable=str(executable)) as runtime:
-        with pytest.raises(ValueError, match="只读"):
+        with pytest.raises(ValueError, match="read-only"):
             runtime.start(RuntimeRequest("read_only", "fixture", project, access="read-only"))
         with pytest.raises(NotImplementedError):
             runtime.start(RuntimeRequest("resume", "fixture", project, session_id="session"))

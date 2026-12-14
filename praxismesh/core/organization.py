@@ -1,4 +1,4 @@
-"""组织对象及可加性迁移；任务和运行仍复用平台唯一数据库。"""
+"""Organization objects/additive migrations; Tasks/Runs share the platform’s sole database."""
 from dataclasses import dataclass
 
 
@@ -87,26 +87,26 @@ class Memory:
 
 
 def normalize_directive_targets(value):
-    """同一原始指令的明确职责子条款；空目标不能隐式变为组织广播。"""
+    """Explicit Role clauses for one original Directive; empty targets never imply organization broadcast."""
     if not isinstance(value, list) or not 1 <= len(value) <= 200:
-        raise ValueError('指令须包含1至200个明确职责目标，空目标不等于全局')
+        raise ValueError('Directive requires 1 to 200 explicit Role targets; empty is not global')
     targets, seen = [], set()
     for target in value:
         if (not isinstance(target, dict) or not {'role_id', 'content'} <= set(target)
                 or set(target) - {'role_id', 'task_id', 'content'}):
-            raise ValueError('指令目标只能声明role_id、content和可选task_id')
+            raise ValueError('Directive targets accept only role_id, content and optional task_id')
         role_id, task_id = target['role_id'], target.get('task_id')
         for item in (role_id, task_id):
             if item is not None and (not isinstance(item, str) or not item.strip() or len(item) > 200):
-                raise ValueError('指令目标身份无效')
+                raise ValueError('Invalid directive target identity')
         if role_id is None:
-            raise ValueError('多职责指令不能用空角色隐式广播')
+            raise ValueError('Multi-Role Directives cannot broadcast through an empty Role')
         body = target['content']
         if not isinstance(body, str) or not body.strip() or len(body) > 64000:
-            raise ValueError('指令目标必须包含明确职责内容')
+            raise ValueError('Directive targets require explicit Role clause content')
         scope = (role_id, task_id)
         if scope in seen:
-            raise ValueError('指令目标职责与任务范围重复')
+            raise ValueError('Duplicate Role/Task scope in directive targets')
         seen.add(scope)
         targets.append({'role_id': role_id, 'task_id': task_id, 'content': body})
     return targets

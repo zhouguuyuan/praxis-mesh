@@ -10,11 +10,11 @@ async function login(page:Page) {
   expect(launch.status()).toBe(200);
   const {path}=await launch.json();
   await page.goto(path);
-  await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
+  await expect(page.getByText('Local platform connected',{exact:true})).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
 }
 
-test('真实票据登录后一次接入即识别模块，旧部署和安装环境不占扫描预算',async({page},testInfo)=>{
+test('after a real ticket sign-in, one connection scans modules; old deployments and install environments do not consume scan budget',async({page},testInfo)=>{
   const root=await mkdtemp(join(tmpdir(),'praxismesh-one-click-'));
   try {
     for(const dir of ['apps/ui','packages/api','AgentOS/.agentos','AgentOS/core','AgentOS/governance','AgentOS/interfaces','infra/python/lib','standalone/.git'])await mkdir(join(root,dir),{recursive:true});
@@ -26,13 +26,13 @@ test('真实票据登录后一次接入即识别模块，旧部署和安装环�
     await writeFile(join(root,'infra/python/pyvenv.cfg'),'home=/usr/bin');
     await writeFile(join(root,'infra/python/lib/installed.py'),'raise RuntimeError("not source")');
     await login(page);
-    await page.getByRole('button',{name:'工作空间',exact:true}).click();
-    await page.getByRole('button',{name:'接入目录',exact:true}).click();
-    const dialog=page.getByRole('dialog',{name:'接入工作空间'});
-    await dialog.getByLabel('本机绝对路径').fill(root);
-    await dialog.getByRole('button',{name:'登记持久工作空间',exact:true}).click();
+    await page.getByRole('button',{name:'Workspaces',exact:true}).click();
+    await page.getByRole('button',{name:'Connect directory',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Connect workspace'});
+    await dialog.getByLabel('Absolute local path').fill(root);
+    await dialog.getByRole('button',{name:'Register persistent workspace',exact:true}).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByRole('region',{name:'项目概况'})).toContainText('3 个文件');
+    await expect(page.getByRole('region',{name:'Project overview'})).toContainText('3 files');
     await expect(page.locator('.project-module')).toHaveCount(2);
     await expect(page.locator('.project-modules')).toContainText('apps/ui');
     await expect(page.locator('.project-modules')).toContainText('packages/api');
@@ -40,7 +40,7 @@ test('真实票据登录后一次接入即识别模块，旧部署和安装环�
     await page.locator('.project-module').filter({hasText:'packages/api'}).click();
     await expect(page.locator('.inspector')).toContainText('packages/api/main.py');
     expect(await page.locator('main').innerText()).not.toContain('unknown');
-    expect(await page.locator('main').innerText()).not.toContain('当前新鲜度未知');
+    expect(await page.locator('main').innerText()).not.toContain('Current freshnessUnknown');
     const workspaces=await (await page.request.get('/api/workspaces',{headers})).json();
     const workspace=workspaces.workspaces.find((row:{root:string})=>row.root===root);
     const map=await (await page.request.get(`/api/workspaces/${workspace.id}/map`,{headers})).json();
@@ -52,14 +52,14 @@ test('真实票据登录后一次接入即识别模块，旧部署和安装环�
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath('one-click-phone.png')});
     await page.locator('.linked-projects summary').click();
-    await page.getByRole('button',{name:'接入 standalone',exact:true}).click();
-    await expect(page.getByRole('region',{name:'项目概况'})).toContainText('standalone 的项目结构');
-    await expect(page.getByRole('region',{name:'项目概况'})).toContainText('1 个文件');
+    await page.getByRole('button',{name:'Connect standalone',exact:true}).click();
+    await expect(page.getByRole('region',{name:'Project overview'})).toContainText('standalone project structure');
+    await expect(page.getByRole('region',{name:'Project overview'})).toContainText('1 files');
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
 for(const legacySuper of [false,true]) {
-test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷新恢复（${legacySuper?'兼容 HTTP 池':'统一执行池'}）`,async({page},testInfo)=>{
+test(`Super/Sub graphical add/remove/reorder saves the candidate without claiming publication; conflicts recover by refresh (${legacySuper?'Compatible HTTP pool':'Unified execution pool'})`,async({page},testInfo)=>{
   let revision='a'.repeat(64);
   let conflict=true;
   const writes:Array<{pool:string;targets:string[];revision:string}>=[];
@@ -75,7 +75,7 @@ test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
   await page.route('**/api/gateway/pools',async route=>{
     if(route.request().method()==='PUT') {
       const body=route.request().postDataJSON();writes.push(body);
-      if(conflict){conflict=false;revision='b'.repeat(64);await route.fulfill({status:409,json:{detail:'配置已被其他页面修改；请刷新模型池，再重新保存。'}});return;}
+      if(conflict){conflict=false;revision='b'.repeat(64);await route.fulfill({status:409,json:{detail:'The configuration was changed by another page; refresh the model pool and save again.'}});return;}
       expect(body.revision).toBe(revision);
       config.pools.find(pool=>pool.id===body.pool)!.candidate=body.targets;
       config.pending_changes=true;
@@ -85,27 +85,27 @@ test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
     await route.fulfill({json:{...config,revision}});
   });
   await login(page);
-  await page.getByRole('button',{name:'网关',exact:true}).click();
-  await page.getByRole('button',{name:'管理 Super / Sub',exact:true}).click();
-  const sub=page.getByRole('region',{name:'Sub 模型池',exact:true});
-  await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="official"]')).toHaveCount(0);
-  await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="official-task"]')).toHaveCount(1);
-  await expect(page.getByRole('region',{name:'Super 模型池'}).getByLabel('添加到 Super',{exact:true}).locator('option[value="official"]')).toHaveCount(legacySuper?0:1);
-  await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="legacy:channel/historical"]')).toHaveCount(0);
-  await sub.getByLabel('添加到 Sub',{exact:true}).selectOption('third');
-  await sub.getByRole('button',{name:'添加成员',exact:true}).click();
-  await sub.getByRole('button',{name:'上移 third',exact:true}).click();
-  await sub.getByRole('button',{name:'移除 first',exact:true}).click();
-  await sub.getByRole('button',{name:'保存 Sub 候选',exact:true}).click();
-  await expect(sub.getByRole('alert')).toContainText('配置已被其他页面修改');
+  await page.getByRole('button',{name:'Gateway',exact:true}).click();
+  await page.getByRole('button',{name:'Manage Super / Sub',exact:true}).click();
+  const sub=page.getByRole('region',{name:'Sub model pool',exact:true});
+  await expect(sub.getByLabel('Add to Sub',{exact:true}).locator('option[value="official"]')).toHaveCount(0);
+  await expect(sub.getByLabel('Add to Sub',{exact:true}).locator('option[value="official-task"]')).toHaveCount(1);
+  await expect(page.getByRole('region',{name:'Super model pool'}).getByLabel('Add to Super',{exact:true}).locator('option[value="official"]')).toHaveCount(legacySuper?0:1);
+  await expect(sub.getByLabel('Add to Sub',{exact:true}).locator('option[value="legacy:channel/historical"]')).toHaveCount(0);
+  await sub.getByLabel('Add to Sub',{exact:true}).selectOption('third');
+  await sub.getByRole('button',{name:'Add member',exact:true}).click();
+  await sub.getByRole('button',{name:'Move up third',exact:true}).click();
+  await sub.getByRole('button',{name:'Remove first',exact:true}).click();
+  await sub.getByRole('button',{name:'Save Sub candidate',exact:true}).click();
+  await expect(sub.getByRole('alert')).toContainText('Configuration was changed by another page');
   expect(writes).toHaveLength(1);
-  await page.getByRole('button',{name:'刷新配置',exact:true}).click();
+  await page.getByRole('button',{name:'Refresh configuration',exact:true}).click();
   await expect.poll(()=>revision).toBe('b'.repeat(64));
-  await sub.getByRole('button',{name:'保存 Sub 候选',exact:true}).click();
-  await expect(sub.getByRole('status')).toHaveText('候选已保存，运行配置尚未改变。');
+  await sub.getByRole('button',{name:'Save Sub candidate',exact:true}).click();
+  await expect(sub.getByRole('status')).toHaveText('Candidate saved; running configuration is unchanged.');
   expect(writes.at(-1)?.targets).toEqual(['third','second']);
-  await expect(sub).toContainText('运行中：First model → Second model');
-  await expect(page.getByRole('region',{name:'Super 模型池'}).getByRole('button',{name:'移除 first',exact:true})).toBeDisabled();
+  await expect(sub).toContainText('Running:First model → Second model');
+  await expect(page.getByRole('region',{name:'Super model pool'}).getByRole('button',{name:'Remove first',exact:true})).toBeDisabled();
   await page.setViewportSize({width:1440,height:1000});
   await page.screenshot({path:testInfo.outputPath('gateway-pools-desktop.png')});
   await page.setViewportSize({width:390,height:844});
@@ -116,8 +116,8 @@ test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
 
 }
 
-test('真实项目扫描结果的桌面与手机阅读验收',async({page},testInfo)=>{
-  test.skip(!process.env.PRAXISMESH_REVIEW_MAP,'仅在本机明确提供真实只读扫描结果时运行');
+test('desktop and phone reading acceptance with real project scan results',async({page},testInfo)=>{
+  test.skip(!process.env.PRAXISMESH_REVIEW_MAP,'Runs only when real read-only local scan results are explicitly provided');
   const map=JSON.parse(await readFile(process.env.PRAXISMESH_REVIEW_MAP!,'utf8'));
   const response=await page.request.post('/api/workspaces',{headers,data:{path:map.root,kind:'persistent'}});
   expect(response.status()).toBe(201);
@@ -125,8 +125,8 @@ test('真实项目扫描结果的桌面与手机阅读验收',async({page},testI
   await page.route(`**/api/workspaces/${workspace.id}/map`,route=>route.fulfill({json:map}));
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await login(page);
-  await page.getByLabel('选择工作空间').selectOption(workspace.id);
-  await page.getByRole('button',{name:'项目认知',exact:true}).click();
+  await page.getByLabel('Select workspace').selectOption(workspace.id);
+  await page.getByRole('button',{name:'Project intelligence',exact:true}).click();
   await expect(page.locator('.project-module')).toHaveCount(map.physical.regions.length);
   await expect(page.locator('.project-modules')).not.toContainText('AgentOS');
   await expect(page.locator('.project-modules')).toContainText('packages/');

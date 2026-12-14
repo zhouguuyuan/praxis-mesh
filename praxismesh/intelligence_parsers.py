@@ -1,7 +1,7 @@
-"""可选 Tree-sitter JS/JSX/TS/TSX 确定性提取；不执行项目代码。
+"""Optional deterministic Tree-sitter JS/JSX/TS/TSX extraction without project-code execution.
 
-仅从解释器安装目录加载可选依赖，不从正在扫描的项目或当前目录发现插件。
-不复制第三方 parser，不猜测 TypeScript path alias/打包器/运行时模块解析。
+Load optional dependencies only from interpreter installations, never the scanned project/current directory.
+No copied third-party parsers or guessed TypeScript aliases/bundler/runtime resolution.
 """
 from __future__ import annotations
 
@@ -35,14 +35,14 @@ def _library_paths():
 
 
 def _installed(name):
-    # sys.path 可能含项目 CWD；不能通过普通 import 执行其中的 tree_sitter.py。
+    # sys.path may contain project cwd; normal import must not execute its tree_sitter.py.
     spec = importlib.machinery.PathFinder.find_spec(name, _library_paths())
     if spec is None or spec.loader is None:
-        raise ImportError(f"可选依赖 {name} 未安装")
+        raise ImportError(f"Optional dependency {name} not installed")
     cached = sys.modules.get(name)
     if cached is not None:
         if getattr(getattr(cached, "__spec__", None), "origin", None) != spec.origin:
-            raise ImportError(f"{name} 已从非安装目录加载；拒绝执行")
+            raise ImportError(f"{name} loaded outside an installation directory; execution rejected")
         return cached
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -60,7 +60,7 @@ def _version(name):
 
 
 def relative_targets(path, specifier, available):
-    """返回有源码证据的相对依赖候选；不把候选当运行时解析结果。"""
+    """Return source-evidenced relative dependency candidates, not claimed runtime resolution."""
     if not specifier.startswith(("./", "../")) or "\\" in specifier or "\x00" in specifier:
         return []
     base = posixpath.normpath(posixpath.join(posixpath.dirname(path), specifier))
@@ -79,7 +79,7 @@ def relative_targets(path, specifier, available):
 
 
 class SyntaxParsers:
-    """每次扫描一个有界 parser 集合；依赖安装/版本变化使下次扫描缓存失效。"""
+    """One bounded parser set per scan; dependency installation/version changes invalidate the next scan’s cache."""
 
     def __init__(self):
         self._parsers = {}
@@ -101,7 +101,7 @@ class SyntaxParsers:
         name = "tree_sitter_javascript" if dialect == "javascript" else "tree_sitter_typescript"
         try:
             if _version("tree-sitter") != "0.26.1":
-                raise ImportError("需要已验证的 tree-sitter==0.26.1；旧版进度回调存在原生崩溃缺陷")
+                raise ImportError("Verified tree-sitter==0.26.1 required; older progress callbacks have a native crash defect")
             runtime = _installed("tree_sitter")
             grammar = _installed(name)
             factory = "language" if dialect == "javascript" else "language_tsx" if dialect == "tsx" else "language_typescript"
@@ -150,7 +150,7 @@ class SyntaxParsers:
 
         def source(node):
             value = text(node)
-            # 只使用无转义字面量，复杂/动态表达式保持未知，不用正则猜测。
+            # Use unescaped literals only; complex/dynamic expressions stay unknown, not regex guesses.
             if len(value) < 2 or len(value) > 2048 or value[0] not in "\"'" or value[-1] != value[0] or "\\" in value:
                 return None
             return value[1:-1]

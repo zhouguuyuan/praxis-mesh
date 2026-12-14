@@ -1,14 +1,14 @@
-# 模型协同：需求归平台，服务选路归网关
+# Model orchestration
 
-`praxismesh.orchestration` 使用标准库提出 `deterministic / sub / super` 能力需求、检查公开候选元数据并给出恢复建议。`propose` 本身没有执行副作用；显式 `execute_proposal` 将需求交给同一个 Platform 一次执行，不维护第二套任务或推理循环。模块不管理账号、不新增重试／熔断／模型池、不改变生产 canonical 顺序，也不是任务完成判定器。
+`praxismesh.orchestration` proposes `deterministic / sub / super` capability requirements, checks public candidate metadata and advises recovery using the standard library. `propose` has no execution side effects. Explicit `execute_proposal` dispatches once through the same Platform, without a second task store or inference loop. Accounts, retries, circuit breakers, model pools, production canonical order and task acceptance remain with their existing owners.
 
-## 最短使用路径
+## Start with a proposal
 
 ```python
 import json
 from praxismesh.orchestration import ModelProfile, TaskFeatures, propose
 
-# 以下是合成示例，不代表实际生产模型、价格、能力或可用性。
+# Synthetic values, not actual production models, prices, capabilities or availability.
 profiles = [
     ModelProfile(
         id="example-sub", tier="sub", capabilities={"coding", "tools"},
@@ -28,19 +28,19 @@ proposal = propose(
 print(json.dumps(proposal.to_dict(), ensure_ascii=False, indent=2))
 ```
 
-`ModelProfile` 提供 `id / tier / capabilities / context_limit / pricing / availability`。缺少的能力、窗口、价格、可用性保持 `None` 或 `unknown`，不是不支持、耗尽或免费。`context_tokens` 是调用方提供的完整窗口需求；本模块不猜 tokenizer，也不把价格估算 token 数当作完整上下文需求。
+`ModelProfile` provides `id / tier / capabilities / context_limit / pricing / availability`. Missing capability, window, price and availability remain `None` or `unknown`, not unsupported, exhausted or free. Caller-supplied `context_tokens` is the complete window requirement; the module neither guesses a tokenizer nor substitutes pricing token estimates for complete context.
 
-`proposal.requirement` 可以交给已有的模型服务适配器。`proposal.matches` 只列出公开候选的兼容性，不选定实际 provider／账号／模型，不授权执行。`ModelRequirement` 也可由已获授权的新任务直接显式构建；不需要伪造复杂度或改写先前启动事实来请求 Super。
+Pass `proposal.requirement` to an existing model-service adapter. `proposal.matches` reports public-candidate compatibility only: it selects no actual provider/account/model and grants no execution authority. Authorized new tasks can explicitly construct `ModelRequirement` without invented complexity or rewritten previous launch facts to request Super.
 
-## 从 Task 到真实执行
+## From Task to actual execution
 
-`execute_proposal` 只供已获任务与资源授权的宿主调用。它读取真实 Task、调用同一 `propose`，按所需等级读取显式绑定，再调用一次 `Platform.run` 或 `Platform.program`。不会遍历候选执行、创建模型池或在失败后自行换目标。
+Hosts call `execute_proposal` only with task/resource authorization. It reads the actual Task, calls the same `propose`, selects the explicit binding for the required tier and calls `Platform.run` or `Platform.program` once. It never iterates candidates, creates a pool or switches targets after failure.
 
 ```python
 from praxismesh.orchestration import RuntimeBinding, TaskFeatures, execute_proposal
 
-# platform 和 task 来自正常 SDK 工作流；不是新建一套任务状态。
-# 此调用会启动原生 Agent，可能消耗额度，不是 dry-run。
+# Existing platform/task from the normal SDK flow, not a second task state.
+# This launches a native Agent and may consume quota; it is NOT a dry-run.
 run = execute_proposal(
     platform,
     task.id,
@@ -53,60 +53,60 @@ run = execute_proposal(
 )
 ```
 
-这是**配置绑定示例**，不宣称 Codex 等于 Sub、Claude Code 等于 Super；它们可以互换，也可在同一 Runtime 下显式设置不同模型。模型等级由宿主配置生产者提供，不从 Runtime、角色或 alias 推断。现有 gateway 和 SeatMux 也只是 RuntimeBinding 的显式目标，账号、具体服务和 canonical 顺序仍归原有系统。
+These are **configuration examples**, not claims that Codex is Sub or Claude Code is Super. Bindings can be reversed or use explicit models within one Runtime. Host configuration produces tiers; Runtime, role and alias do not establish them. Existing gateway/SeatMux are explicit RuntimeBinding targets only; their systems still own accounts, services and canonical order.
 
-- `RuntimeBinding(runtime, model=None, profile_id=None, options={})`：模型可以保留原生默认值；已选目录元数据用显式 `profile_id` 关联，不以模型名字碰撞猜测。options 不得覆盖 Task、runtime、model 或隐式 session 恢复；私有连接参数不写入路由事件。
-- `ProgramBinding(operation, callback)`：确定性操作复用 `Platform.program`；callback 仅来自可信宿主，不从项目配置、模型文本或插件声明动态导入。
-- 缺少所需等级的绑定会明确拒绝，不降级、不拿另一个 Runtime 或账号补位。已知能力／窗口／预算不符或明确不可用不执行；缺失元数据和可用性保持 `unknown`，不是虚构“资源耗尽”。
-- 明确预算需要关联 profile、输入／输出单价和 token 估算。未知或估算超预算不执行；估算不是供应商账单硬上限，实际成本仍从原生证据读取。
-- 本 Task 的历史包含权限拒绝、已启动、启动未知或局部成果时，不以换模型重放。明确未启动的能力不足可建议升级，但执行升级还需要 `allow_upgrade=True` 承接宿主的**真实既有批准**；这个参数本身不授权新增费用、权限或生产操作。
-- native 路径完全绕过 GatewayDiscovery；deterministic 路径不发现模型。gateway 目录只读取一次，保留其顺序，不建立第二套池。
+- `RuntimeBinding(runtime, model=None, profile_id=None, options={})`: model may retain native defaults. Explicit `profile_id` associates selected catalog metadata without name-collision inference. Options cannot override Task/runtime/model or implicitly resume sessions. Private connection options stay out of route events.
+- `ProgramBinding(operation, callback)`: deterministic operations reuse `Platform.program`. Callbacks come from trusted hosts, never dynamic imports from project configuration, model text or plugin declarations.
+- Missing required-tier bindings reject without downgrade or substitution of another Runtime/account. Known capability/window/budget incompatibility or explicit unavailability blocks execution. Missing metadata/availability stays `unknown`, not fabricated exhaustion.
+- Explicit budgets require a linked profile, input/output prices and token estimates. Unknown or over-budget estimates block execution. Estimates are not provider billing caps; actual costs still require native evidence.
+- Permission denial, prior launch, unknown launch or partial artifacts in Task history prevent replay through another model. Evidence-backed capability failure before launch may suggest upgrade, but executing it also requires `allow_upgrade=True` to carry the host's **actual existing approval**. The parameter itself authorizes no new spending, permissions or production operations.
+- Native transport completely bypasses GatewayDiscovery; deterministic work discovers no models. Gateway catalogs are read once in their existing order, without a second pool.
 
-Task 作用域的 `route.proposed / route.selected / route.dispatched / route.rejected / route.failed` 事件记录同一 `route_id`，派工返回后关联真实 Run ID。`route.dispatched` 只表示调用已返回真实 Run；其中 `run_status` 可为 failed、blocked 或 unknown，不能把它解释为用户目标已完成。异常保留并向调用方传播，不自动再派一次。
+Task-scoped `route.proposed / route.selected / route.dispatched / route.rejected / route.failed` events share `route_id` and link the actual returned Run ID. `route.dispatched` means only that a real Run returned: `run_status` may be failed, blocked or unknown, not user-goal completion. Exceptions persist and propagate without automatic redispatch.
 
-`execute_proposal` 返回 Core 实际持久化的 Run，不改写原生收据、不镜像任务状态、不自动验收。需要恢复已执行会话时使用现有显式恢复入口，先核实原运行事实。
+`execute_proposal` returns Core's actual persisted Run. It neither rewrites native receipts, mirrors task state nor automatically accepts tasks. Explicitly resume existing sessions through the existing recovery interface after checking original execution facts.
 
-### CLI 与 SDK 薄入口
+### Thin CLI and SDK entry points
 
 ```bash
 praxismesh run-adaptive TASK_ID \
   --features features.json \
   --bindings bindings.json \
   --transport native
-# 如已有公开目录快照，再传 --profiles profiles.json；gateway 按需显式选择。
+# Add --profiles profiles.json for an existing public snapshot; select gateway explicitly when needed.
 ```
 
-`features.json` 使用 TaskFeatures 字段，例如 `{"complexity":"medium","risk":"low"}`。`bindings.json` 示例：
+`features.json` uses TaskFeatures fields, such as `{"complexity":"medium","risk":"low"}`. Example `bindings.json`:
 
 ```json
 {"sub":{"runtime":"codex","model":null,"options":{"timeout":300}}}
 ```
 
-这些是宿主为具体任务提供的显式能力需求与执行配置，不取代 gateway canonical 池。需要 Super 而没有相应绑定时明确拒绝，不拿 Sub 填补。CLI 不提供 `allow_upgrade`，不导入 callable 或 executable，不支持通过此入口启动交互 PTY。需要确定性 callable 或已有真实升级批准时，可信宿主使用 SDK；配置文件不是权限或付费批准。
+These host-provided task requirements/bindings do not replace gateway canonical pools. Missing Super binding rejects rather than substituting Sub. CLI exposes no `allow_upgrade`, imports no callable/executable and starts no interactive PTY through this entry point. Trusted hosts use SDK for deterministic callbacks or actual existing upgrade approvals. Configuration files are not permission/payment approval.
 
-`Platform.run_adaptive(task_id, features, *, bindings=..., profiles=..., discovery=..., transport=..., allow_upgrade=...)` 与公开 `execute_proposal` 参数相同，仅薄转调，结果和事件仍为同一份 Core 数据。普通原生 `run` 入口不以这些高级配置为前置条件。
+`Platform.run_adaptive(task_id, features, *, bindings=..., profiles=..., discovery=..., transport=..., allow_upgrade=...)` thinly forwards to public `execute_proposal`. Results/events remain the same Core records. Ordinary native `run` needs none of this advanced configuration.
 
-## 需求规则
+## Requirement rules
 
-| 明确输入 | 建议 |
+| Explicit input | Recommendation |
 |---|---|
-| 可由普通程序完成的已知操作：`deterministic=True` | deterministic，不做模型发现 |
-| 有界局部认知，普通风险 | Sub |
-| 高复杂度或高风险 | Super |
-| 当前提供的公开目录中，只有 Super 明确满足所需能力或窗口 | 建议 Super，保留该建议的来源理由 |
-| Sub 元数据缺失 | 保持未知，不把未知当能力不足 |
-| 最近一次有依据、明确未启动、无局部产物的 capacity 故障 | 建议 Super，但不执行升级或重放 |
-| 预算不足以覆盖所需 Super 的估算 | 显示 `over_budget`，不静默降到 Sub |
+| Known operation executable by a normal program: `deterministic=True` | deterministic; no model discovery |
+| Bounded local reasoning, ordinary risk | Sub |
+| High complexity or risk | Super |
+| Only Super in the current public catalog explicitly meets capability/window needs | Suggest Super with the source reason |
+| Missing Sub metadata | Unknown, not insufficient capability |
+| Latest evidence-backed capacity failure clearly occurred before launch with no partial artifacts | Suggest Super, without executing upgrade/replay |
+| Budget cannot cover required Super estimate | `over_budget`, without silent downgrade |
 
-角色、Runtime、Provider 不是这些规则的输入。Worker 可以提出 Super 需求，Coordinator 也可只需 Sub；模块不将角色作为权限边界。
+Role, Runtime and Provider are not rule inputs. Workers may require Super; coordinators may need only Sub. Roles are not permission boundaries.
 
-这些是可解释的初始启发式，不是经实证证明的最优选路策略。没有模型基准结果时，不宣称降低了成功任务成本或提高了完成率。
+These are explainable initial heuristics, not empirically optimal routing. Without model benchmarks, they establish no reduction in cost per successful task or improvement in completion rate.
 
-## GatewayDiscovery 与 native bypass
+## GatewayDiscovery and native bypass
 
-外部适配器可实现 `GatewayDiscovery.model_profiles()`，返回公开 `ModelProfile` 快照，然后通过 `propose(features, discovery=adapter)` 消费。显式传入 `profiles` 和 discovery 二选一，避免双重目录真源。
+External adapters implement `GatewayDiscovery.model_profiles()` to return public `ModelProfile` snapshots consumed by `propose(features, discovery=adapter)`. Supply explicit `profiles` or discovery, not two catalog sources.
 
-已有 gateway 的 `ExecutionTarget.to_dict()` 公开快照可以通过以下函数适配：
+Adapt an existing gateway's public `ExecutionTarget.to_dict()` snapshots:
 
 ```python
 from praxismesh.orchestration import profiles_from_gateway_targets
@@ -118,59 +118,59 @@ profiles = profiles_from_gateway_targets(
 )
 ```
 
-当前 `ExecutionTarget` 公开接口有 `id / agent / gateway / model / account / provider / capabilities / alias`，**没有**认知等级、窗口、价格或新鲜可用性。等级映射必须由现有配置生产者显式提供，不从名字或模型 alias 推断。公开 target 的 capability 字符串只代表其声明的服务能力，不证明模型智力或真实执行成功。此适配函数不读取 live 配置／凭据，不执行任务，输出保持原目录顺序。
+Current public targets expose `id / agent / gateway / model / account / provider / capabilities / alias`, **not** reasoning tier, context window, prices or fresh availability. Existing configuration producers must explicitly provide tiers; names/model aliases do not establish them. Declared service capabilities prove neither intelligence nor actual execution success. This adapter reads no live configurations/credentials, executes no tasks and preserves catalog order.
 
-使用原生 Agent 服务：
+For native Agent services:
 
 ```python
 proposal = propose(TaskFeatures(complexity="high"), transport="native")
 ```
 
-native 模式完全绕过 GatewayDiscovery；网关未运行或目录未知不应成为使用原生 Agent 的前置门禁。具体模型、provider、账号、重试和可用性仍归原生 Runtime 或已有 gateway。
+Native transport completely bypasses GatewayDiscovery. An offline gateway or unknown catalog must not gate native Agent use. Native Runtime/existing gateway still owns actual model/provider/account/retry/availability.
 
-## 预算与真实用量
+## Budgets and actual usage
 
-估算仅在输入／输出 token 估计和 `input_per_million / output_per_million` 两项单价均明确时计算；不完整则为 `None`。它不计缓存、订阅摊销、工具、运行环境、税费和重试，不是实际账单或强制支出上限。
+Estimate only with explicit input/output token estimates and both `input_per_million / output_per_million` prices; otherwise return `None`. Estimates exclude cache, subscription amortization, tools, runtime, taxes and retries, and are neither actual bills nor enforced spending caps.
 
-`RouteProposal.served_model / usage / cost_usd` 始终为 `None`，因为选路建议还没有发生推理。真实数据继续由实际 gateway／Runtime 记录所有；不能从候选 ID、请求模型、角色或 alias 推断。明确给出的免费单价可产生零估算，但不能因此把真实费用填零。
+`RouteProposal.served_model / usage / cost_usd` remain `None`: proposing a route performs no inference. Actual gateway/Runtime owns real evidence; never infer it from candidate ID, requested model, role or alias. Explicit free prices can yield zero estimates, not fabricated zero actual cost.
 
-## 故障恢复不自动重放
+## Recovery without automatic replay
 
 ```python
 from praxismesh.orchestration import Failure, advise_recovery
 
 advice = advise_recovery(
     "sub",
-    Failure("environment", native_started=False, evidence="已保存的缺失依赖错误"),
+    Failure("environment", native_started=False, evidence="Saved missing-dependency error"),
 )
 assert advice.action == "repair_environment"
 assert advice.suggested_tier is None
 assert advice.can_replay is False
 ```
 
-- `permission`：停止，不换模型／账号／通道绕过。
-- 已启动、启动状态未知或有局部成果：先检查当前执行与成果，不跨模型重放，也不擅自把 `native_started` 改为 false。
-- 有依据且明确未启动的 `capacity`：可建议升级；仍由实际执行入口遵守预算与授权。
-- `environment`：修环境，不升级。
-- `timeout / rate_limit / unknown`：保留故障类型，交回相应所有者，不推断能力不足。
-- `task_unclear`：请求必要的目标信息。
+- `permission`: stop; do not bypass through another model/account/channel.
+- Started, launch unknown or partial artifacts: inspect current execution/artifacts before continuing; do not replay across models or rewrite `native_started=False`.
+- Evidence-backed `capacity` before launch: upgrade may be suggested, still subject to execution budget/authorization.
+- `environment`: repair environment, not upgrade.
+- `timeout / rate_limit / unknown`: preserve classification and return to its owner, without inferring capability failure.
+- `task_unclear`: obtain necessary goal information.
 
-所有建议的 `can_replay=False`。这不是要求日常环境修复逐次审批；技术检查和安全修复可以直接继续。`requires_approval` 只用于真实权限、可能新增支出的升级或必须由用户补充的信息，不建立新的执行资格门禁。
+All advice has `can_replay=False`. Routine technical checks/safe environment repairs do not require repeated approval. `requires_approval` is reserved for actual permissions, potentially new upgrade spending or missing user-owned information, not another execution-eligibility gate.
 
-本模块不解析任务收据或重做被拒绝的收据判定任务，也不负责把 Task 标成成功。
+The module neither parses task receipts, reruns denied receipt-adjudication tasks nor marks Tasks successful.
 
-## 验证
+## Verification
 
 ```bash
 python3 -m pytest tests/test_orchestration.py tests/test_orchestration_execution.py -q
 ```
 
-建议层测试使用合成目录和事件；执行层测试使用真实 Platform、临时文件和合成原生子进程。覆盖普通程序／Sub／Super 到真实 Run、同源 Task 事件、native bypass、目录单次读取与顺序、未知元数据、预算不足、能力与窗口匹配、已启动／部分成果／权限拒绝不重放、能力升级批准、环境故障不升级、失败保留成果且不 fallback。没有真实模型生成、生产配置改写、模型池更新或账号操作。
+Proposal tests use synthetic catalogs/events; execution tests use actual Platform, temporary files and synthetic native subprocesses. Coverage includes program/Sub/Super dispatch to real Runs, same-source Task events, native bypass, one catalog read in order, unknown metadata, budgets, capability/window matching, no replay after launch/partial artifacts/denial, approved capability upgrades, environment repair without upgrade, and failures preserving artifacts without fallback. No real model generation, production configuration/pool updates or account operations occur.
 
-## 参考与取舍
+## References and choices
 
-- [LiteLLM model groups](https://docs.litellm.ai/docs/router/learn/deployments_and_model_groups)：借鉴“调用方请求模型组，router 选择具体 deployment”的职责分离，不把 deployment 逻辑搬进平台。
-- [LiteLLM reliability](https://docs.litellm.ai/docs/router/learn/reliability)：故障类型应当区分，重试只能由既有 router 所有；不新增另一层重试器。
-- [LiteLLM selection](https://docs.litellm.ai/docs/router/learn/selection)：参考能力／窗口／预算元数据检查；当前实现只生成可解释建议，不复制其负载均衡、账号选择或 fallback 机制。
+- [LiteLLM model groups](https://docs.litellm.ai/docs/router/learn/deployments_and_model_groups): separate caller requirements from router deployment selection, without moving deployment logic into the platform.
+- [LiteLLM reliability](https://docs.litellm.ai/docs/router/learn/reliability): distinguish failures and retain retry ownership in the existing router, without another retry layer.
+- [LiteLLM selection](https://docs.litellm.ai/docs/router/learn/selection): reference capability/window/budget checks. This implementation generates explainable advice, not copied load balancing, account selection or fallback.
 
-没有复制上述项目的源码。生产网关的具体消费连接由平台集成负责；本模块单测通过不等于真实选路或成本收益验收。
+No upstream source was copied. Platform integration owns actual production-gateway consumption; module tests alone establish neither real routing acceptance nor cost benefit.

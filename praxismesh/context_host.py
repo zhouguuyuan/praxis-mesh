@@ -1,12 +1,12 @@
-"""可信宿主显式启用本地 Context 向量索引；HTTP 不选择模型或路径。"""
+"""Trusted host explicitly enables local Context vectors; HTTP cannot choose models/paths."""
 from contextlib import contextmanager
 
 
 @contextmanager
 def open_context_index(*, model_path=None, index_path=None):
-    """单一宿主持有模型和索引；默认不导入可选依赖，不扫描或嵌入记忆。"""
+    """One host owns model/index; default imports no optional dependencies and scans/embeds no memory."""
     if (model_path is None) != (index_path is None):
-        raise ValueError("须同时指定 --context-model 和 --context-index；省略两者使用 SQLite FTS5")
+        raise ValueError("Specify both --context-model and --context-index; omit both for SQLite FTS5")
     if model_path is None:
         yield None
         return

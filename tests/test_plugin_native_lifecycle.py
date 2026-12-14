@@ -1,4 +1,4 @@
-"""原生-only 插件升级与切回的缺失配置兼容回归测试；不调用模型、不改全局配置。"""
+"""Native-only upgrade/rollback missing-configuration compatibility; no model calls or global configuration changes."""
 import json
 from pathlib import Path
 
@@ -71,7 +71,7 @@ def test_native_upgrade_and_activate_without_service_allows_missing_config(upgra
     assert private_data.read_text() == 'keep-old-data'
 
     before_calls = len(calls)
-    monkeypatch.setattr('praxismesh.plugins.manager.fetch_github', lambda *a, **kw: pytest.fail('切回不能下载'))
+    monkeypatch.setattr('praxismesh.plugins.manager.fetch_github', lambda *a, **kw: pytest.fail('Rollback must not download'))
     back = deployment.activate(manager, 'fixture', '0.1.0', granted_permissions=PERMISSIONS)
     assert back['plugin']['version'] == '0.1.0'
     assert back['deployment']['previous_version'] == '0.2.0'

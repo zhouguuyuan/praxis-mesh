@@ -1,4 +1,4 @@
-"""Task→需求→显式绑定→真实 Platform/进程；不连接模型服务。"""
+"""Task → requirements → explicit binding → actual Platform/process, without model services."""
 import json
 import sys
 
@@ -73,7 +73,7 @@ def test_deterministic_operation_uses_program_and_never_discovers_or_calls_runti
     api, workspace, task, source, calls = case
     class ForbiddenDiscovery:
         def model_profiles(self):
-            pytest.fail("deterministic 不应发现模型")
+            pytest.fail("Deterministic work must not discover models")
     def operation():
         (source / "program.txt").write_text("deterministic artifact")
         return {"artifact":"program.txt"}
@@ -122,7 +122,7 @@ def test_unknown_or_excess_budget_is_not_silently_executed(case, budget, price, 
     profile = ModelProfile("priced", "sub", pricing=None if price is None else
                            {"input_per_million":price, "output_per_million":price}, availability="available")
     features = TaskFeatures(budget_usd=budget, estimated_input_tokens=1000, estimated_output_tokens=1000)
-    with pytest.raises(ValueError, match="预算"):
+    with pytest.raises(ValueError, match="budget"):
         execute_proposal(api, task.id, features, bindings={"sub":RuntimeBinding("claude-code", profile_id="priced" if with_profile else None)}, profiles=[profile])
     assert not calls and not api.tasks.runs(task.id)
 
@@ -143,7 +143,7 @@ def test_capacity_upgrade_requires_existing_approval_and_never_retries(case, all
     api, _, task, source, calls = case
     features = TaskFeatures(history=(Failure("capacity", native_started=False, evidence="prestart capability evidence"),))
     if not allow:
-        with pytest.raises(PermissionError, match="批准"):
+        with pytest.raises(PermissionError, match="approval"):
             execute_proposal(api, task.id, features, bindings=bindings())
         assert not calls and not api.tasks.runs(task.id)
     else:
@@ -175,7 +175,7 @@ def test_native_bypass_never_touches_gateway_discovery(case):
     api, _, task, _, calls = case
     class ForbiddenDiscovery:
         def model_profiles(self):
-            pytest.fail("native 路径不得发现网关")
+            pytest.fail("Native transport must not discover gateways")
     execute_proposal(api, task.id, TaskFeatures(), bindings=bindings(), discovery=ForbiddenDiscovery(), transport="native")
     assert len(calls) == 1
 
@@ -213,7 +213,7 @@ def test_dispatch_exception_is_propagated_and_no_automatic_replay_is_recorded(ca
 
 def test_binding_configuration_cannot_override_task_model_or_resume():
     for key in ("task_id", "runtime", "model", "session_id"):
-        with pytest.raises(ValueError, match="覆盖"):
+        with pytest.raises(ValueError, match="override"):
             RuntimeBinding("claude-code", options={key:"override"})
     with pytest.raises(ValueError, match="callable"):
         ProgramBinding("not-code", "module:import_me")

@@ -1,46 +1,50 @@
-# 第三方组件与许可说明
+# Third-party components and licenses
 
-PraxisMesh（原 AgentOS）自有源码按照根目录 [MIT License](LICENSE) 提供。该授权不改变任何第三方组件、模型权重、外部服务、商标或插件各自的许可与使用条款。
+PraxisMesh, formerly AgentOS, licenses its own source under the root [MIT License](LICENSE). This does not change the licenses or terms of third-party components, model weights, external services, trademarks or plugins.
 
-## 依赖不等于源码归属
+## Dependencies retain their own licenses
 
-本仓不 vendor SeatMux、现有 Agent CLI、Embedding 模型或下面参考项目的源码。Python 与 npm 依赖通过各自包管理器安装，原有版权与许可证应随依赖保留；不能把根目录 MIT 当作对这些项目重新授权。
+This repository does not vendor SeatMux, existing Agent CLIs, embedding models or the referenced applications below. Python/npm dependencies are installed through their package managers and retain original copyright/license notices. The root MIT license does not relicense them.
 
-| 直接使用的组件 | 使用方式 | 许可证／来源 |
+| Component used directly | Integration | License/source |
 | --- | --- | --- |
-| React、React DOM | Web 界面，版本由 package-lock.json 固定 | MIT；各安装包的 LICENSE |
-| Radix Dialog | 可访问弹窗 | MIT；@radix-ui/react-dialog 安装包 |
-| TanStack Query | 前端服务端状态 | MIT；@tanstack/react-query 安装包 |
-| React Flow | 项目结构图 | MIT；@xyflow/react 安装包 |
-| xterm.js、Fit Addon | 终端显示与尺寸适配 | MIT；@xterm/xterm、@xterm/addon-fit 安装包 |
-| Lucide | 图标 | ISC；lucide-react 安装包 |
-| FastAPI | 可选 HTTP／WebSocket 适配层 | MIT；[官方仓库](https://github.com/fastapi/fastapi) |
-| Uvicorn | 可选本地 ASGI 服务 | BSD-3-Clause；[许可证](https://github.com/encode/uvicorn/blob/main/LICENSE.md) |
-| ACP Python SDK | 可选官方 Agent 协议客户端 | Apache-2.0；[许可证](https://github.com/agentclientprotocol/python-sdk/blob/main/LICENSE) |
-| MCP Python SDK | 可选 stdio 工具接口 | 实测 1.30.0 随包 LICENSE 为 MIT；[官方仓库](https://github.com/modelcontextprotocol/python-sdk)。其他安装版本仍以随包许可为准。 |
-| Qdrant Client | 可选本地向量索引，不要求远程服务 | Apache-2.0；[许可证](https://github.com/qdrant/qdrant-client/blob/master/LICENSE) |
-| SentenceTransformers | 可选本地 Embedding 加载器，不自动下载权重 | Apache-2.0；[许可证](https://github.com/huggingface/sentence-transformers/blob/master/LICENSE) |
-| FastEmbed | `embeddings-onnx` 可选本地 Embedding 加载器；不随 Core 捆绑 | 实测 0.9.1：Apache-2.0，随包 LICENSE／NOTICE；[官方仓库](https://github.com/qdrant/fastembed)。模型权重条款独立，见下文。 |
-| ONNX | `embeddings-onnx` 本地图与外部权重路径检查 | 实测 1.23.2：Apache-2.0，随包 LICENSE／NOTICE；[官方仓库](https://github.com/onnx/onnx)。NOTICE 另保留所链接第三方项目的版权与许可。 |
-| ONNX Runtime | FastEmbed 的本地 CPU 推理运行库（传递依赖） | 实测 1.32.0：MIT，包内 `onnxruntime/LICENSE` 及 `ThirdPartyNotices.txt`；[官方仓库](https://github.com/microsoft/onnxruntime)。不能仅按主许可证重授权其所有第三方组件。 |
-| BAAI/bge-m3 模型权重 | 用户单独取得的可选权重；不随本仓分发 | 模型卡声明 MIT；[模型卡](https://huggingface.co/BAAI/bge-m3)。具体权重版本随附的许可、版权和使用条款仍须保留，不由 AgentOS 根 MIT 重新授权。 |
+| React, React DOM | Web UI, versions pinned by package-lock.json | MIT; installed package LICENSE files |
+| Radix Dialog | Accessible dialogs | MIT; @radix-ui/react-dialog package |
+| TanStack Query | Frontend server state | MIT; @tanstack/react-query package |
+| React Flow | Project structure graph | MIT; @xyflow/react package |
+| xterm.js, Fit Addon | Terminal rendering/sizing | MIT; @xterm/xterm and @xterm/addon-fit packages |
+| Lucide | Icons | ISC; lucide-react package |
+| FastAPI | Optional HTTP/WebSocket adapter | MIT; [repository](https://github.com/fastapi/fastapi) |
+| Uvicorn | Optional local ASGI service | BSD-3-Clause; [license](https://github.com/encode/uvicorn/blob/main/LICENSE.md) |
+| ACP Python SDK | Optional official Agent protocol client | Apache-2.0; [license](https://github.com/agentclientprotocol/python-sdk/blob/main/LICENSE) |
+| MCP Python SDK | Optional stdio tool interface | Installed 1.30.0 LICENSE was MIT; [repository](https://github.com/modelcontextprotocol/python-sdk). Other versions retain their bundled licenses. |
+| Qdrant Client | Optional local vector index; no remote service required | Apache-2.0; [license](https://github.com/qdrant/qdrant-client/blob/master/LICENSE) |
+| SentenceTransformers | Optional local embedding loader; no automatic weight downloads | Apache-2.0; [license](https://github.com/huggingface/sentence-transformers/blob/master/LICENSE) |
+| FastEmbed | Optional `embeddings-onnx` local loader, not bundled with Core | Inspected 0.9.1: Apache-2.0 with LICENSE/NOTICE; [repository](https://github.com/qdrant/fastembed). Model-weight terms are separate. |
+| ONNX | Local graph/external-weight path validation for `embeddings-onnx` | Inspected 1.23.2: Apache-2.0 with LICENSE/NOTICE; [repository](https://github.com/onnx/onnx). NOTICE retains referenced third-party copyrights/licenses. |
+| ONNX Runtime | FastEmbed transitive local CPU runtime | Inspected 1.32.0: MIT, `onnxruntime/LICENSE` and `ThirdPartyNotices.txt`; [repository](https://github.com/microsoft/onnxruntime). Its main license does not relicense every bundled third-party component. |
+| BAAI/bge-m3 weights | Optional user-obtained weights, not distributed here | [Model card](https://huggingface.co/BAAI/bge-m3) declares MIT. Preserve the selected version’s license, copyright and terms; the platform root MIT does not replace them. |
 
-2026-12-10 的上述新增版本核对来自已安装包的实际 METADATA、LICENSE 与 NOTICE，不是对未来版本或所有传递依赖的许可保证。FastEmbed 0.9.1 的 NOTICE 还列出采用 CC-BY-NC-4.0 的 Jina 模型和受 Gemma 条款约束的模型；本平台该路径仅显式加载本地 BGE-M3，不选用、不下载、不打包这些模型。Python 库的 Apache-2.0 不能推导为它支持的所有权重均可自由商用。若另行分发包含这些可选运行库的镜像或运行环境，必须连同各库实际随附的 LICENSE、NOTICE／ThirdPartyNotices 保留，不能只带根 MIT 或此摘要。
+The added-version checks above were performed on **2026-12-10** against actual installed METADATA, LICENSE and NOTICE files. They do not guarantee licensing of future versions or every transitive dependency.
 
-构建与测试工具（例如 Vite、TypeScript、Tailwind、Playwright、pytest、setuptools、packaging）及其传递依赖同样保留自身许可证。上表不是完整传递依赖清单；分发预编译前端、容器镜像或捆绑运行环境时，必须包含实际打包依赖的版权和许可文本，不能只携带这一摘要。
+FastEmbed 0.9.1 NOTICE also lists Jina models under CC-BY-NC-4.0 and models subject to Gemma terms. This platform path explicitly loads local BGE-M3 only; it neither selects, downloads nor packages those models. A library’s Apache-2.0 license does not imply all supported weights permit unrestricted commercial use. Distributing optional runtime images/environments requires their actual LICENSE, NOTICE and ThirdPartyNotices texts, not only the root MIT or this summary.
 
-`tools/prepare_web.py` 从显式 Web 工程的锁定依赖和已安装包收集运行时依赖，以及 Vite／esbuild／Rollup／Rolldown 构建器辅助代码的 LICENSE／NOTICE 文本，写入随 wheel／sdist 分发的 `_web/assets/third-party-licenses.txt`。缺少应保留的许可文本时构建准备失败，不凭 SPDX 标签编造许可证。该文件可通过工作台同源 `/assets/third-party-licenses.txt` 查看；准备步骤不启动 Node、不下载依赖、不宣称穷尽未来插件或其他分发方式的法律审查。
+Build/test tools, including Vite, TypeScript, Tailwind, Playwright, pytest, setuptools and packaging, retain their own licenses, as do transitive dependencies. The table is not a complete transitive inventory. Precompiled frontends, images and bundled environments must include actual packaged copyright/license texts.
 
-`react-compiler-runtime@1.0.0` 的 npm 发布遗漏独立 LICENSE；源码文件头明确指向源码树根许可证。`apps/web/licenses/` 保留其 npm 元数据 `gitHead=5c15c1cd3442f28044217703b5625f98c40042ee` 对应 [官方原文](https://raw.githubusercontent.com/facebook/react/5c15c1cd3442f28044217703b5625f98c40042ee/LICENSE)，以及版本／来源说明。准备工具仅为这个确切包和版本使用此原文；其他缺失或版本变化继续失败，不凭 SPDX 标签推定授权。
+`tools/prepare_web.py` gathers licenses/notices from the explicitly selected Web project’s locked installed runtime dependencies and Vite/esbuild/Rollup/Rolldown runtime helpers. It writes `_web/assets/third-party-licenses.txt`, distributed with wheels/sdists and available at the workbench’s same-origin `/assets/third-party-licenses.txt`. Missing required texts fail preparation rather than inventing licenses from SPDX labels. Preparation neither starts Node/downloads dependencies nor claims exhaustive legal review of future plugins/distribution methods.
 
-## 设计参考，没有复制对应应用源码
+The npm release `react-compiler-runtime@1.0.0` omits an independent LICENSE, while source headers explicitly reference the repository-root license. `apps/web/licenses/` preserves that [official text](https://raw.githubusercontent.com/facebook/react/5c15c1cd3442f28044217703b5625f98c40042ee/LICENSE) for npm gitHead `5c15c1cd3442f28044217703b5625f98c40042ee`, with version/provenance notes. Preparation uses this text only for that exact package/version. Other missing texts or version changes still fail; SPDX labels do not establish authorization.
 
-- [Aider Repository Map](https://github.com/Aider-AI/aider)：参考符号、依赖和预算化地图的思路。
-- [Repomix](https://github.com/yamadashy/repomix)：参考忽略规则与有界工程投影。
-- [Serena](https://github.com/oraios/serena)：应用为 GPL-3.0-or-later，SolidLSP 为 MIT；本仓仅参考公开设计，不复制 GPL 应用实现。
-- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter)：跨语言解析候选；采用具体依赖时遵守其安装版本许可证。
-- Git、OpenSSH、Docker 与原生 Agent CLI：通过已安装命令或公开接口调用，不随本仓复制其可执行程序。
+## Design references
 
-历史 AgentOS 与独立 llm_gateway 通用源码从用户自己的部署实例按白名单迁入；业务实例、凭据、下载的第三方树、旧 Git 历史没有迁入。没有因为目录迁移而删除真实第三方版权标记。新增外部代码时，贡献者须记录来源、原许可证和修改情况，不得把未知来源或不兼容许可代码改成 MIT。
+These application implementations were not copied:
 
-根目录 MIT 的选择已明确；名称／商标检索、外部模型服务条款和未来新增插件的安全与许可仍需分别处理。这份说明不声称完成所有版本与所有下游分发场景的法律审查。
+- [Aider Repository Map](https://github.com/Aider-AI/aider): symbols, dependencies and budgeted maps.
+- [Repomix](https://github.com/yamadashy/repomix): ignore rules and bounded project projections.
+- [Serena](https://github.com/oraios/serena): GPL-3.0-or-later application, MIT SolidLSP. Only public design was referenced; no GPL application implementation was copied.
+- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter): cross-language parser candidate; actual installed-version licensing applies when used.
+- Git, OpenSSH, Docker and native Agent CLIs: called through installed commands/public interfaces, without copying executables into this repository.
+
+Historical generic AgentOS and independent llm_gateway source was allowlist-migrated from the user’s own installation. Business instances, credentials, downloaded third-party trees and old Git history were excluded. Directory migration did not remove genuine third-party attribution. New external code requires recorded provenance, original license and modifications; unknown-origin/incompatible code cannot be relabeled MIT.
+
+The root MIT choice is explicit. Names/trademarks, external model-service terms and future plugin safety/licensing remain separate considerations. This notice does not claim legal review of every version or downstream distribution scenario.

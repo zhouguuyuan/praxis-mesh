@@ -10,7 +10,7 @@ praxismesh/_web/
 .migration/
 .local/
 *.sqlite3*
-# 迁移与部署实例隐私边界
+# Migration and deployment-instance privacy boundaries
 .agentos/
 .praxismesh/
 .state/
@@ -41,7 +41,7 @@ llm_gateway/staging/panel/
 llm_gateway/staging/*.settings.json
 llm_gateway/staging/*.manifest.json
 config.local.toml
-# 本机认证、部署候选与编辑器临时文件不进入公开源码
+# Keep local authentication, deployment candidates and editor temporary files out of public source
 llm_gateway/config/providers.live.*
 llm_gateway/config/providers.candidate.*
 credentials.json

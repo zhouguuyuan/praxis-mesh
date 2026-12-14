@@ -1,26 +1,26 @@
-# 恢复 Session 与孤儿 Run
+# Session recovery and orphaned Runs
 
-工作台“任务 → 实际执行”的执行记录提供两个显式操作，与 CLI 共用同一 `Platform` 实现，不新增状态或重试机制。
+Execution records in the task workbench offer two explicit recovery operations. Both use the same `Platform` implementation as the CLI, without another state/retry mechanism.
 
-## 恢复此 Session
+## Resume a Session
 
-失败或取消的任务不能直接“开始执行”，只能从带原生 Session 的历史 Run 继续。按钮仅在以下条件同时满足时出现：
+Failed/cancelled tasks cannot simply start again. They must explicitly continue from a historical Run carrying a native Session. The action appears only when:
 
-- 该 Run 记录了 `session_id`；
-- 其 Runtime 当前可用且声明 `resume` 能力（不支持时在该行说明原因）；
-- 任务没有活跃 Run，且未验收成功。
+- The Run records `session_id`.
+- Its Runtime is available and declares `resume`; unsupported runtimes show a reason.
+- The task has no active Run and has not been accepted successfully.
 
-确认后创建一次新 Run，使用同一 Runtime 与 Session；可能消耗原生额度，不会自动重试、换模型或判定任务完成。平台仍校验 Session 必须来自当前 Task 且 Runtime 相同，不能借此接入其他任务的会话。等价 CLI：
+Confirmation creates one new Run using the same Runtime/Session. It may consume native quota; it neither retries automatically, switches models nor accepts the task. Platform validates that the Session belongs to this Task and the Runtime matches, preventing cross-task session attachment.
 
 ```bash
 praxismesh run TASK_ID --runtime RUNTIME --resume-from RUN_ID
 ```
 
-## 原宿主已停止，标为未知
+## Mark unknown after the original owner stopped
 
-服务或 CLI 宿主崩溃后，Run 可能一直显示运行中，“取消”会因本服务没有活跃句柄返回 409。只有在**已确认原宿主进程已停止**时，才使用此按钮：Run 被标为 Unknown，任务释放占用，结果记录 `authority=caller_attestation`、`native_cleanup=unknown`、`automatic_replay=false`。
+After a service/CLI host crash, a Run may remain running while cancellation returns 409 because this service owns no active handle. Use orphan recovery only after **confirming the original owner process stopped**.
 
-它不会结束原生进程、清理副作用或重新执行；原进程若仍在其他终端运行，应先在原处停止。本服务仍持有该 Run 时请求会被拒绝。等价 CLI 与 API：
+Recovery marks the Run Unknown and releases task occupancy, recording `authority=caller_attestation`, `native_cleanup=unknown` and `automatic_replay=false`. It does not terminate native processes, undo side effects or reexecute work. If the process still runs elsewhere, stop it there first. Recovery is rejected while this service still owns the Run.
 
 ```bash
 praxismesh recover RUN_ID --owner-stopped
@@ -30,13 +30,13 @@ praxismesh recover RUN_ID --owner-stopped
 POST /api/tasks/{task_id}/runs/{run_id}/recover   {"owner_stopped": true}
 ```
 
-API 沿用工作台认证；`owner_stopped` 必须显式为 `true`，Run 必须属于 URL 中的 Task，已终结的 Run 不会被覆写。
+The API retains workbench authentication, requires explicit `owner_stopped=true` and verifies Run/Task ownership from the URL. Terminal Runs are never overwritten.
 
-## 验证
+## Verification
 
 ```bash
 python -m pytest tests/test_run_recover_api.py tests/test_platform.py -o addopts= -q
 npm --prefix apps/web run test:browser -- tests/run-recovery.spec.ts tests/task-actions.spec.ts
 ```
 
-API 测试使用临时数据库中的真实孤儿 Run；浏览器测试使用合成 HTTP 验证确认边界和请求内容，不调用真实模型。
+API coverage uses actual orphan records in temporary databases. Browser coverage uses synthetic HTTP to verify confirmation boundaries/request content. Neither calls real models.

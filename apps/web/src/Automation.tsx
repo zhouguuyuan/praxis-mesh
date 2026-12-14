@@ -27,23 +27,23 @@ export function Automation({workspaceId,runtimes}:{workspaceId?:string;runtimes:
   const tick=useMutation({mutationFn:()=>request<{triggers:Trigger[]}>('/automation/tick?limit=1',{method:'POST'}),onSuccess:changed});
   const error=jobs.error??records.error??create.error??state.error??manual.error??tick.error;
   return <section>
-    <h2>显式触发与调度</h2><p className="muted">计划持久保存，默认禁用。当前没有后台守护进程；启用和排队均不会自动执行，必须显式运行 tick。</p>
+    <h2>Explicit triggers and scheduling</h2><p className="muted">Schedules are persisted and disabled by default. There is currently no background daemon; neither enabling nor queuing runs anything automatically, so tick must be run explicitly.</p>
     {error&&<p className="error-box" role="alert">{String(error instanceof Error?error.message:error)}</p>}
     <form onSubmit={event=>{event.preventDefault();create.mutate();}}>
-      <label>自动化任务目标<textarea required value={goal} onChange={event=>setGoal(event.target.value)}/></label>
-      <label>自动化验收条件（每行一项）<textarea required value={acceptance} onChange={event=>setAcceptance(event.target.value)}/></label>
-      <label>执行 Runtime<select required value={runtime} onChange={event=>setRuntime(event.target.value)}><option value="">选择本机 Runtime</option>{runtimes.map(row=><option key={row.id} value={row.id} disabled={!row.available}>{row.id}</option>)}</select></label>
-      <label>触发方式<select value={trigger} onChange={event=>setTrigger(event.target.value)}><option value="manual">手动排队</option><option value="interval">间隔到期（由 tick 消费）</option></select></label>
-      {trigger==='interval'&&<label>间隔秒数<input required type="number" min="1" value={interval} onChange={event=>setInterval(Number(event.target.value))}/></label>}
-      <button className="primary-button" disabled={!workspaceId||create.isPending||!runtime}>保存为禁用计划</button>
+      <label>Automation task goal<textarea required value={goal} onChange={event=>setGoal(event.target.value)}/></label>
+      <label>Automation acceptance criteria (one per line)<textarea required value={acceptance} onChange={event=>setAcceptance(event.target.value)}/></label>
+      <label>Execution Runtime<select required value={runtime} onChange={event=>setRuntime(event.target.value)}><option value="">Select a local Runtime</option>{runtimes.map(row=><option key={row.id} value={row.id} disabled={!row.available}>{row.id}</option>)}</select></label>
+      <label>Trigger<select value={trigger} onChange={event=>setTrigger(event.target.value)}><option value="manual">Queue manually</option><option value="interval">Interval due (consumed by tick)</option></select></label>
+      {trigger==='interval'&&<label>Interval in seconds<input required type="number" min="1" value={interval} onChange={event=>setInterval(Number(event.target.value))}/></label>}
+      <button className="primary-button" disabled={!workspaceId||create.isPending||!runtime}>Save as disabled schedule</button>
     </form>
-    {jobs.data?.jobs.map(job=><article key={job.id} className="feature-row"><div><h3>{job.config.goal}</h3><p>{job.id}</p><p>{job.enabled?'已启用':'已禁用'} / {job.trigger_kind}{job.interval_seconds?` / ${job.interval_seconds} 秒`:''}</p><button className="quiet-button" onClick={()=>setSelected(job.id)}>查看触发记录</button></div><div>
-      <button className="quiet-button" disabled={state.isPending} onClick={()=>state.mutate(job)}>{job.enabled?'禁用':'启用'}</button>
-      {job.trigger_kind==='manual'&&<button className="quiet-button" disabled={!job.enabled||manual.isPending} onClick={()=>{setSelected(job.id);manual.mutate(job.id);}}>排队一次</button>}
+    {jobs.data?.jobs.map(job=><article key={job.id} className="feature-row"><div><h3>{job.config.goal}</h3><p>{job.id}</p><p>{job.enabled?'Enabled':'Disabled'} / {job.trigger_kind}{job.interval_seconds?` / ${job.interval_seconds} seconds`:''}</p><button className="quiet-button" onClick={()=>setSelected(job.id)}>View trigger records</button></div><div>
+      <button className="quiet-button" disabled={state.isPending} onClick={()=>state.mutate(job)}>{job.enabled?'Disable':'Enable'}</button>
+      {job.trigger_kind==='manual'&&<button className="quiet-button" disabled={!job.enabled||manual.isPending} onClick={()=>{setSelected(job.id);manual.mutate(job.id);}}>Queue once</button>}
     </div></article>)}
-    <h3>消费队列</h3><p className="hint">此操作在全部工作空间中消费最多一个到期／排队任务，可能启动真实模型并消耗其额度。不会自动重试、升级模型或取得业务授权。</p>
-    <button className="secondary-button" disabled={tick.isPending} onClick={()=>tick.mutate()}>显式执行一次全局 tick</button>
-    {tick.data?.triggers.length===0&&<p className="notice">本次没有可消费的触发。</p>}
-    {selected&&<><h3>所选计划的实际触发</h3><p className="hint">dispatched 仅代表已交给实际 Task／Run，不代表目标完成。</p>{records.data?.triggers.map(row=><article key={row.id} className="memory-record"><strong>{row.state}</strong><p>{row.error?.message??(row.task_id?`Task ${row.task_id} / Run ${row.run_id}`:'尚无 Task／Run 结果')}</p></article>)}</>}
+    <h3>Consume queue</h3><p className="hint">This consumes at most one due / queued task across all workspaces and may start a real model and use its quota. It never retries automatically, upgrades models or obtains business authorization.</p>
+    <button className="secondary-button" disabled={tick.isPending} onClick={()=>tick.mutate()}>Explicitly run one global tick</button>
+    {tick.data?.triggers.length===0&&<p className="notice">No consumable triggers this time.</p>}
+    {selected&&<><h3>Actual triggers for the selected schedule</h3><p className="hint">dispatched means only that it was handed to an actual Task / Run, not that the goal is complete.</p>{records.data?.triggers.map(row=><article key={row.id} className="memory-record"><strong>{row.state}</strong><p>{row.error?.message??(row.task_id?`Task ${row.task_id} / Run ${row.run_id}`:'No Task / Run result yet')}</p></article>)}</>}
   </section>;
 }

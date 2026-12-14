@@ -1,86 +1,86 @@
-# PraxisMesh 使用指南
+# PraxisMesh usage guide
 
-[项目首页](../README.zh-CN.md) · [English](../README.md) · [参与贡献](../CONTRIBUTING.md)
+[Project overview](../README.md) · [Contributing](../CONTRIBUTING.md)
 
-本页保留详细操作、兼容范围和验证说明。首次使用请从项目首页开始；以下命令在源码根目录或已安装的 CLI 环境中执行。
+Use the CLI, SDK or workbench to connect projects and keep tasks, responsibilities and knowledge across sessions. This guide covers detailed operations, compatibility and verification. Run commands from the source root or an environment with the CLI installed.
 
-## 源码布局
+## Source layout
 
 ```text
 PraxisMesh/
-├── praxismesh/        # 当前平台 Python 包，不再套 src/
-│   └── plugins/       # 固定版本市场索引与生命周期，不捆绑插件实现
-├── apps/              # 工作台等应用
+├── praxismesh/        # Platform Python package in a flat layout
+│   └── plugins/       # Pinned marketplace index and lifecycle, not plugin implementations
+├── apps/              # Workbench and other applications
 ├── tests/
 ├── docs/
-├── scripts/           # 源码便捷入口与显式部署工具
+├── scripts/           # Source launchers and explicit deployment tools
 └── pyproject.toml
 ```
 
-常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[Orchestra](https://github.com/zhouguuyuan/orchestra) 是独立 MIT 仓库的可选市场插件，不在本仓捆绑；保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](CLIENT_INTEGRATION.md)。
+Use `python -m praxismesh` or the installed `praxismesh` command. [Orchestra](https://github.com/zhouguuyuan/orchestra) is an optional marketplace integration maintained in a separate MIT repository, with its own interfaces and deployment boundaries. Removing retired source does not uninstall old services or delete old data. See [client integration](CLIENT_INTEGRATION.md) for skill and optional Hook installation, upgrades, conflict handling and removal.
 
-## Agent 一条命令部署
+## One-command source deployment
 
-完整源码部署需要 Linux、Python 3.11+（含 venv）、Node.js 22.12+ 和 npm。先检出源码：
+Complete source deployment requires Linux, Python 3.11+ with `venv`, Node.js 22.12+ and npm:
 
 ```bash
 git clone https://github.com/zhouguuyuan/praxis-mesh.git
 cd praxis-mesh
-# 平台和工作台；本机桌面自动登录，不改客户端配置
+# Platform and workbench; local desktop sign-in without changing client settings
 python3 scripts/bootstrap.py --open-browser
-# 可选部署 Claude Code skill 和受支持 hooks；不安装网关
+# Optional Claude Code skill and supported hooks; no gateway installation
 python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
-它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认不改客户端；显式 `--client` 才向选定目录安全合并接入，不覆盖已有权限或无关 hooks。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+Bootstrap installs an isolated instance, builds the workbench and holds its foreground service on an available loopback port. It emits `ready` JSON only after authentication, database, homepage and any selected client integration succeed. Tokens go to private files, never logs. Client settings remain unchanged unless `--client` explicitly selects a safe merge into the chosen directory; existing permissions and unrelated hooks are preserved. The flow neither takes over existing services nor calls real models. Install Orchestra separately from the [marketplace](PLUGINS.md#orchestra-optional-plugin).
 
-Agent 的发现入口是 [AGENTS.md](../AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](AGENT_DEPLOYMENT.md)。
+A trusted local UI-inclusive wheel can be selected with `--wheel` without requiring Node. Choose `--api-only` explicitly for Core/API only. [AGENTS.md](../AGENTS.md) is the agent discovery entry; the [deployment guide](AGENT_DEPLOYMENT.md) owns parameters, foreground process management, JSON contracts and recovery.
 
-## 快速开始
+## Quick start
 
-当前面向 Linux，Python 3.11+；最小 Core 无第三方运行依赖，SQLite 需启用 FTS5。
+Core requires Linux, Python 3.11+ and SQLite with FTS5, with no third-party runtime dependencies.
 
 ```bash
-# 全局工具安装：在独立环境中安装，不要求目标项目部署 PraxisMesh
+# Global tool installation into an isolated environment
 uv tool install .
-# 或在自选虚拟环境中
+# Or install into your own virtual environment
 python -m pip install -e '.[dev,api,plugins]'
 
-# 无需安装：在仓库根目录使用一级包
+# Without installation, use the package from the repository root
 python3 -m praxismesh --help
-# 从其他目录使用源码便捷脚本（请填写实际检出路径）
+# From another directory, specify the actual source checkout path
 python3 /path/to/PraxisMesh/scripts/praxismesh --help
 ```
 
-工作目录在其他项目中时，直接调用已全局安装的 `praxismesh`。默认状态位于 `$XDG_DATA_HOME/praxismesh` 或 `~/.local/share/praxismesh`，可用 `PRAXISMESH_DATA_HOME` 或 `--data-home` 覆盖。此目录与旧版 `AGENTOS_HOME` 分离，不自动迁移或修改旧生产实例。
+From another project, use the globally installed `praxismesh`. State defaults to `$XDG_DATA_HOME/praxismesh` or `~/.local/share/praxismesh`, overridable with `PRAXISMESH_DATA_HOME` or `--data-home`. This is separate from legacy `AGENTOS_HOME`; old production instances are neither migrated nor modified automatically.
 
 ```bash
 praxismesh workspace attach /path/to/project --kind persistent
 praxismesh workspace list
-# 下列 ID 来自上一条 JSON 输出，也可用 SDK 无需人工搬运
+# IDs come from the preceding JSON; the SDK can pass them directly
 praxismesh map scan wsp_ID
-praxismesh task create wsp_ID '修复指定问题' --accept '相关回归测试通过'
+praxismesh task create wsp_ID 'Fix the specified issue' --accept 'Relevant regressions pass'
 praxismesh runtimes
-# 显式执行，会调用已配置的原生服务，可能消费其额度
+# Explicit execution calls the configured native service and may consume its quota
 praxismesh run task_ID --runtime claude-code
 praxismesh task runs task_ID
 praxismesh events wsp_ID --task-id task_ID
 ```
 
-`Run succeeded` 只表示已识别原生成功收据，Task 进入 `awaiting_acceptance`。调用方提供每条验收条件的实际证据后，才能使用 `task complete --evidence evidence.json`；平台将其明确记录为调用方验收声明，不冒充独立验证或实盘授权。退出码 0、正文非空、`end_turn` 不能单独证明用户任务完成。
+`Run succeeded` means a native success receipt was recognized; the Task enters `awaiting_acceptance`. Supply actual evidence for every criterion before `task complete --evidence evidence.json`. The platform records this as the caller’s acceptance claim, not independent verification or live business authorization. Exit code 0, nonempty text and `end_turn` alone do not establish task completion.
 
-## 持久项目：接入后知道怎么用
+## Persistent project onboarding
 
 ```bash
-# 登记持久空间，并在项目内写入可发现的使用说明；不调用模型
+# Register a persistent workspace and write discoverable usage notes without model calls
 praxismesh workspace attach /path/to/project --kind persistent --onboard
-# 已获授权时，可显式调用一次 Agent 补充项目专属说明
+# With execution and resource authorization, explicitly call one Agent for project-specific notes
 praxismesh workspace attach /path/to/project --kind persistent --onboard --runtime codex
 ```
 
-基础接入创建缺失的 `docs/PRAXISMESH.md`，并向 `AGENTS.md` 追加链接，保留已有文档与配置。可选 Agent 任务只负责新增 `docs/PRAXISMESH_PROJECT.md`，通过现有 Task／Run 跟踪实际结果；重复接入不自动重放，文件存在或模型结束都不等于目标验收。已登记项目可先用 `workspace onboard wsp_ID` 预览，`--apply` 才写项目。参数、边界、失败恢复和 SDK 见[持久项目接入](PROJECT_ONBOARDING.md)。
+Basic onboarding creates a missing `docs/PRAXISMESH.md` and appends its link to `AGENTS.md`, preserving existing documents and configuration. The optional Agent task adds only `docs/PRAXISMESH_PROJECT.md`, with actual results tracked through Task/Run. Repeating onboarding never replays automatically; a file existing or a model ending is not goal acceptance. For registered projects, `workspace onboard wsp_ID` previews first and `--apply` writes. See [project onboarding](PROJECT_ONBOARDING.md) for parameters, boundaries, recovery and SDK usage.
 
-## SDK：不复制 ID
+## SDK: pass IDs directly
 
 ```python
 from praxismesh.sdk import Platform
@@ -89,62 +89,62 @@ with Platform() as platform:
     workspace = platform.workspaces.attach('/path/to/project', kind='persistent')
     project_map = platform.scan(workspace.id)
     task = platform.create_task(
-        workspace.id, '修复指定问题',
-        context='只修改目标模块，不触碰生产配置',
-        constraints=('保留已有未提交修改',),
-        acceptance=('目标回归通过',),
+        workspace.id, 'Fix the specified issue',
+        context='Change only the target module; leave production configuration unchanged',
+        constraints=('Preserve existing uncommitted changes',),
+        acceptance=('Targeted regressions pass',),
     )
-    # 只有已获任务执行与资源授权时才调用：
+    # Call only after task execution and resource use are authorized:
     # run = platform.run(task.id, 'claude-code')
 ```
 
-CLI、API 和 MCP 适配同一 `Platform`，不各建任务状态。`platform.create_task()` 为新用户工作建立持久角色归属；明确角色时使用 `platform.organization.create_task()`。底层 `platform.tasks.create()` 只用于历史兼容与 operational 跟踪，不作为新组织工作的默认入口。Core 不导入 Provider、具体客户端、前端或插件实现。
+CLI, API and MCP share `Platform` rather than creating separate task state. `platform.create_task()` gives new user work persistent role ownership; select an explicit role with `platform.organization.create_task()`. The lower-level `platform.tasks.create()` serves historical compatibility and operational tracking, not the default entry for new organizational work. Core imports no Provider, specific client, frontend or plugin implementation.
 
-组织层将具体 Agent、持续 Role 与动态 Appointment 分开：`platform.organization` 管理任职、任务认领、检查点、收件箱与记忆；`platform.organization_router()` 提供人类通用接入。无语义解析器时保留待定原话，不默认调用模型。[完整本地示例与边界](ORGANIZATION.md)。
+The organization layer separates executing Agent, enduring Role and dynamic Appointment. `platform.organization` manages assignments, task claims, checkpoints, inboxes and memory; `platform.organization_router()` supplies general human intake. Without a semantic parser, unresolved original input is retained without model calls by default. See the [complete local example and boundaries](ORGANIZATION.md).
 
-## 配置、Hook 与外部资源
+## Configuration, Hooks and external resources
 
-配置优先级为默认值 → 数据目录 `config.toml` → 项目可选 `.praxismesh.toml` → 显式参数。仅允许 `runtime`、`model`、`timeout`；项目配置不能声明权限、凭据、命令或上线授权。没有配置也可直接执行所有基础功能。
+Configuration precedence is defaults → data-home `config.toml` → optional project `.praxismesh.toml` → explicit arguments. Only `runtime`, `model` and `timeout` are allowed. Project configuration cannot declare permissions, credentials, commands or deployment authorization. Basic capabilities work without configuration.
 
 ```toml
 runtime = "claude-code"
 timeout = 600
 ```
 
-`praxismesh hook` 接受 stdin JSON 中的明确 `cwd` 并登记工作空间，`--client claude-code` 生成可选 SessionStart 上下文；不读取 transcript、不修改或自动安装用户 Hook/settings。既有 Hook 保持原样，普通项目不要求开启治理。
+`praxismesh hook` accepts an explicit `cwd` in stdin JSON and registers a workspace. `--client claude-code` generates optional SessionStart context. It never reads transcripts or installs/modifies user Hook/settings automatically. Existing Hooks remain intact; ordinary projects require no governance setup.
 
 ```bash
-# 直接用原生服务，可不经过网关
+# Use the native service directly, independently of a gateway
 praxismesh run task_ID --runtime codex --access read-only
-# 显式选择已安装的资源执行器；账号、池顺序、认证和重试仍由外部系统负责
-# 仅安装并启用市场插件后，使用插件提供的显式宿主入口
+# Select an installed external executor explicitly; its system owns accounts, pool order, auth and retries
+# Use the plugin-owned host entry only after marketplace installation and enablement
 praxismesh run task_ID --runtime orchestra --gateway-config /path/to/providers.yaml
 praxismesh run task_ID --runtime seatmux --seatmux-agent agy --model CONFIRMED_NATIVE_MODEL
-# 可选隔离，不复制未提交修改，不自动回收脏成果
+# Optional isolation: no copying uncommitted changes or automatic disposal of dirty deliverables
 praxismesh run task_ID --runtime claude-code --environment worktree --worktree-parent /path/to/isolated-worktrees
 ```
 
-市场部署 Orchestra 后可直接使用 `praxismesh orchestra on / off / status`，工作台也有对应按钮，不依赖源码目录。显式提供网关路径时使用当前宿主已有配置，不把生产配置内容复制进平台。外部适配器不自动增加 `--allow-tool`，不在失败后换通道重派；能力不支持时明确拒绝。
+After marketplace deployment, `praxismesh orchestra on / off / status` and matching workbench buttons control the plugin without depending on its source directory. An explicit gateway path uses host-owned configuration without copying production contents into platform state. External adapters never add `--allow-tool` automatically or redispatch through another channel after failure. Unsupported capabilities are rejected explicitly.
 
 ## MCP
 
-安装可选 `.[mcp]` 后，使用 `praxismesh mcp --workspace-id wsp_ID` 启动官方 SDK 的 stdio 服务。默认只读、固定工作空间；`--task-id task_ID` 才能读取该任务运行，任务记忆不跨片查询。只有显式 `--enable-execution` 且已选定 Task，才开放执行与取消工具。协议请求取消不自动等于原生 Run 已取消，实际回收仍以 Run 事件为准。[MCP 使用文档](MCP.md)
+Install optional `.[mcp]` and run `praxismesh mcp --workspace-id wsp_ID` for an official-SDK stdio service. It is read-only and workspace-bound by default. `--task-id task_ID` allows that task’s runs without cross-slice memory reads. Execution/cancellation tools require both an explicitly selected Task and `--enable-execution`. Protocol cancellation does not itself cancel a native Run; persisted Run events establish actual cleanup. See [MCP usage](MCP.md).
 
-## 工作台
+## Workbench
 
-包含已构建工作台的发行 wheel 安装后只需 Python；启动时不运行 Node、不下载资源：
+A release wheel containing the built workbench needs only Python at runtime, without Node or asset downloads:
 
 ```bash
 python -m pip install './praxismesh-2.0.0a1-py3-none-any.whl[api]'
 praxismesh serve --port 8766 --open-browser
-# 已启动的服务：另开本机桌面终端执行，无需手填 Bearer
+# For an existing service, use another local desktop terminal; no manual Bearer entry
 praxismesh open
-# 自定义实例使用与 serve 相同的 --data-home；也可显式指定 open --url / --token-file
+# Custom instances use the same --data-home as serve; open also accepts explicit --url / --token-file
 ```
 
-本机启动器读取私有凭据，通过 60 秒内有效、仅可兑换一次的链接建立 8 小时浏览器会话；链接兑换前即清除 fragment，长期 Bearer 不进入 URL、日志或浏览器存储。刷新沿用当前标签页会话，关闭标签页／会话到期后重新运行 `praxismesh open`。工作台设置中的手填 Bearer 仅保留为高级备用。无桌面环境时不加 `--open-browser`，不会因此关闭认证；直接访问未登录的首页也不会公开本机凭据。
+The local launcher reads private credentials and establishes an eight-hour browser session through a one-use link valid for 60 seconds. The fragment is cleared before redemption; long-lived Bearer tokens never enter URLs, logs or browser storage. Reload retains the current tab session; after closing the tab or expiration, run `praxismesh open` again. Manual Bearer entry in Settings is an advanced fallback. On a headless host, omit `--open-browser`; authentication remains enabled and an unauthenticated homepage never reveals local credentials.
 
-源码开发仍可使用独立 Vite 服务（跨端口开发使用设置中的备用 Bearer，自动登录仅面向同源工作台）：
+Source development can use a separate Vite server. Cross-port development uses the fallback Bearer in Settings; automatic sign-in is for the same-origin workbench.
 
 ```bash
 python -m pip install -e '.[api]'
@@ -153,82 +153,90 @@ npm --prefix apps/web ci
 PRAXISMESH_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --host 127.0.0.1
 ```
 
-构建带工作台的发行包时，在选定的独立源码候选中执行 `npm --prefix apps/web ci`、`npm --prefix apps/web run build`，再执行 `python3 -I tools/prepare_web.py --dist apps/web/dist --package-root praxismesh`，之后按正常流程构建 wheel／sdist。准备工具只读取显式 dist 及其父工程的 package-lock／已安装运行时依赖 LICENSE 文本，不运行 Node 或输入目录中的脚本；生成的 `praxismesh/_web/` 不提交 Git。未标记的同名目标保留不覆盖，输入校验失败在替换目标前给出原因。发布资产保留第三方许可证，不由项目 MIT 许可证重新授权。若未准备 bundle，根页面明确返回 `workbench_not_bundled`，API 仍可正常使用；不从当前目录猜测或暴露任意项目文件。
+To package the workbench, run `npm --prefix apps/web ci` and `npm --prefix apps/web run build` in the selected isolated source candidate, then `python3 -I tools/prepare_web.py --dist apps/web/dist --package-root praxismesh`, followed by the normal wheel/sdist build. The preparation tool reads only the explicit dist and its parent project’s lockfile/installed runtime dependency LICENSE texts, never running Node or scripts from the input directory. Generated `praxismesh/_web/` stays out of Git. Unmarked same-name destinations are preserved; validation failures are reported before replacement. Release assets retain third-party licenses rather than relicensing dependencies under the project MIT license. Without a prepared bundle, the root responds `workbench_not_bundled` while API remains usable; arbitrary project files are never guessed from the current directory or exposed.
 
-在工作台点击“接入目录”，登记成功会自动关闭弹窗、进入项目认知并做一次本地只读识别：默认展示模块列表，排除安装、独立仓库及文档审计快照；不写项目说明或调用模型。完整流程见[项目接入](PROJECT_ONBOARDING.md)。“网关”页支持 Super/Sub 候选成员增删排序，运行配置仍由既有发布流程应用，见[模型与网关](GATEWAY_WORKBENCH.md)。点击“新任务”填写目标、可选背景资料、逐行执行约束和验收条件，创建成功后直接查看该任务，不会自动调用模型。提交失败保留全部输入，可修正后手动重试；任务与执行记录的读取失败分别显示错误和重试入口，不会伪装成空列表。
+### Connect a project and create tasks
 
-已选任务可展开已保存的任务定义，并“用作新任务草稿”：仅预填可编辑文本，确认创建后才生成独立任务，不恢复旧 Session 或自动执行。未提交草稿按工作空间隔离，仅留在当前页面内存；替换已有草稿须确认，刷新或退出登录会清空。[完整字段、复用边界与使用说明](TASK_DRAFTS.md)。
+Choose **Connect directory**. Successful registration closes the dialog, selects project intelligence and performs one local read-only scan. The default module list excludes installations, standalone repositories and documentation audit snapshots. It writes no project instructions and calls no model. See [project onboarding](PROJECT_ONBOARDING.md).
 
-任务列表支持按目标、ID、验收条件搜索，按实际状态筛选，并按创建时间排序；无匹配时可清除筛选，不会取消当前任务选择。执行、取消和验收请求按任务分别显示状态与错误，切换任务不会把原操作的返回写到新任务上。
+The **Gateway** page edits Super/Sub candidate membership and order; the established publication process still applies running configuration. See [models and gateways](GATEWAY_WORKBENCH.md).
 
-每个 Run 可直接“查看原始日志”，按字节分块读取已保存的 stdout/stderr，不必打开 PTY 或重新执行。缺失、空日志和读取失败分别显示；每次最多 32 KiB，手动继续或从头重读，切换任务不混用输出。日志内容和 EOF 不代表目标验收通过。[SDK、认证 API 与排障说明](RUN_LOGS.md)。
+Choose **New task** to enter a goal, optional background, per-line constraints and acceptance criteria. Creation selects the task without executing a model. Failures retain input for manual correction/retry; task and run-record read errors have separate retry controls rather than appearing as empty lists.
 
-失败或取消的任务可在支持恢复的 Runtime 上“恢复此 Session”，确认后新建一次 Run；宿主崩溃留下的运行中记录，在确认原宿主已停止后可“标为未知”以释放任务，不会结束原生进程或自动重放。[恢复条件与 CLI／API 对照](RUN_RECOVERY.md)。
+A saved **Task definition** can be used as a **new task draft**. Only editable text is prefilled; confirmation creates an independent task without resuming an old Session or executing automatically. Drafts are isolated per workspace in page memory. Replacing a draft requires confirmation; reload or sign-out clears it. See [task draft fields and reuse boundaries](TASK_DRAFTS.md).
 
-页面、工作空间和选中任务保存在 URL 的 `page`／`workspace`／`task` 参数中，刷新、浏览器前进／后退均恢复当前位置；链接不包含目录路径、任务正文或凭据，也不提供登录授权。失效空间或不匹配的任务链接会明确提示，不会静默切到其他任务。浅色／深色主题仅将偏好保存在本机浏览器中；禁用浏览器存储时仍可在当前页面切换。
+Search tasks by goal, ID or criteria, filter actual status and sort by creation time. Clearing empty filters preserves the selected task. Execution, cancellation and acceptance requests retain task-specific status/errors; switching tasks never writes an old response into a new task.
 
-工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer 或短会话、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
+### Read logs and recover deliberately
 
-### 简洁网关视图
+**View raw logs** reads saved stdout/stderr in byte-offset chunks without opening PTY or rerunning work. Missing, empty and failed reads are distinct. Each request is bounded to 32 KiB; continue or restart manually. Switching tasks isolates output. Log content and EOF do not establish acceptance. See [SDK, authenticated API and troubleshooting](RUN_LOGS.md).
 
-工作台新增“网关”页，只读展示已连接的 Orchestra 服务的运行模型池、额度来源、当前／最近调用和已报告用量，不复制原控制台的路由、账号与配额写操作。启动所选平台服务时，显式加 `--gateway-url http://127.0.0.1:8000` 才连接网关；默认不请求、不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[网关工作台](GATEWAY_WORKBENCH.md)。
+Failed or cancelled tasks may **Resume this Session** on supporting Runtimes, creating a new Run after confirmation. For records left running by a crashed host, confirm the original host stopped before **marking unknown** to release task state. This neither stops native processes nor replays work. See [recovery conditions and CLI/API equivalents](RUN_RECOVERY.md).
 
-## 安全回收
+Page, workspace and task selection live in URL `page`/`workspace`/`task` parameters, preserving position across reload/history. Links contain no directory paths, task text or credentials and confer no authentication. Invalid workspace or mismatched task links report the problem rather than silently selecting another task. Light/dark theme preference stays in the local browser; switching still works when browser storage is disabled.
+
+The workbench reads actual backend data, showing Unknown instead of fabricated sample costs or success rates. API binds loopback and validates Bearer/short session, Host and Origin. Web access never opens a public listener or changes native client authentication. Native PTY requires explicit selection; batch Runs never masquerade as interactive Shells, and terminal text is not a structured success receipt.
+
+### Gateway view
+
+**Gateway** shows a connected Orchestra service’s running pools, quota sources, current/recent calls and reported usage. It leaves routing, accounts and quota writes with the original console. Explicitly pass `--gateway-url http://127.0.0.1:8000` when starting the selected platform service to connect; by default no gateway requests, starts or restarts occur. Unknown, stale and unmetered quota never appears sufficient; failed sources never appear idle. See [gateway workbench](GATEWAY_WORKBENCH.md) for connection, redaction and verification scope.
+
+## Safe cleanup
 
 ```bash
 praxismesh workspace state wsp_ID idle
 praxismesh workspace recycle wsp_ID             # dry-run
-praxismesh workspace recycle wsp_ID --apply     # 只清可重建地图
-praxismesh workspace promote wsp_ID             # 转为持久工作空间
-praxismesh workspace maintain --dry-run         # 生命周期维护预览
-praxismesh workspace maintain                   # 显式执行生命周期维护
-praxismesh workspace cleanup-schedule wsp_ID     # 默认禁用、仅预览的周期维护计划
+praxismesh workspace recycle wsp_ID --apply     # Rebuildable maps only
+praxismesh workspace promote wsp_ID             # Convert to persistent workspace
+praxismesh workspace maintain --dry-run         # Preview lifecycle maintenance
+praxismesh workspace maintain                   # Explicit lifecycle maintenance
+praxismesh workspace cleanup-schedule wsp_ID     # Disabled, preview-only schedule by default
 praxismesh workspace cleanup-status wsp_ID
 ```
 
-回收**不删除源文件、Git 修改、Run 日志、Task 记录、记忆或成果**，不会清理用户目录。存在未交付任务时拒绝回收。持久或外部工作空间不自动回收。地图缺失或过时不阻塞正常任务。
+Cleanup preserves source files, Git changes, Run logs, Task records, memory and deliverables, and never cleans user directories. Undelivered tasks block reclamation. Persistent/external workspaces are not reclaimed automatically. Missing or stale maps do not block ordinary tasks.
 
-## 协作、自动化与插件
+## Collaboration, automation and plugins
 
-`task message` 只在同片传递；`task depend TARGET SOURCE SUMMARY` 允许 Coordinator 显式转交必要依赖摘要，不自动读取或广播源片私有上下文。只有显式声明的依赖会约束启动；源任务有合法验收交付后，依赖任务即可运行，不引入固定审查链。
+`task message` stays within one slice. `task depend TARGET SOURCE SUMMARY` lets a Coordinator explicitly hand over necessary dependency summaries without reading or broadcasting private source-slice context. Only declared dependencies constrain startup. A legally accepted source deliverable releases dependent work without a fixed review chain.
 
 ```bash
 praxismesh automation create job_ID wsp_ID --config job.json --trigger manual
 praxismesh automation enable job_ID
 praxismesh automation manual job_ID --request-id REQUEST_ID
-praxismesh automation tick                    # 显式执行已启用任务，可能调用模型
+praxismesh automation tick                    # Explicitly execute enabled tasks; may call models
 praxismesh plugin install examples/plugin
 praxismesh plugin list
-praxismesh plugin profile Minimal            # 停用非核心插件，Core 仍可运行
+praxismesh plugin profile Minimal            # Disable non-core plugins while keeping Core usable
 ```
 
-自动化默认 disabled；去重、dispatching、dispatch 与用户 Task 终态分开，不重放崩溃中副作用未知的执行。配置仅引用可信已注册能力，高风险任务必须保留真实领域授权；内置普通 `agent_task` 不授予实盘许可。
+Automation is disabled by default. Deduplication, dispatching, dispatch and user Task terminal states are separate. Crashed executions with unknown side effects are never replayed blindly. Configuration references only trusted registered capabilities; high-risk tasks still require actual domain authorization. Builtin ordinary `agent_task` grants no live-trading permission.
 
-插件安装默认 disabled，启用需要显式权限，版本不自动覆盖。`plugin registry --index index.json` 只读索引，`plugin install-index ID --index index.json` 安装固定版本；`plugin invoke ID EXTENSION --arguments args.json` 调用已启用扩展。可执行插件需可信宿主显式注入 Linux Bubblewrap/seccomp 沙箱：CLI 使用 `plugin --process-sandbox …`，API 默认不执行第三方进程。已支持单进程 JSON 协议、只读快照与显式 Workspace 授权；网络、线程及多进程保持 Unsupported。完整 Manifest、示例与限制以 [Plugin SDK](PLUGINS.md) 为准。
+Plugin installation defaults to disabled; enablement requires explicit permissions and versions are not overwritten automatically. `plugin registry --index index.json` reads an index; `plugin install-index ID --index index.json` installs its pinned version; `plugin invoke ID EXTENSION --arguments args.json` calls an enabled extension. Executable plugins require a trusted host to explicitly inject Linux Bubblewrap/seccomp: CLI uses `plugin --process-sandbox …`, while API executes no third-party processes by default. Single-process JSON protocol, read-only snapshots and explicit Workspace authorization are supported; network, threads and multiprocessing remain Unsupported. [Plugin SDK](PLUGINS.md) owns the full Manifest, examples and limitations.
 
-## Runtime 与能力边界
+## Runtime and capability boundaries
 
-- Claude Code、Codex、OpenCode：复用原生 CLI，不重写 Harness，不注入 bypass flags。
-- ACP：可选 `.[acp]`，复用官方 SDK；Agent 需显式提供。权限请求保持拒绝，能力未提供时返回 Unsupported。
-- 支持本机及按需 Worktree、SSH、Container；只有实际完成测试的范围才能视为可用，远端进程清理不能从本机 SSH 退出推断。
-- 已识别 Claude/SeatMux 收据与普通未知结果分开；未识别协议保留 Unknown。
-- `praxismesh run TASK_ID --runtime codex --terminal` 提供显式 POSIX PTY；需要真实 TTY，`Ctrl-]` 取消。SDK 支持同服务活跃 Run 的 send/resize 与偏移日志回放；batch/ACP 不支持终端 send，PTY 退出 0 仍可能是 Unknown。
-- Workspace 访问策略、任务片过滤及插件声明**不是 OS 级沙箱或不同 Unix 用户间权限边界**。同一账号能读取数据目录的进程被视为可信宿主。
-- 不修改生产模型池、不擅自启用付费回退。原生权限、服务商条款及真实资金／上线授权继续生效。
+- Claude Code, Codex and OpenCode reuse native CLIs without rewriting Harness behavior or injecting bypass flags.
+- ACP uses optional `.[acp]` and the official SDK; explicitly supply an Agent. Permission requests remain denied and absent capabilities return Unsupported.
+- Local, optional Worktree, SSH and Container execution are supported only within actually tested scope. Local SSH exit does not establish remote process cleanup.
+- Recognized Claude/SeatMux receipts are separate from ordinary unknown results; unrecognized protocols stay Unknown.
+- `praxismesh run TASK_ID --runtime codex --terminal` provides explicit POSIX PTY, requires a real TTY and cancels with `Ctrl-]`. SDK supports send/resize for an active Run in the same service and offset-based log replay. Batch/ACP lack terminal send; PTY exit 0 may still be Unknown.
+- Workspace policy, task-slice filtering and plugin declarations are not OS-level sandboxes or permission boundaries between Unix users. Processes able to read the data directory under the same account are trusted hosts.
+- Production model pools stay unchanged and paid fallback is never enabled implicitly. Native permissions, provider terms and actual financial/deployment authorization remain authoritative.
 
-## 文档
+## Documentation
 
-- [组织哲学：Agents act. Roles persist. Humans decide.](../PHILOSOPHY.md)
-- [组织核心：使用、迁移与能力边界](ORGANIZATION.md)
-- [平台结构与当前边界](PLATFORM.md)
+- [Organizational philosophy: Agents act. Roles persist. Humans decide.](../PHILOSOPHY.md)
+- [Organization core: usage, migration and capability boundaries](ORGANIZATION.md)
+- [Platform architecture and current scope](PLATFORM.md)
 - [API](API.md) · [Runtime](../praxismesh/runtime/README.md)
-- [Context](CONTEXT.md) · [模型需求与路由](ORCHESTRATION.md)
-- [插件 SDK](PLUGINS.md) · [Automation](AUTOMATION.md)
-- [旧版源码及部署迁移](MIGRATION.md)
+- [Context](CONTEXT.md) · [Model requirements and routing](ORCHESTRATION.md)
+- [Plugin SDK](PLUGINS.md) · [Automation](AUTOMATION.md)
+- [Legacy source and deployment migration](MIGRATION.md)
 
-## 验证
+## Verification
 
-每批最多三个测试文件，不对包含旧生产框架的整仓做无界测试扫荡。
+Run at most three test files per batch, rather than an unbounded sweep across a checkout containing old production framework code.
 
 ```bash
 python3 -m pytest tests/test_core.py tests/test_receipts.py tests/test_platform.py -q
@@ -237,14 +245,14 @@ python3 -m pytest tests/test_runtime.py tests/test_runtime_extensions.py -q
 python3 -m pytest tests/test_intelligence.py tests/test_intelligence_models.py tests/test_plugins.py -q
 ```
 
-测试包含临时 SQLite、真实本机子进程、合成原生事件和临时 Git 仓库。合成 Agent 只证明平台接线，不证明真实模型、订阅、SSH、Docker 或生产任务成功。可复现原生对照评测工具与未测项见后续专项文档；没有测量就不宣称收益。
+Tests use temporary SQLite, real local subprocesses, synthetic native events and temporary Git repositories. Synthetic Agents establish platform integration, not real-model, subscription, SSH, Docker or production-task success. Dedicated benchmark documentation covers reproducible native comparisons and untested scope; unmeasured benefits remain unclaimed.
 
-## 复用与许可研究
+## Reuse and licensing research
 
-- [Aider Repo Map](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py)：参考符号、依赖与预算策略，不搬入整套 Agent。
-- [Repomix](https://github.com/yamadashy/repomix)：参考压缩投影与忽略边界，不把全部项目打包进长期记忆。
-- [Serena](https://github.com/oraios/serena)：应用为 GPL-3.0-or-later，SolidLSP 为 MIT；仅作设计参考，不复制应用代码。
-- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter)：`.[intelligence]` 可选 JS/TS AST，精确固定已测试版本；Python AST 默认离线可用。细节见 [项目认知](PROJECT_INTELLIGENCE.md)。
-- [ACP Python SDK](https://github.com/agentclientprotocol/python-sdk)：复用公开协议实现，避免自写 JSON-RPC 传输。
+- [Aider Repo Map](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py): reference for symbols, dependencies and budgets, without importing a complete Agent.
+- [Repomix](https://github.com/yamadashy/repomix): reference for compact projections and ignore boundaries, without packing entire projects into long-term memory.
+- [Serena](https://github.com/oraios/serena): application GPL-3.0-or-later, SolidLSP MIT; design reference only, with no application code copied.
+- [Tree-sitter](https://github.com/tree-sitter/py-tree-sitter): optional JS/TS AST via `.[intelligence]`, pinned to tested versions. Python AST is available offline by default. See [project intelligence](PROJECT_INTELLIGENCE.md).
+- [ACP Python SDK](https://github.com/agentclientprotocol/python-sdk): reuse of the public protocol implementation instead of a custom JSON-RPC transport.
 
-自有源码采用 [MIT License](../LICENSE)，第三方依赖与参考边界见 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md)。[名称评估](NAMING.md) 已确认多个 AgentOS 同名上游，不能宣称名称唯一或包名已预留；商标清权、完整依赖许可与隐私审查、官方索引和正式发布仍须分别验收。GitHub 源码仓已按 PraxisMesh 名称创建；提交上传、CI、GitHub Release 与包索引发布仍分别以实际结果为准，不能由本地构建推断。
+Owned source is [MIT licensed](../LICENSE); [third-party notices](../THIRD_PARTY_NOTICES.md) record dependency and reference boundaries. [Naming assessment](NAMING.md) found multiple AgentOS upstream projects, so neither uniqueness nor package reservation is claimed. Trademark clearance, complete dependency licensing/privacy review, official indexes and release publication require their own acceptance. GitHub source, commits, CI, GitHub Releases and package-index publication are separate measured outcomes; a local build proves none of the others.

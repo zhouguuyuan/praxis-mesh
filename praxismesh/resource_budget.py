@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""短时、跨进程的批处理资源准入租约。
+"""Short-lived cross-process batch resource admission leases.
 
-准入只在分配时持有 ``admission.lock``；每个活动任务则以持有排他
-``flock`` 的 ``*.lease`` 文件表示。该模块不提供内核级隔离，RSS 和
-CPU 亲和性检查均是启动/恢复前的安全预算。
+Admission holds the lock only during allocation: ``admission.lock``; active tasks are represented by an exclusive
+``flock`` on ``*.lease`` files. This module provides no kernel-level isolation; RSS and
+CPU affinity checks are safety budgets before startup/resume.
 """
 from __future__ import annotations
 
@@ -78,12 +78,12 @@ def _pressure_value(source: Any, name: str) -> Optional[float]:
 def quantize_memory_mb(memory_mb: int) -> int:
     value = int(memory_mb)
     if value <= 0:
-        raise ValueError("memory_mb 必须为正整数")
+        raise ValueError("memory_mb must be a positive integer")
     return ((value + MEMORY_QUANTUM_MB - 1) // MEMORY_QUANTUM_MB) * MEMORY_QUANTUM_MB
 
 
 def default_state_dir() -> Path:
-    """只定位共享池；交接期间由显式路径保持现有租约的单一真源。"""
+    """Locate the shared pool only; explicit paths preserve the existing lease as the sole source of truth during handoff."""
     configured = os.environ.get("PRAXISMESH_RESOURCE_STATE_DIR")
     if configured:
         return Path(configured).expanduser().resolve()
@@ -148,10 +148,10 @@ def _capacity_state(
     raw_swap = host.get("swap_used_pct")
     raw_busy = host.get("cpu_busy_units")
     if host.get("cpu_busy_scope", "pool") not in {"host", "pool"}:
-        problems.append(f"未知 cpu_busy_scope: {host.get('cpu_busy_scope')}")
+        problems.append(f"Unknown cpu_busy_scope: {host.get('cpu_busy_scope')}")
     if not all(isinstance(value, (int, float)) and math.isfinite(float(value))
                for value in (raw_memory, raw_swap, raw_busy, effective_cpu)):
-        problems.append("资源测量 UNKNOWN：缺少有限的 RAM/Swap/CPU 容量")
+        problems.append("Resource measurement UNKNOWN: finite RAM/Swap/CPU capacity is missing")
     reserved_cpu = sum(max(0, int(item.get("cpu", 0))) for item in active)
     reserved_memory = sum(max(0, int(item.get("memory_mb", 0))) for item in active)
     reserved_hole = 0.0
@@ -166,12 +166,12 @@ def _capacity_state(
         if pid > 0 and os.path.isdir(f"/proc/{pid}"):
             current_start = _proc_start(pid)
             if item.get("start_time") and current_start and current_start != item["start_time"]:
-                problems.append(f"活动租约 PID {pid} 已发生复用")
+                problems.append(f"Active lease PID {pid} has been reused")
                 continue
             try:
                 rss = process_tree_rss_mb(pid)
             except AdmissionError as exc:
-                problems.append(f"活动租约 PID {pid} 的 RSS 无法可靠采样: {exc}")
+                problems.append(f"Active lease PID {pid} RSS cannot be sampled reliably: {exc}")
                 continue
         reserved_hole += max(0, int(item.get("memory_mb", 0)) - rss)
     external_busy = None
@@ -188,7 +188,7 @@ def _capacity_state(
         admissible_memory = max(0.0, float(raw_memory) - max(0, int(ram_floor)) - reserved_hole)
         if float(raw_swap) > 90.0:
             admissible_cpu = admissible_memory = 0.0
-            status, blocked_reason = "BLOCKED", "Swap 已用超过90%"
+            status, blocked_reason = "BLOCKED", "Swap usage exceeds 90%"
         memory_pressure = _pressure_value(host, "memory_pressure_full_avg10")
         io_pressure = _pressure_value(host, "io_pressure_full_avg10")
         if status == "OK" and expanding and memory_pressure is not None and memory_pressure >= MEMORY_PRESSURE_BLOCK_PCT:
@@ -201,7 +201,7 @@ def _capacity_state(
     if io_status == "OK" and io_pressure is not None and io_pressure >= IO_PRESSURE_BLOCK_PCT:
         io_status, io_reason = "BLOCKED", f"io PSI full avg10={io_pressure:.1f}%"
     if io_status == "OK" and io_committed >= 1:
-        io_status, io_reason = "BLOCKED", "managed I/O stage 已占用"
+        io_status, io_reason = "BLOCKED", "managed I/O stage is occupied"
     if io_class:
         status, blocked_reason = io_status, io_reason
     return {
@@ -264,7 +264,7 @@ def snapshot(
         host = {"mem_available_mb": None, "swap_used_pct": None,
                 "load_1m": None, "cpu_busy_units": None,
                 "cpu_busy_scope": "unknown", "nproc": None}
-        errors.append(f"资源读取 UNKNOWN: {exc}")
+        errors.append(f"Resource read UNKNOWN: {exc}")
     affinity, effective_cpu = _effective_cpu_ids()
     host_ids = set(range(os.cpu_count() or 1))
     if host.get("cpu_busy_scope") == "host" and affinity != host_ids:
@@ -273,7 +273,7 @@ def snapshot(
             host["cpu_busy_scope"] = "pool"
         except AdmissionError as exc:
             host["cpu_busy_units"] = None
-            errors.append(f"CPU 池忙碌度 UNKNOWN: {exc}")
+            errors.append(f"CPU pool utilization UNKNOWN: {exc}")
     active: list[dict[str, Any]] = []
     # Writers hold admission.lock while replacing metadata in-place; snapshot
     # takes the same short lock so it cannot observe half-written JSON.
@@ -339,11 +339,11 @@ state_snapshot = snapshot
 
 
 class AdmissionBusy(TimeoutError):
-    """在等待期限内没有足够的共享资源。"""
+    """Shared resources remained insufficient within the wait deadline."""
 
 
 class AdmissionError(RuntimeError):
-    """准入状态损坏、资源读取不可靠或请求不合法。"""
+    """Admission state is corrupt, resource readings unreliable or request invalid."""
 
 
 def _value(source: Any, name: str, default: Any = None) -> Any:
@@ -362,7 +362,7 @@ def _read_proc_cpu_totals(cpu_ids: Optional[set[int]] = None) -> tuple[int, int,
     try:
         lines = Path("/proc/stat").read_text(encoding="utf-8").splitlines()
     except OSError as exc:
-        raise AdmissionError(f"无法读取 /proc/stat: {exc}") from exc
+        raise AdmissionError(f"Cannot read /proc/stat: {exc}") from exc
     has_per_cpu = any(
         (line.split() and line.split()[0].startswith("cpu") and line.split()[0][3:].isdigit())
         for line in lines
@@ -408,7 +408,7 @@ def cpu_busy_units(cpu_ids: Optional[set[int]] = None) -> float:
         busy, total, nproc = _read_proc_cpu_totals(cpu_ids)
         delta_total = total - old_total
         if delta_total <= 0:
-            raise AdmissionError("/proc/stat 首次采样无有效 delta")
+            raise AdmissionError("Initial /proc/stat sample has no valid delta")
         units = max(0.0, min(float(nproc), (busy - old_busy) / delta_total * nproc))
         _CPU_BUSY_CACHE[key] = (time.monotonic(), busy, total, nproc, units)
         return units
@@ -478,13 +478,13 @@ def _proc_cpu_seconds(root_pid: int, pids: Optional[set[int]] = None) -> float:
         try:
             fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[-1].split()
             if len(fields) < 13:
-                raise ValueError("stat 字段不足")
+                raise ValueError("Insufficient stat fields")
             ticks += int(fields[11]) + int(fields[12])
         except FileNotFoundError:
             continue
         except (OSError, ValueError, IndexError) as exc:
             if pid == root_pid:
-                raise AdmissionError(f"无法可靠采样进程 {pid} CPU: {exc}") from exc
+                raise AdmissionError(f"Cannot reliably sample process {pid} CPU: {exc}") from exc
     return ticks / float(clock)
 
 
@@ -523,22 +523,22 @@ def process_tree_rss_mb(root_pid: int, pids: Optional[set[int]] = None) -> int:
     """
     pids = pids if pids is not None else _pids_in_tree(int(root_pid))
     if not os.path.isdir(f"/proc/{root_pid}"):
-        raise AdmissionError(f"进程 {root_pid} 已退出，无法可靠采样 RSS")
+        raise AdmissionError(f"Process {root_pid} exited; RSS cannot be sampled reliably")
     pagesize = os.sysconf("SC_PAGE_SIZE")
     total = 0
     for pid in pids:
         try:
             fields = Path(f"/proc/{pid}/statm").read_text(encoding="utf-8").split()
             if len(fields) < 2:
-                raise ValueError("statm 字段不足")
+                raise ValueError("Insufficient statm fields")
             total += int(fields[1]) * pagesize
         except FileNotFoundError:
             continue
         except PermissionError as exc:
-            raise AdmissionError(f"无法可靠采样进程 {pid} RSS: {exc}") from exc
+            raise AdmissionError(f"Cannot reliably sample process {pid} RSS: {exc}") from exc
         except (OSError, ValueError, IndexError) as exc:
             if pid == root_pid:
-                raise AdmissionError(f"无法可靠采样进程 {pid} RSS: {exc}") from exc
+                raise AdmissionError(f"Cannot reliably sample process {pid} RSS: {exc}") from exc
     return int(math.ceil(total / (1024 * 1024)))
 
 
@@ -552,24 +552,24 @@ def _probe_nvidia_smi() -> dict[int, dict[str, int]]:
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise AdmissionError(f"GPU 状态 UNKNOWN: nvidia-smi 不可用: {exc}") from exc
+        raise AdmissionError(f"GPU status UNKNOWN: nvidia-smi unavailable: {exc}") from exc
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "returncode=%s" % result.returncode).strip()
-        raise AdmissionError(f"GPU 状态 UNKNOWN: nvidia-smi 失败: {detail}")
+        raise AdmissionError(f"GPU status UNKNOWN: nvidia-smi failed: {detail}")
     devices: dict[int, dict[str, int]] = {}
     try:
         for line in result.stdout.splitlines():
             fields = [part.strip() for part in line.split(",")]
             if len(fields) != 3:
-                raise ValueError("字段数错误")
+                raise ValueError("Incorrect field count")
             device_id, total, used = (int(value) for value in fields)
             if device_id < 0 or total < 0 or used < 0 or used > total:
-                raise ValueError("GPU 容量非法")
+                raise ValueError("Invalid GPU capacity")
             devices[device_id] = {"total_vram_mb": total, "used_vram_mb": used}
     except (TypeError, ValueError) as exc:
-        raise AdmissionError(f"GPU 状态 UNKNOWN: nvidia-smi 输出不可解析") from exc
+        raise AdmissionError(f"GPU status UNKNOWN: nvidia-smi output cannot be parsed") from exc
     if not devices:
-        raise AdmissionError("GPU 状态 UNKNOWN: 未发现设备")
+        raise AdmissionError("GPU status UNKNOWN: no devices found")
     return devices
 
 
@@ -591,9 +591,9 @@ def _gpu_capacity(
     except AdmissionError:
         raise
     except Exception as exc:  # noqa: BLE001 - injected probes must fail closed
-        raise AdmissionError(f"GPU 状态 UNKNOWN: {exc}") from exc
+        raise AdmissionError(f"GPU status UNKNOWN: {exc}") from exc
     if not isinstance(raw, dict):
-        raise AdmissionError("GPU 状态 UNKNOWN: probe 返回非映射")
+        raise AdmissionError("GPU status UNKNOWN: probe returned a non-mapping")
     committed: dict[int, int] = {device_id: 0 for device_id in gpu_ids}
     for item in active:
         for device_id in item.get("gpu_ids", []):
@@ -603,31 +603,31 @@ def _gpu_capacity(
     for device_id in gpu_ids:
         record = raw.get(device_id)
         if not isinstance(record, dict):
-            raise AdmissionError(f"GPU 状态 UNKNOWN: device {device_id} 不可读")
+            raise AdmissionError(f"GPU status UNKNOWN: device {device_id} unreadable")
         try:
             total = int(record["total_vram_mb"])
             used = int(record["used_vram_mb"])
         except (KeyError, TypeError, ValueError) as exc:
-            raise AdmissionError(f"GPU 状态 UNKNOWN: device {device_id} 字段非法") from exc
+            raise AdmissionError(f"GPU status UNKNOWN: device {device_id} Invalid field") from exc
         if total < 0 or used < 0 or used > total:
-            raise AdmissionError(f"GPU 状态 UNKNOWN: device {device_id} 容量非法")
+            raise AdmissionError(f"GPU status UNKNOWN: device {device_id} Invalid capacity")
         process_rows = record.get("processes")
         process_usage: dict[int, tuple[str, int]] = {}
         if process_rows is not None:
             if not isinstance(process_rows, list):
-                raise AdmissionError(f"GPU 状态 UNKNOWN: device {device_id} 进程表非法")
+                raise AdmissionError(f"GPU status UNKNOWN: device {device_id} Invalid process table")
             try:
                 for row in process_rows:
                     if not isinstance(row, dict):
-                        raise ValueError("进程记录非法")
+                        raise ValueError("Invalid process record")
                     pid = int(row["pid"])
                     start_time = str(row["start_time"])
                     usage = int(row["used_vram_mb"])
                     if pid <= 0 or not start_time or usage < 0:
-                        raise ValueError("进程记录值非法")
+                        raise ValueError("Invalid process record value")
                     process_usage[pid] = (start_time, usage)
             except (KeyError, TypeError, ValueError) as exc:
-                raise AdmissionError(f"GPU 状态 UNKNOWN: device {device_id} 进程表非法") from exc
+                raise AdmissionError(f"GPU status UNKNOWN: device {device_id} Invalid process table") from exc
         consumed = 0
         unmatched_commit = False
         for item in active:
@@ -665,17 +665,17 @@ def _gpu_capacity(
 
 
 def gpu_snapshot(active: list[dict[str, Any]], probe=None) -> dict[str, Any]:
-    """只读 GPU 现场；探测未知不阻塞 CPU，也不伪报零显存。"""
+    """Read-only GPU observation; unknown probes neither block CPU nor pretend VRAM usage is zero."""
     try:
         raw = (probe or _probe_nvidia_smi)()
         if not isinstance(raw, dict) or not raw:
-            raise AdmissionError("GPU probe 未返回设备")
+            raise AdmissionError("GPU probe returned no devices")
         ids = tuple(sorted(raw))
         if any(isinstance(device, bool) or not isinstance(device, int) or device < 0
                for device in ids):
-            raise AdmissionError("GPU 设备身份非法")
+            raise AdmissionError("Invalid GPU device identity")
         return _gpu_capacity(ids, 0, active, lambda: raw)
-    except Exception as exc:  # 诊断失败与 CPU 准入分别报告。
+    except Exception as exc:  # Report diagnostic failure separately from CPU admission.
         return {"status": "UNKNOWN", "scope": "unavailable_probe", "devices": None,
                 "error": f"{type(exc).__name__}: {exc}"}
 
@@ -705,26 +705,26 @@ def _unknown_cpu_topology() -> dict[str, Any]:
 
 
 def _parse_cpu_list(text: str) -> list[int]:
-    """解析内核cpulist；限制展开数量，避免坏区间造成无界工作集。"""
+    """Parse kernel cpulists with bounded expansion so malformed ranges cannot create unbounded work."""
     limit = max(1, os.cpu_count() or 1)
     result: set[int] = set()
     if not text.strip():
-        raise ValueError("空CPU列表")
+        raise ValueError("Empty CPU list")
     for token in text.strip().split(","):
         parts = token.strip().split("-")
         if len(parts) not in (1, 2) or any(not part.isdecimal() for part in parts):
-            raise ValueError("非法CPU列表")
+            raise ValueError("Invalid CPU list")
         first, last = int(parts[0]), int(parts[-1])
         if first > last or last - first + 1 > limit:
-            raise ValueError("CPU区间非法或超过宿主逻辑核数量")
+            raise ValueError("CPU range invalid or exceeds host logical core count")
         result.update(range(first, last + 1))
         if len(result) > limit:
-            raise ValueError("CPU列表超过宿主逻辑核数量")
+            raise ValueError("CPU list exceeds host logical core count")
     return sorted(result)
 
 
 def _project_cpu_topology(topology: dict[str, Any], cpu_ids: Iterable[int]) -> dict[str, Any]:
-    """只投影实际提交的IDs；未知/失配元数据不能变成已知物理放置。"""
+    """Project only actually committed IDs; unknown/mismatched metadata never establishes physical placement."""
     wanted = set(cpu_ids)
     if not wanted:
         return {"status": "KNOWN", "physical_cores": 0, "groups": []}
@@ -760,7 +760,7 @@ def _project_cpu_topology(topology: dict[str, Any], cpu_ids: Iterable[int]) -> d
 
 
 def _read_cpu_topology(cpu_ids: Iterable[int]) -> dict[str, Any]:
-    """每次CPU选择读一次sysfs，不缓存跨租约/热插拔的全局推断。"""
+    """Read sysfs once per CPU selection; never cache global inference across leases or hotplug."""
     wanted = set(cpu_ids)
     groups = []
     try:
@@ -785,12 +785,12 @@ def _select_cpu_ids(
     allowed: set[int], used: set[int], count: int, *, policy: str,
     topology: dict[str, Any], preferred: Iterable[int] = (),
 ) -> list[int]:
-    """先物理分散，再填SMT；只选择池内未承诺且当前允许的逻辑核。"""
+    """Spread across physical cores before SMT, selecting only uncommitted pool logical CPUs currently allowed."""
     if policy not in CPU_PLACEMENTS:
-        raise ValueError("未知cpu_placement")
+        raise ValueError("Unknown cpu_placement")
     candidates = sorted(allowed - used)
     if type(count) is not int or count < 0 or len(candidates) < count:
-        raise ValueError("CPU候选数量不足或请求非法")
+        raise ValueError("Insufficient CPU candidates or invalid request")
     if count == 0:
         return []
     topology = _project_cpu_topology(topology, allowed | used)
@@ -886,13 +886,13 @@ def _read_json_locked(path: Path) -> dict[str, Any]:
         # JSON object. Reject NUL anywhere after the prefix or any other damage.
         payload = raw.lstrip(b"\x00")
         if not payload or b"\x00" in payload:
-            raise ValueError("非法 NUL 布局")
+            raise ValueError("Invalid NUL layout")
         data = json.loads(payload.decode("utf-8"))
     except (OSError, UnicodeError, ValueError) as exc:
-        raise AdmissionError(f"活动租约元数据损坏: {path}") from exc
+        raise AdmissionError(f"Corrupt active lease metadata: {path}") from exc
     required = {"cpu", "memory_mb", "pid", "start_time", "cpu_ids", "label"}
     if not isinstance(data, dict) or not required.issubset(data) or not isinstance(data["cpu_ids"], list):
-        raise AdmissionError(f"活动租约字段不完整: {path}")
+        raise AdmissionError(f"Incomplete active lease fields: {path}")
     try:
         data["cpu"] = int(data["cpu"])
         data["memory_mb"] = int(data["memory_mb"])
@@ -902,7 +902,7 @@ def _read_json_locked(path: Path) -> dict[str, Any]:
         if (isinstance(minimum_memory, bool) or not isinstance(minimum_memory, int)
                 or minimum_memory <= 0 or minimum_memory > data["memory_mb"]
                 or minimum_memory % MEMORY_QUANTUM_MB):
-            raise ValueError("minimum_memory_mb 非法或高于当前租约")
+            raise ValueError("minimum_memory_mb invalid or exceeds current lease")
         data["minimum_memory_mb"] = minimum_memory
         data["pid"] = int(data["pid"])
         data["cpu_ids"] = [int(x) for x in data["cpu_ids"]]
@@ -910,22 +910,22 @@ def _read_json_locked(path: Path) -> dict[str, Any]:
         data["vram_mb"] = int(data.get("vram_mb", 0))
         data["io_class"] = data.get("io_class")
         if data["io_class"] not in {None, "read", "write"}:
-            raise ValueError("io_class 非法")
+            raise ValueError("Invalid io_class")
         if (data["cpu"] < 0 or data["memory_mb"] <= 0 or data["pid"] <= 0
                 or data["vram_mb"] < 0 or any(x < 0 for x in data["gpu_ids"])
                 or not isinstance(data["start_time"], str) or not data["start_time"]):
-            raise ValueError("数值或 start_time 非法")
+            raise ValueError("Invalid numeric value or start_time")
         paused = data.get("paused", data["cpu"] == 0)
         if not isinstance(paused, bool) or paused != (data["cpu"] == 0):
-            raise AdmissionError(f"活动租约 paused/cpu 状态不一致: {path}")
+            raise AdmissionError(f"Inconsistent active lease paused/cpu state: {path}")
         data["paused"] = paused
     except (TypeError, ValueError) as exc:
-        raise AdmissionError(f"活动租约字段类型错误: {path}") from exc
+        raise AdmissionError(f"Invalid active lease field type: {path}") from exc
     return data
 
 
 class Admission:
-    """跨会话资源准入租约。"""
+    """Cross-session resource admission lease."""
 
     def __init__(
         self,
@@ -944,7 +944,7 @@ class Admission:
         cpu_placement: str = "physical-core-first",
     ) -> None:
         if int(cpu) < 0 or int(ram_floor) < 0:
-            raise ValueError("cpu、ram_floor 必须非负")
+            raise ValueError("cpu and ram_floor must be nonnegative")
         quantized_memory = quantize_memory_mb(memory_mb)
         self.state_dir = Path(state_dir)
         self.cpu = int(cpu)
@@ -952,38 +952,38 @@ class Admission:
             minimum_cpu = min(1, self.cpu)
         if (isinstance(minimum_cpu, bool) or not isinstance(minimum_cpu, int)
                 or minimum_cpu < min(1, self.cpu) or minimum_cpu > self.cpu):
-            raise ValueError("minimum_cpu 必须是0..cpu的整数；正CPU请求下至少为1")
+            raise ValueError("minimum_cpu must be an integer in 0..cpu and at least 1 for a positive CPU request")
         self.minimum_cpu = minimum_cpu
         if minimum_memory_mb is None:
             minimum_memory_mb = MEMORY_QUANTUM_MB
         if (isinstance(minimum_memory_mb, bool) or not isinstance(minimum_memory_mb, int)
                 or minimum_memory_mb <= 0):
-            raise ValueError("minimum_memory_mb 必须是正整数")
+            raise ValueError("minimum_memory_mb must be a positive integer")
         self.minimum_memory_mb = quantize_memory_mb(minimum_memory_mb)
         if self.minimum_memory_mb > quantized_memory:
-            raise ValueError("minimum_memory_mb 不能超过声明内存上限")
+            raise ValueError("minimum_memory_mb cannot exceed the declared memory ceiling")
         self.memory_mb = quantized_memory
         self.ram_floor = int(ram_floor)
         self.resource_reader = resource_reader
         self.label = label
         if not isinstance(cpu_placement, str) or cpu_placement not in CPU_PLACEMENTS:
-            raise ValueError("cpu_placement 必须是 physical-core-first/logical-order")
+            raise ValueError("cpu_placement must be physical-core-first/logical-order")
         self._cpu_placement: str | None = cpu_placement
-        # 仅保留当前与候选CPU集合的快照，供提交/回滚复用；metrics不重新读sysfs。
+        # Snapshot only current and candidate CPU sets for commit/rollback; metrics never rereads sysfs.
         self._cpu_topology_cache: dict[tuple[int, ...], dict[str, Any]] = {}
         normalized_gpu_ids = tuple(sorted({int(device_id) for device_id in (gpu_ids or ())}))
         if any(device_id < 0 for device_id in normalized_gpu_ids) or int(vram_mb) < 0:
-            raise ValueError("gpu_ids、vram_mb 必须非负")
+            raise ValueError("gpu_ids and vram_mb must be nonnegative")
         if normalized_gpu_ids and int(vram_mb) <= 0:
-            raise ValueError("请求 GPU 时 vram_mb 必须为正")
+            raise ValueError("GPU requests require positive vram_mb")
         if not normalized_gpu_ids and int(vram_mb) > 0:
-            raise ValueError("vram_mb 请求必须同时指定 gpu_ids")
+            raise ValueError("vram_mb requests must also specify gpu_ids")
         self.gpu_ids = normalized_gpu_ids
         self.vram_mb = int(vram_mb)
         if io_class not in {None, "read", "write"}:
-            raise ValueError("io_class 必须是 None/read/write")
+            raise ValueError("io_class must be None/read/write")
         if io_class and (self.cpu != 0 or self.gpu_ids):
-            raise ValueError("io_class 只用于独立的零CPU I/O阶段，不能混合CPU/GPU请求")
+            raise ValueError("io_class applies only to independent zero-CPU I/O stages and cannot mix with CPU/GPU requests")
         self.io_class = io_class
         self.gpu_probe = gpu_probe or _probe_nvidia_smi
         self._gpu_state: dict[str, Any] = {"status": "UNREQUESTED", "scope": "none", "devices": {}}
@@ -1027,7 +1027,7 @@ class Admission:
 
     @property
     def cpu_placement(self) -> str | None:
-        """父未声明的legacy策略保持未知，不以本进程默认冒充父实际放置。"""
+        """Undeclared legacy parent policy stays unknown; this process defaults never impersonate actual parent placement."""
         return self._cpu_placement
 
     def _placement_readout(self) -> dict[str, Any]:
@@ -1060,7 +1060,7 @@ class Admission:
         vram_mb: int = 0,
         gpu_probe: Optional[Callable[[], Any]] = None,
     ) -> Optional["Admission"]:
-        """验证并借用父进程租约；仅相信同时满足 inode、元数据和 OS 锁的 FD。"""
+        """Validate and borrow a parent lease; trust only FDs whose inode, metadata and OS lock all agree."""
         fd_text, path_text = os.environ.get("CQ_BATCH_ADMISSION_FD"), os.environ.get("CQ_BATCH_ADMISSION_PATH")
         if not fd_text or not path_text:
             return None
@@ -1080,7 +1080,7 @@ class Admission:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return None
-            # 独立 probe 必须观察到锁被占用；仅伪造环境变量不能通过。
+            # An independent probe must observe the held lock; forged environment variables alone cannot pass.
             probe = os.open(path, os.O_RDONLY)
             try:
                 try:
@@ -1101,9 +1101,9 @@ class Admission:
                     or requested_memory > int(meta.get("requested_memory_mb", meta["memory_mb"]))
                     or requested_gpu_ids != tuple(parent_gpu_ids)
                     or requested_vram > parent_vram):
-                raise AdmissionError("借用请求超过父租约请求上限")
+                raise AdmissionError("Borrowed request exceeds parent request ceiling")
         except AdmissionError as exc:
-            if str(exc).startswith("借用请求超过父租约"):
+            if str(exc).startswith("Borrowed request exceeds parent lease"):
                 raise
             return None
         except (OSError, ValueError):
@@ -1179,7 +1179,7 @@ class Admission:
         try:
             raw = self.resource_reader() if self.resource_reader else _host_resources()
         except Exception as exc:
-            raise AdmissionError(f"资源读取失败: {exc}") from exc
+            raise AdmissionError(f"Resource read failed: {exc}") from exc
         missing = object()
         available = _value(raw, "mem_available_mb")
         swap = _value(raw, "swap_used_pct", missing)
@@ -1187,18 +1187,18 @@ class Admission:
         busy = _value(raw, "cpu_busy_units", None)
         scope = str(_value(raw, "cpu_busy_scope", "pool") or "pool")
         if scope not in {"host", "pool"}:
-            raise AdmissionError(f"未知 cpu_busy_scope: {scope}")
+            raise AdmissionError(f"Unknown cpu_busy_scope: {scope}")
         if available is None:
-            raise AdmissionError("资源读取缺少有效 mem_available_mb")
+            raise AdmissionError("Resource reading lacks valid mem_available_mb")
         if swap is missing or swap is None:
-            raise AdmissionError("资源读取缺少有效 swap_used_pct")
+            raise AdmissionError("Resource reading lacks valid swap_used_pct")
         try:
             available, swap, load = float(available), float(swap), float(load or 0)
             busy = float(cpu_busy_units(self._capacity_affinity) if busy is None else busy)
         except (TypeError, ValueError) as exc:
-            raise AdmissionError("资源读取结果字段不可转换") from exc
+            raise AdmissionError("Resource reading fields cannot be converted") from exc
         if not all(math.isfinite(value) for value in (available, swap, load, busy)):
-            raise AdmissionError("资源读取包含 NaN/inf，不可靠")
+            raise AdmissionError("Resource reading contains NaN/inf and is unreliable")
         nproc = _value(raw, "nproc", os.cpu_count() or 1)
         try:
             nproc = int(nproc)
@@ -1268,7 +1268,7 @@ class Admission:
         )
         admissible = capacity["admissible"]
         if admissible["status"] == "UNKNOWN":
-            raise AdmissionError("资源容量 UNKNOWN，拒绝原子准入: "
+            raise AdmissionError("Resource capacity UNKNOWN; atomic admission rejected: "
                                  + "; ".join(capacity["errors"]))
         if admissible["status"] == "BLOCKED":
             return None
@@ -1291,7 +1291,7 @@ class Admission:
             return None
         old_ids = self._current_cpu_ids() if exclude_self else []
         if exclude_self and len(old_ids) == cpu:
-            # RAM事务不设置affinity；原IDs失效时拒绝扩配，也不能偷偷改写运行核。
+            # RAM transactions never set affinity; invalid original IDs reject expansion without silently rewriting running CPUs.
             return old_ids if set(old_ids).issubset(candidates) else None
         topology = _read_cpu_topology(affinity | used_ids) if cpu else _project_cpu_topology({}, [])
         ids = _select_cpu_ids(affinity, used_ids, cpu, policy=self._cpu_placement,
@@ -1348,8 +1348,8 @@ class Admission:
                 os.sched_setaffinity(0, cpu_ids)
         except OSError:
             self._release()
-            raise AdmissionError("无法设置当前进程 CPU affinity")
-        # 阶段 GPU 不替换进程级 CPU 父租约；并行线程进入/退出顺序可交错。
+            raise AdmissionError("Cannot set current process CPU affinity")
+        # Stage GPU leases never replace process-level CPU parent leases; parallel thread entry/exit may interleave.
         if not ((self.gpu_ids and self.cpu == 0) or self.io_class):
             self._env_previous = {key: os.environ.get(key) for key in ("CQ_BATCH_ADMISSION_FD", "CQ_BATCH_ADMISSION_PATH")}
             os.environ["CQ_BATCH_ADMISSION_FD"] = str(self.fd)
@@ -1394,7 +1394,7 @@ class Admission:
         while view:
             written = os.write(self.fd, view)
             if written <= 0:
-                raise OSError("lease 元数据写入返回零字节")
+                raise OSError("Lease metadata write returned zero bytes")
             view = view[written:]
         os.fsync(self.fd)
 
@@ -1426,9 +1426,9 @@ class Admission:
 
     def pause(self) -> None:
         if self.borrowed:
-            raise AdmissionError("借用租约不能 pause/resume")
+            raise AdmissionError("Borrowed leases cannot pause/resume")
         if self.fd < 0:
-            raise AdmissionError("租约尚未 acquire")
+            raise AdmissionError("Lease has not been acquired")
         with self._metrics_lock:
             self._metrics_locked()
             with self._allocation_lock():
@@ -1443,9 +1443,9 @@ class Admission:
 
     def try_resume(self) -> bool:
         if self.borrowed:
-            raise AdmissionError("借用租约不能 pause/resume")
+            raise AdmissionError("Borrowed leases cannot pause/resume")
         if self.fd < 0:
-            raise AdmissionError("租约尚未 acquire")
+            raise AdmissionError("Lease has not been acquired")
         with self._metrics_lock:
             self._metrics_locked()
             with self._allocation_lock():
@@ -1498,14 +1498,14 @@ class Admission:
             self._memory_sample_since = now
         self._memory_tree_ids = tree
         self._memory_last_sample = now
-        # 每秒保留最高值：即使metrics被高频调用，窗口也只需约61个条目。
+        # Keep each second maximum; frequent metrics calls still need only about 61 window entries.
         if self._memory_samples and int(self._memory_samples[-1][0]) == int(now):
             stamp, peak = self._memory_samples[-1]
             self._memory_samples[-1] = (stamp, max(peak, rss))
         else:
             self._memory_samples.append((now, rss))
         cutoff = now - MEMORY_WINDOW_SECONDS
-        # 留下覆盖cutoff的那个桶，宁可多保护不足一秒，不丢窗口内高峰。
+        # Retain the bucket covering cutoff, protecting an extra fraction of a second rather than losing an in-window peak.
         while len(self._memory_samples) > 1 and self._memory_samples[1][0] <= cutoff:
             self._memory_samples.popleft()
 
@@ -1516,7 +1516,7 @@ class Admission:
                 and 0 <= now - self._memory_last_sample <= MEMORY_SAMPLE_MAX_GAP_SECONDS)
 
     def _memory_target(self, rss: int, now: float) -> int:
-        # 连续窗口未成熟时，高峰仍按原有全程证据保护，禁止靠低谷缩配。
+        # Until the continuous window matures, full-run peak evidence protects allocation; troughs cannot justify shrinking.
         peak = max((value for _, value in self._memory_samples), default=rss)
         if not self._memory_window_ready(now):
             peak = max(peak, self._peak_rss_mb)
@@ -1613,7 +1613,7 @@ class Admission:
             "peak_rss_mb": self._peak_rss_mb,
             "gpu": self._gpu_state,
             "sample_window_sec": sample_window,
-            "sampling_isolation": "RSS/affinity 仅为观测与约束，非内核硬隔离",
+            "sampling_isolation": "RSS/affinity are observations and constraints, not kernel-enforced isolation",
         }
 
     def _reset_rebalance_window(self, now: Optional[float] = None, *,
@@ -1634,9 +1634,9 @@ class Admission:
     def _rebalance_locked(self, window_sec: float = 5.0) -> dict[str, Any]:
         """Adjust current CPU/RAM commitments from a bounded usage window."""
         if self.borrowed:
-            raise AdmissionError("借用租约不能 rebalance")
+            raise AdmissionError("Borrowed leases cannot rebalance")
         if self.fd < 0:
-            raise AdmissionError("租约尚未 acquire")
+            raise AdmissionError("Lease has not been acquired")
         window = max(5.0, min(10.0, float(window_sec)))
         now = time.monotonic()
         if self._last_rebalance_mono is not None and now - self._last_rebalance_mono < window:
@@ -1648,7 +1648,7 @@ class Admission:
         if measured.get("error"):
             self._memory_low_windows = 0
             return measured
-        # 复用同一进程树的CPU/RSS配对样本，不在决策前和重置窗口时重复扫CPU树。
+        # Reuse paired CPU/RSS samples from the same process tree instead of rescanning before decisions and window resets.
         sample_cpu = self._last_cpu_seconds
         sample_stamp = self._last_sample_mono
         window_cpu = max(0.0, sample_cpu - self._rebalance_cpu_started)
@@ -1696,7 +1696,7 @@ class Admission:
             with self._allocation_lock():
                 old_ids = list(self._current_cpu_ids())
                 if desired_memory < old_memory:
-                    # 等锁期间工作集可能上升；缩配前再验一次，不能把新RSS截掉。
+                    # Working set may grow while waiting for the lock; recheck before shrinking rather than cutting off new RSS.
                     fresh_rss = process_tree_rss_mb(os.getpid())
                     if fresh_rss > int(rss):
                         self._memory_low_windows = 0
@@ -1704,7 +1704,7 @@ class Admission:
                     rss = fresh_rss
                 own_rss = int(rss) if isinstance(rss, (int, float)) else None
                 if desired_cpu == 0:
-                    # 已 pause 的 owner 也可归还稳定闲置 RAM，不能借此恢复 CPU。
+                    # A paused owner may return stably idle RAM without regaining CPU.
                     ids = self._try_allocate_for(0, desired_memory, exclude_self=True,
                                                  own_rss_mb=own_rss)
                     fitted_cpu = 0
@@ -1731,7 +1731,7 @@ class Admission:
                     self._write_metadata(old_ids)
                     with contextlib.suppress(OSError):
                         self._set_tree_affinity(old_ids)
-                    raise AdmissionError(f"无法原子更新重平衡 affinity: {exc}") from exc
+                    raise AdmissionError(f"Cannot atomically update rebalance affinity: {exc}") from exc
         if desired_cpu != old_cpu or desired_memory != old_memory:
             self._adjustments.append({
                 "at": time.time(), "cpu_from": old_cpu, "cpu_to": desired_cpu,
@@ -1760,7 +1760,7 @@ class Admission:
         except AdmissionError as exc:
             return str(exc)
         if rss > self._requested_memory_mb:
-            return f"进程树 RSS {rss} MiB 超过声明上限 {self._requested_memory_mb} MiB"
+            return f"Process-tree RSS {rss} MiB exceeds declared ceiling {self._requested_memory_mb} MiB"
         margin = max(64, int(math.ceil(rss * 0.25)))
         if rss + margin > self.memory_mb and not self.borrowed and self.fd >= 0:
             with self._metrics_lock:
@@ -1782,13 +1782,13 @@ class Admission:
                         })
                         del self._adjustments[:-32]
                         return ""
-            self._memory_growth_blocked = f"目标 {target}MiB 暂无原子扩配容量"
+            self._memory_growth_blocked = f"Target {target}MiB lacks atomic expansion capacity"
             if rss > self.memory_mb:
-                return f"进程树 RSS {rss} MiB 超过租约预算 {self.memory_mb} MiB，无法原子扩配"
-            # 余量未补足不是已经越界；保留原配额，不能因为预扩配被拒就杀现有任务。
+                return f"Process-tree RSS {rss} MiB exceeds lease budget {self.memory_mb} MiB; atomic expansion unavailable"
+            # Missing headroom is not an existing breach; keep current allocation instead of killing work after denied pre-expansion.
             return ""
         if rss > self.memory_mb:
-            return f"进程树 RSS {rss} MiB 超过租约预算 {self.memory_mb} MiB"
+            return f"Process-tree RSS {rss} MiB exceeds lease budget {self.memory_mb} MiB"
         return ""
 
     def pass_fds(self) -> tuple[int, ...]:
@@ -1801,7 +1801,7 @@ class Admission:
             available, swap, load, busy, nproc, busy_scope = self._resource_snapshot()
             affinity, effective_cpu = _effective_cpu_ids(self._capacity_affinity)
         except AdmissionError as exc:
-            return f"准入状态不可靠，拒绝启动: {exc}"
+            return f"Admission state unreliable; startup rejected: {exc}"
         active_cpu = sum(max(0, int(item.get("cpu", 0))) for item in active)
         observed_active = sum(max(0.0, float(item.get("observed_cpu_units", 0.0))) for item in active)
         external_busy = max(0.0, busy - observed_active)
@@ -1813,7 +1813,7 @@ class Admission:
                 try:
                     rss = process_tree_rss_mb(item["pid"])
                 except AdmissionError as exc:
-                    return f"准入状态不可靠，拒绝启动: {exc}"
+                    return f"Admission state unreliable; startup rejected: {exc}"
             reserved_hole += max(0, int(item.get("memory_mb", 0)) - rss)
         memory_gap = max(0.0, self.memory_mb - max(0.0, available - self.ram_floor - reserved_hole))
         waited = max(0.0, time.monotonic() - self._queue_started) if self._queue_started else 0.0
@@ -1830,11 +1830,11 @@ class Admission:
         for item in active:
             age = max(0.0, now - float(item.get("start_time_epoch", now))) if "start_time_epoch" in item else 0.0
             details.append(f"pid={item['pid']}/label={item.get('label', '')}/elapsed={age:.1f}s")
-        io_detail = (f"；I/O占用={io_active[0].get('io_class')}（managed-only stage slot）"
+        io_detail = (f"; I/O occupancy={io_active[0].get('io_class')}（managed-only stage slot）"
                      if io_active else "")
-        pressure_detail = f"；压力阻塞={','.join(pressure_details)}" if pressure_details else ""
-        return (f"资源不足，等待 {waited:.1f}s；缺口 CPU={cpu_gap:.2f} 核、RAM={memory_gap:.1f} MiB、"
-                f"Swap={swap:.1f}%{io_detail}{pressure_detail}；活动租约: {', '.join(details) or '无'}")
+        pressure_detail = f"; pressure blocked={','.join(pressure_details)}" if pressure_details else ""
+        return (f"Insufficient resources; waiting {waited:.1f}s; CPU deficit={cpu_gap:.2f} cores, RAM={memory_gap:.1f} MiB、"
+                f"Swap={swap:.1f}%{io_detail}{pressure_detail}; active leases: {', '.join(details) or 'None'}")
 
 
 @contextlib.contextmanager
@@ -1853,10 +1853,10 @@ def io_stage(
     preserves any parent admission affinity/environment contract.
     """
     if io_class not in {"read", "write"}:
-        raise ValueError("io_class 必须是 read/write")
+        raise ValueError("io_class must be read/write")
     timeout = float(timeout)
     if not math.isfinite(timeout) or not 0 <= timeout <= 300:
-        raise ValueError("I/O阶段timeout必须在0..300秒内")
+        raise ValueError("I/O stage timeout must be within 0..300 seconds")
     lease = Admission(
         state_dir=state_dir, cpu=0, memory_mb=256, ram_floor=2048,
         resource_reader=resource_reader or _host_resources, label=label,

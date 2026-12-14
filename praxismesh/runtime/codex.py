@@ -1,4 +1,4 @@
-"""Codex exec JSON 适配；使用原生 sandbox，不自动跳过审批。"""
+"""Codex exec JSON adapter using the native sandbox without automatically bypassing approvals."""
 from __future__ import annotations
 
 from .process import ProcessRuntime, RuntimeEvent, RuntimeRequest
@@ -12,7 +12,7 @@ class CodexRuntime(ProcessRuntime):
     supports_read_only = True
 
     def command(self, request: RuntimeRequest) -> list[str]:
-        # sandbox 是全局参数，恢复时也显式保留本次访问策略。
+        # sandbox is a global option; explicitly retain this access policy when resuming too.
         command = [self.executable, "--sandbox",
                    "read-only" if request.access == "read-only" else "workspace-write", "exec"]
         if request.session_id:

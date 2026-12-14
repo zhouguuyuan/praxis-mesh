@@ -1,44 +1,44 @@
-# 任务定义与复用草稿
+# Task definitions and reusable drafts
 
-## 创建完整任务
+## Define a complete task
 
-工作台“新任务”支持四部分：
+The workbench’s new-task form contains:
 
-1. **任务目标**：要完成的结果，必填。
-2. **背景资料**：现象、相关文件或已有结论，可选，保留原文与换行。不要放入凭据。
-3. **执行约束**：每行一项，可选；空行忽略，条目首尾空白去除。
-4. **验收条件**：每行一项，至少一项；填写可核验结果，不以模型结束或退出码代替验收。
+1. **Goal:** the required outcome.
+2. **Background:** optional observations, related files or established findings, preserving original text/newlines. Exclude credentials.
+3. **Constraints:** optional, one per line; ignore blank lines and trim surrounding whitespace.
+4. **Acceptance:** at least one checkable result per line. Model completion or an exit code cannot replace acceptance.
 
-目标和背景分别最多 64000 个字符，约束和验收条件分别最多 100 项。这里是任务定义存储限制，不保证所有长度都能直接执行；Runtime 的上下文预算与能力校验仍生效，平台不静默截断目标。
+Goal/background each allow 64000 characters; constraints/acceptance each allow 100 items. These are storage limits, not guarantees that every definition fits runtime context budgets. Native capability/context validation still applies; goals are never silently truncated.
 
-点击“创建任务”只调用现有任务服务保存定义；创建成功后进入新任务。API/SDK 无需新端点或 schema：`TaskInput` → `Platform.create_task()` → 组织任务仍是唯一创建链路。只有后续明确选择 Runtime 并开始执行，背景与约束才随任务进入原生请求；这些文本不是权限授权，不覆盖原生审批。
+Create saves through the existing service and opens the new task. `TaskInput` → `Platform.create_task()` → organization task creation remains the sole chain, without new API endpoints/schema. Background/constraints reach the native request only after explicit Runtime selection and execution. Definition text grants no permissions and overrides no native approvals.
 
-提交失败保留全部输入，修正后手动重试；不会自动重试创建或调用模型。提交使用本次打开表单时绑定的工作空间与输入快照，不随浏览器导航改投其他项目。
+Failed submission preserves all inputs for manual correction/retry; no automatic task-creation retry or model call occurs. Submission uses the workspace/input snapshot bound when the form opened, never a different project selected during navigation.
 
-## 查看与复用
+## Inspect and reuse
 
-任务的“实际执行 → 任务定义 → 查看背景、约束和验收条件”展示已保存原文；缺失字段明确说明，不生成示例定义。文本按普通内容展示，不执行其中脚本。
+A task’s execution view exposes its saved definition, including background, constraints and acceptance. Missing fields are identified rather than filled with examples. Text is displayed as content, never executed as scripts.
 
-“用作新任务草稿”把目标、背景、约束和验收条件填入可编辑表单，**尚不创建任务**。确认并提交后才产生独立 Task 和任务片；旧 Task 的状态、Run 与日志保持不变。
+Reuse as a new-task draft fills an editable form but **creates no task yet**. Confirmation/submission creates independent Task/fragment records; the original Task, Runs and logs remain unchanged.
 
-只复用定义文本，不复制旧角色归属、依赖、Session、收据、记忆、检查点或验收声明；新任务按正常工作空间任务入口归属。它不是“恢复 Session”或自动重试，不能用于绕过原任务的依赖或安全授权。若工作确实依赖旧任务的交付，应通过原有组织／依赖接口显式建模，而不是使用此文本草稿替代。
+Only definition text is copied, not role ownership, dependencies, Sessions, receipts, memories, checkpoints or acceptance claims. New tasks receive normal workspace-task ownership. Draft reuse is neither session recovery nor automatic retry, and cannot bypass dependencies or authorization. Model actual dependencies explicitly through organization/dependency interfaces.
 
-API 创建的列表条目可能自身含换行。复用时未编辑的列表保留原始数组，不把一条多行条件默默拆成多条；开始编辑某个列表后，该列表按“每行一项”重新解析，表单会明确提示。
+API-created list items may contain embedded newlines. Untouched reused lists retain their original arrays instead of splitting one multiline condition into several. Once a list is edited, the form explicitly switches that list to one-item-per-line parsing.
 
-## 草稿边界
+## Draft lifetime
 
-- 每个工作空间独立保存当前未提交草稿；关窗后可重新打开，切换项目不会搬运另一个项目的草稿。
-- 用任务定义替换已有未提交草稿前会要求确认，取消则保留原草稿。
-- 草稿仅在当前页面内存中，不写入 URL、`localStorage`、`sessionStorage` 或服务端；刷新／关闭页面会丢失，退出登录会清空。需要可靠保存时应明确创建 Task，而不是依赖浏览器草稿。
-- 创建成功仅清空该工作空间已提交的草稿，不清理其他工作空间的未提交内容。
+- Each workspace retains its own current unsent draft. Closing/reopening the form preserves it; project switching does not transfer another project’s draft.
+- Replacing an existing unsent draft requires confirmation; cancellation preserves it.
+- Drafts live only in current-page memory, never URLs, browser storage or the server. Refresh/page close loses them; logout clears them. Create an actual Task when durable storage is required.
+- Successful submission clears only that workspace’s submitted draft, preserving other workspaces’ unsent content.
 
-## 验证与设计依据
+## Verification and design
 
 ```bash
 npm --prefix apps/web run build
 npm --prefix apps/web run test:browser -- tests/task-definition.spec.ts tests/task-actions.spec.ts tests/platform.spec.ts
 ```
 
-新增浏览器测试包含真实认证 HTTP → SQLite Task → 合成原生进程实际接收定义，以及草稿隔离、失败保留、安全文本显示和多行条目复用；不调用真实模型，也不代表生产部署完成。
+Browser coverage includes authenticated HTTP → SQLite Task → actual synthetic native-process consumption, draft isolation, failed-submission retention, safe text rendering and multiline reuse. It performs no real model calls and proves no production deployment.
 
-设计前参考了 [GitHub Issue Forms 的字段与预填语义](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms)。采用显式预填、编辑、提交的现有表单模式，而非新增模板服务、Task 重试状态或后台自动执行机制。复用现有平台字段，无新增依赖；回退可直接撤销本次前端变更，已创建任务无需迁移或删除。
+The design references [GitHub Issue Forms fields/prefill](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms), using existing explicit prefill/edit/submit forms rather than template services, retry states or background execution. Existing fields require no new dependency. Rollback removes the frontend change without migrating/deleting created tasks.

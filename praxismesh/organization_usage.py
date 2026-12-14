@@ -1,4 +1,4 @@
-"""从既有执行收据派生资源归属；不创建账本、不推算价格或伪造服务端模型。"""
+"""Derive resource attribution from receipts without a new ledger, inferred prices or fabricated served models."""
 from collections import defaultdict
 from contextlib import nullcontext
 from decimal import Decimal
@@ -8,7 +8,7 @@ import math
 
 _TOKEN_FIELDS = {
     'input_tokens': 'input_tokens', 'output_tokens': 'output_tokens',
-    # 保留原生已报告分量；total/thought/cache 不与其他字段相加推算另一种总量。
+    # Preserve reported components; never combine total/thought/cache into another inferred total.
     'total_tokens': 'total_tokens', 'thought_tokens': 'thought_tokens',
     'cached_read_tokens': 'cached_read_tokens', 'cached_write_tokens': 'cached_write_tokens',
     'cache_read_input_tokens': 'cache_read_input_tokens',
@@ -53,7 +53,7 @@ def _measure(row):
                usage=_tokens(receipt.get('usage')), token_scope='invocation',
                cost_usd=None, cost_scope=('session_tree' if row['runtime'] == 'claude-code' and 'cost_usd' not in receipt else 'invocation'),
                cost_kind='reported', issues=[])
-    # 不把 modelUsage 和 usage 相加：前者包含原生子调用，后者可能只有主循环。
+    # Do not add modelUsage to usage: the former includes native subcalls, the latter may cover only the main loop.
     models = receipt.get('modelUsage', receipt.get('model_usage'))
     if isinstance(models, dict) and models:
         counts = defaultdict(int)
@@ -68,7 +68,7 @@ def _measure(row):
         row['cost_usd'] = _amount(receipt['total_cost_usd'])
         row['cost_scope'] = 'session_tree'
         row['cost_kind'] = 'client_estimate'
-        # 原生崩溃收据可能将累计费用清零；不能据此断言免费。
+        # Crash receipts may reset cumulative costs; that does not establish free execution.
         if row['cost_usd'] == 0 and receipt.get('is_error') is True:
             row['cost_usd'] = None
             row['issues'].append('error_receipt_zero_cost')
@@ -91,7 +91,7 @@ def _collect(service, org_id):
         row.update(source_id='run:' + row['run_id'], source='run', internal_id=None,
                    result=json.loads(row.pop('result_json')))
         rows[row['source_id']] = _measure(row)
-    # 显式接纳的历史 Run 没有任职事实；保留未知归属，也为恢复累计收据提供基线。
+    # Adopted legacy Runs lack appointment facts; preserve unknown ownership and cumulative-resume baselines.
     for item in db.execute('''SELECT r.id AS run_id,r.runtime,r.session_id,r.result_json,r.created_at,r.task_id
             FROM runs r JOIN role_tasks rt ON rt.task_id=r.task_id JOIN roles role ON role.id=rt.role_id
             WHERE role.organization_id=? AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.run_id=r.id)
@@ -101,7 +101,7 @@ def _collect(service, org_id):
                    execution_id=None, agent_id=None, role_id=None,
                    result=json.loads(row.pop('result_json')))
         rows[row['source_id']] = _measure(row)
-    # 组织路由的 operational Run 不注册假 Agent；只消费已持久化的真实父引用。
+    # Operational routing Runs register no fake Agent; consume persisted actual parent references only.
     for item in db.execute('''SELECT d.detail_json FROM directive_records d
             JOIN directives i ON i.id=d.directive_id
             WHERE i.organization_id=? AND d.action='routing_runtime' ORDER BY d.seq''', (org_id,)):
@@ -143,7 +143,7 @@ def _collect(service, org_id):
 
 
 def _contributions(rows):
-    """恢复 Session 的累计快照取增量；未知重叠不相加。"""
+    """Use deltas for resumed cumulative snapshots; never sum unknown overlap."""
     previous_cost, previous_tokens = {}, {}
     by_run = {row['run_id']: row for row in rows if row['source'] != 'internal'}
     for row in rows:
@@ -177,7 +177,7 @@ def _contributions(rows):
                     row['issues'].append('cumulative_token_baseline_missing')
                 previous_tokens[key] = current or None
         elif row['session_id']:
-            # 主循环字段不构成整棵调用树的累计基线，后续不能与累计快照重复相加。
+            # Main-loop fields are not a whole-call-tree baseline and cannot be added again to later cumulative snapshots.
             previous_tokens[key] = None
     for row in rows:
         if row['source'] != 'internal':
@@ -190,7 +190,7 @@ def _contributions(rows):
                 row['cost_contribution_usd'] = None
                 row['token_contribution'] = None
             else:
-                # 明确的宿主收据归属声明，不从父子关系猜测实际计费覆盖。
+                # Explicit host receipt-coverage declarations, never billing coverage inferred from parenthood.
                 row['cost_contribution_usd'] = Decimal(0) if parent['cost_usd'] is not None else None
                 row['token_contribution'] = {} if parent['token_scope'] == 'session_tree' else row['token_contribution']
         elif parent is not None:
@@ -223,7 +223,7 @@ def _summary(rows):
 
 
 def organization_usage(service, org_id):
-    """只读快照，归属历史任职而非当前角色；未观测调用与真实账单仍未知。"""
+    """Read-only attribution to historical appointments, not current Roles; unobserved calls and real bills remain unknown."""
     service.get(org_id)
     with nullcontext() if service.store.connection.in_transaction else service.store.transaction():
         rows = _collect(service, org_id)

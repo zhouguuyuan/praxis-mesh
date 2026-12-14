@@ -1,4 +1,4 @@
-"""真实 ASGI 认证交接；不开放匿名 API，不读取真实凭据，不调用模型。"""
+"""Actual ASGI authentication handoff, without anonymous API, real credentials or models."""
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -42,10 +42,10 @@ def test_automatic_handoff_keeps_bearer_private_and_requires_both_parts(connecti
     headers = login(client)
     assert client.get("/api/health", headers=headers).status_code == 200
     assert client.get("/api/auth/session", headers=headers).json()["method"] == "session"
-    assert client.get("/api/health", headers=WORKBENCH).status_code == 401  # cookie 单独不能越端口重放。
+    assert client.get("/api/health", headers=WORKBENCH).status_code == 401  # Cookie alone cannot replay across ports.
     cookies = dict(client.cookies)
     client.cookies.clear()
-    assert client.get("/api/health", headers=headers).status_code == 401  # nonce 单独不能认证。
+    assert client.get("/api/health", headers=headers).status_code == 401  # Nonce alone cannot authenticate.
     client.cookies.update(cookies)
     assert client.post("/api/auth/launch", headers=headers).status_code == 403
     assert client.get("/api/health", headers=headers | {"Authorization": "Bearer wrong"}).status_code == 401
@@ -115,7 +115,7 @@ def test_cookie_protects_mutations_and_ws_without_manual_bearer(connection, tmp_
     project.mkdir()
     response = client.post("/api/workspaces", headers=headers, json={"path": str(project)})
     assert response.status_code == 201
-    # 认证成功后才进入真实领域检查；未知任务不能得到任意终端。
+    # Actual domain validation follows authentication; unknown Tasks cannot obtain arbitrary terminals.
     with client.websocket_connect(ORIGIN.replace("http:", "ws:") + "/api/tasks/missing/runs/missing/terminal", headers={"Origin": ORIGIN}) as socket:
         socket.send_json({"type": "auth", "session": headers["X-PraxisMesh-Session"], "offset": 0})
         message = socket.receive_json()

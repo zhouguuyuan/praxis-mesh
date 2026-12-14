@@ -1,4 +1,4 @@
-"""显式市场部署的权限、快照、隔离命令与实际合成 Runtime 消费。"""
+"""Explicit marketplace deployment: permissions, snapshots, isolated commands and actual synthetic Runtime consumption."""
 import io
 import json
 from pathlib import Path
@@ -24,9 +24,9 @@ def candidate(tmp_path, monkeypatch):
     package.mkdir()
     (package / "praxismesh-plugin.toml").write_text('''schema_version=1
 id="fixture"
-name="独立项目"
+name="Standalone project"
 version="0.1.0"
-description="合成部署，不调用模型"
+description="Synthetic deployment without model calls"
 requires_praxismesh=">=2.0.0a1,<3"
 permissions=["network","process.execute","workspace.read","workspace.write"]
 profiles=[]
@@ -57,7 +57,7 @@ content="providers: {}\\n"
     monkeypatch.setattr("praxismesh.plugins.manager.fetch_github", lambda *a, **kw: data.getvalue())
     registry = Registry({"schema": "agentos.plugin-index/1", "plugins": [
         {"id": "fixture", "repository": "example/fixture", "revision": REVISION,
-         "version": "0.1.0", "description": "显式选择的合成来源"}]})
+         "version": "0.1.0", "description": "Explicitly selected synthetic source"}]})
     manager = PluginManager(tmp_path / "state")
     calls = []
     def runner(command, *, cwd, log):
@@ -78,7 +78,7 @@ content="providers: {}\\n"
 
 def test_deployment_requires_explicit_grants_before_download(candidate):
     manager, registry, runner, calls, _ = candidate
-    with pytest.raises(PluginError, match="明确授予"):
+    with pytest.raises(PluginError, match="explicit"):
         deployment.deploy(manager, registry, "fixture", granted_permissions=[], runner=runner)
     assert calls == []
     assert manager.list() == []
@@ -95,7 +95,7 @@ def test_deploy_and_actual_runtime_then_disable(candidate, tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     with runtime_for("fixture", tmp_path / "state") as runtime:
-        request = RuntimeRequest("run_fixture", "合成任务", project)
+        request = RuntimeRequest("run_fixture", "Synthetic task", project)
         runtime.start(request)
         events = list(runtime.events(request.run_id))
         assert runtime.wait(request.run_id).process_exit_code == 0
@@ -110,7 +110,7 @@ def test_deploy_and_actual_runtime_then_disable(candidate, tmp_path):
     assert repeated["changed"] is False and len(calls) == 3
     assert config.read_text() == "private-user-config"
     manager.disable("fixture")
-    with pytest.raises(ValueError, match="未注册"):
+    with pytest.raises(ValueError, match="not registered"):
         runtime_for("fixture", tmp_path / "state")
     manager.uninstall("fixture")
     assert config.read_text() == "private-user-config"
@@ -133,7 +133,7 @@ def test_deploy_refuses_unknown_owned_directory(candidate):
     root.mkdir(parents=True)
     saved = root / "user-work"
     saved.write_text("retain")
-    with pytest.raises(PluginError, match="未知内容"):
+    with pytest.raises(PluginError, match="unknown content"):
         deployment.deploy(manager, registry, "fixture", granted_permissions=PERMISSIONS, runner=runner)
     assert not calls and saved.read_text() == "retain"
 
@@ -145,7 +145,7 @@ def test_adapter_rechecks_disable_at_start(candidate, tmp_path):
     project.mkdir()
     with runtime_for("fixture", tmp_path / "state") as runtime:
         manager.disable("fixture")
-        with pytest.raises(PluginError, match="停用"):
+        with pytest.raises(PluginError, match="disabled"):
             runtime.start(RuntimeRequest("no_start", "fixture", project))
     assert not (project / "argv.json").exists()
 

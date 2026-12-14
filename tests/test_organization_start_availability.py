@@ -1,4 +1,4 @@
-"""自动启动跳过不可接管的旧任务，明确指定任务仍严格拒绝。"""
+"""Automatic startup skips unsafe old work; explicit task selection still rejects strictly."""
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,11 +14,11 @@ def queue(tmp_path):
     with Platform(tmp_path / "state") as platform:
         workspace = platform.workspaces.attach(project)
         service = platform.organization
-        org = service.create("启动可用性", workspace_id=workspace.id)
-        role = service.create_role(org.id, "交付")
+        org = service.create("Startup availability", workspace_id=workspace.id)
+        role = service.create_role(org.id, "Delivery")
         agent = service.register(org.id, workspace.id, "manual")
         lease = service.acquire(agent.id, role.id)
-        old = service.create_task(role.id, workspace.id, "旧资源待核实", ("成果可核实",), priority=100)
+        old = service.create_task(role.id, workspace.id, "Old resources await verification", ("Verifiable artifacts",), priority=100)
         execution = service.claim(lease.id, lease.token, old.id)
         service.checkpoint(execution.id, lease.token, {"artifacts": ["partial.txt"]})
         child = service.internal(execution.id, lease.token, "unconfirmed-child")
@@ -30,7 +30,7 @@ def queue(tmp_path):
 def test_start_skips_unclean_task_without_discarding_progress(queue, explicit_role):
     platform, workspace, org, role, old, execution, child = queue
     service = platform.organization
-    ready = service.create_task(role.id, workspace.id, "独立就绪工作", ("成果可核实",))
+    ready = service.create_task(role.id, workspace.id, "Independent ready work", ("Verifiable artifacts",))
     options = {"human_role_id": role.id} if explicit_role else {}
     selected = platform.organization_lifecycle.start(workspace.root, "manual", org_id=org.id, **options)
     assert selected.reason == "claimed" and selected.execution.task_id == ready.id
@@ -45,9 +45,9 @@ def test_start_skips_unclean_task_without_discarding_progress(queue, explicit_ro
 def test_start_preserves_global_priority_after_skipping_an_unsafe_task(queue):
     platform, workspace, org, role, old, execution, _child = queue
     service = platform.organization
-    low = service.create_task(role.id, workspace.id, "同职责低优先级", ("成果可核实",), priority=1)
-    other = service.create_role(org.id, "另一持续职责")
-    higher = service.create_task(other.id, workspace.id, "跨职责更高优先级", ("成果可核实",), priority=50)
+    low = service.create_task(role.id, workspace.id, "Lower priority in same Role", ("Verifiable artifacts",), priority=1)
+    other = service.create_role(org.id, "Another ongoing responsibility")
+    higher = service.create_task(other.id, workspace.id, "Higher priority across Roles", ("Verifiable artifacts",), priority=50)
     selected = platform.organization_lifecycle.start(workspace.root, "manual", org_id=org.id)
     assert selected.execution.task_id == higher.id
     assert selected.appointment.role_id == other.id
@@ -75,9 +75,9 @@ def test_start_with_only_unclean_work_returns_idle_without_new_execution(queue, 
 def test_explicit_task_is_not_silently_substituted_and_keeps_no_hidden_appointment(queue, explicit_role):
     platform, workspace, org, role, old, execution, _child = queue
     service = platform.organization
-    ready = service.create_task(role.id, workspace.id, "不能冒充指定任务", ("成果可核实",))
+    ready = service.create_task(role.id, workspace.id, "Cannot impersonate specified task", ("Verifiable artifacts",))
     options = {"human_role_id": role.id} if explicit_role else {}
-    with pytest.raises(ValueError, match="清理"):
+    with pytest.raises(ValueError, match="cleanup"):
         platform.organization_lifecycle.start(workspace.root, "manual", org_id=org.id,
                                               human_task_id=old.id, **options)
     assert platform.tasks.get(ready.id).status == "ready"
@@ -104,8 +104,8 @@ def test_unknown_claim_failure_is_not_hidden_as_queue_contention(queue, monkeypa
 def test_two_startups_skip_unknown_cleanup_and_claim_distinct_tasks(queue):
     platform, workspace, org, role, old, execution, _child = queue
     platform.organization_evolution.resize(role.id, 2)
-    ready = [platform.organization.create_task(role.id, workspace.id, goal, ("成果可核实",))
-             for goal in ("独立工作一", "独立工作二")]
+    ready = [platform.organization.create_task(role.id, workspace.id, goal, ("Verifiable artifacts",))
+             for goal in ("Independent work one", "Independent work two")]
     barrier = threading.Barrier(2)
 
     def start():

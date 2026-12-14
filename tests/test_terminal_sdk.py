@@ -1,4 +1,4 @@
-"""SDK/CLI 真实 PTY 往返；合成原生程序，无模型调用。"""
+"""Actual SDK/CLI PTY roundtrip, synthetic native programs without models."""
 import base64
 import json
 import os
@@ -16,7 +16,7 @@ from praxismesh.cli import main
 from praxismesh.runtime import runtime_for
 from praxismesh.sdk import Platform
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="需要 POSIX PTY")
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Requires POSIX PTY")
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def wait_output(api, run_id, expected):
         if expected in output:
             return output
         time.sleep(0.01)
-    raise AssertionError(f"未观察到 {expected!r}")
+    raise AssertionError(f"Not observed {expected!r}")
 
 
 def test_sdk_attach_send_resize_logs_and_unknown_receipt(scope):
@@ -89,13 +89,13 @@ def test_sdk_attach_send_resize_logs_and_unknown_receipt(scope):
     run = outcomes.get(timeout=1)
     if isinstance(run, BaseException):
         raise run
-    # PTY 中看似成功的 JSON 仍只是字节；不会提升为收据。
+    # Success-shaped JSON in PTY remains bytes, never promoted to receipts.
     assert run.process_exit_code == 0 and run.status == "unknown"
     assert run.result["receipt"] == {} and run.result["terminal"] is True
     assert api.tasks.get(task.id).status != "succeeded"
     caps = api.terminal_capabilities(run_id)
     assert caps["terminal"] and not caps["active"] and not caps["send"]
-    with pytest.raises(ValueError, match="活跃终端"):
+    with pytest.raises(ValueError, match="active terminal"):
         api.run_send(run_id, "reopen forbidden")
     page = api.terminal_read(run_id, offset=0, limit=10)
     assert page["next_offset"] == 10
@@ -105,7 +105,7 @@ def test_sdk_attach_send_resize_logs_and_unknown_receipt(scope):
         data += base64.b64decode(page["data"])
     assert b'"subtype":"success"' in data
     assert "terminal.output" in {e["kind"] for e in api.events(workspace.id, task_id=task.id)}
-    # 不消费结果中任意路径；拒绝目录/文件符号链接。
+    # Ignore arbitrary result paths; reject directory/file links.
     external = executable.parent / "private.txt"
     external.write_text("private sentinel")
     log = api.store.home / "runs" / run_id / "stdout.terminal"

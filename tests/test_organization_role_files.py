@@ -1,4 +1,4 @@
-"""角色文件通过实际 SQLite 成为职责/记忆，文件不持有任务或任职状态。"""
+"""Role files become responsibilities/memory through actual SQLite; files own no tasks/appointments."""
 import os
 import sqlite3
 import tomllib
@@ -15,12 +15,12 @@ def setup(tmp_path):
     project.mkdir()
     with Platform(tmp_path / 'state') as platform:
         workspace = platform.workspaces.attach(project, kind='persistent')
-        organization = platform.organization.create('文件职责', workspace_id=workspace.id)
+        organization = platform.organization.create('File-defined responsibility', workspace_id=workspace.id)
         files = RoleFiles(platform.organization)
         directory = tmp_path / 'research'
         files.template(directory, name='Research')
-        (directory / 'instructions.md').write_text('所有研究先检查数据泄漏。\n', encoding='utf-8')
-        (directory / 'knowledge' / 'result.md').write_text('已有研究结论。\n', encoding='utf-8')
+        (directory / 'instructions.md').write_text('Check data leakage before all research.\n', encoding='utf-8')
+        (directory / 'knowledge' / 'result.md').write_text('Existing research findings.\n', encoding='utf-8')
         yield platform, workspace, organization, files, directory
 
 
@@ -31,10 +31,10 @@ def replace_manifest(directory, before, after):
 
 def test_import_context_and_restart_keep_role_without_agents(setup):
     platform, workspace, organization, files, directory = setup
-    replace_manifest(directory, 'responsibilities = []', 'responsibilities = ["持续研究", "实验验证"]')
+    replace_manifest(directory, 'responsibilities = []', 'responsibilities = ["Continuing research", "Experimental validation"]')
     result = files.apply(organization.id, directory)
     role = result['role']
-    assert role['responsibilities'] == ('持续研究', '实验验证')
+    assert role['responsibilities'] == ('Continuing research', 'Experimental validation')
     assert result['native_permissions_changed'] is False
     assert len(result['memory_ids']) == 2
     assert platform.organization.agents(organization.id) == []
@@ -45,12 +45,12 @@ def test_import_context_and_restart_keep_role_without_agents(setup):
         assert service.agents(organization.id) == []
         agent = service.register(organization.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, role['id'])
-        task = service.create_task(role['id'], workspace.id, '继承职责', ['结果已检查'])
+        task = service.create_task(role['id'], workspace.id, 'Inherited responsibility', ['Results inspected'])
         execution = service.claim(lease.id, lease.token, task.id)
         context = service.build_context(execution.id, lease.token)
-        assert [item['content'] for item in context['instructions']] == ['所有研究先检查数据泄漏。\n']
-        knowledge = service.memories(organization.id, 'role', role['id'], query='已有研究')
-        assert knowledge[0].content == '已有研究结论。\n'
+        assert [item['content'] for item in context['instructions']] == ['Check data leakage before all research.\n']
+        knowledge = service.memories(organization.id, 'role', role['id'], query='Existing research')
+        assert knowledge[0].content == 'Existing research findings.\n'
         assert knowledge[0].source == 'role-file:' + str(directory / 'knowledge' / 'result.md')
 
 
@@ -72,19 +72,19 @@ def test_explicit_update_preserves_tasks_and_unrelated_memory(setup):
     platform, workspace, organization, files, directory = setup
     first = files.apply(organization.id, directory)
     role_id = first['role']['id']
-    task = platform.organization.create_task(role_id, workspace.id, '保留工作', ['已验证'])
-    manual = platform.organization.remember(organization.id, 'role', role_id, '手工约束', 'human', kind='constraint')
-    (directory / 'instructions.md').write_text('更新后的正式指令。\n', encoding='utf-8')
+    task = platform.organization.create_task(role_id, workspace.id, 'Preserve work', ['Verified'])
+    manual = platform.organization.remember(organization.id, 'role', role_id, 'Manual constraint', 'human', kind='constraint')
+    (directory / 'instructions.md').write_text('Updated formal directive.\n', encoding='utf-8')
     (directory / 'knowledge' / 'result.md').unlink()
     result = files.apply(organization.id, directory, role_id=role_id)
     assert result['changed'] is True
     assert set(result['invalidated_memory_ids']) == set(first['memory_ids'])
     current = platform.organization.memories(organization.id, 'role', role_id)
-    assert {memory.content for memory in current} == {'更新后的正式指令。\n', '手工约束'}
+    assert {memory.content for memory in current} == {'Updated formal directive.\n', 'Manual constraint'}
     replacement = next(memory for memory in current if memory.id != manual.id)
     assert replacement.supersedes in first['memory_ids']
     assert platform.tasks.get(task.id).owner_role_id == role_id
-    assert platform.organization.memories(organization.id, 'role', role_id, query='已有研究') == []
+    assert platform.organization.memories(organization.id, 'role', role_id, query='Existing research') == []
     (directory / 'instructions.md').unlink()
     cleared = files.apply(organization.id, directory, role_id=role_id)
     assert cleared['invalidated_memory_ids'] == [replacement.id]
@@ -96,7 +96,7 @@ def test_unknown_fields_cannot_become_execution_configuration(setup, extra):
     platform, _, organization, files, directory = setup
     with (directory / 'role.toml').open('a', encoding='utf-8') as stream:
         stream.write(extra + '\n')
-    with pytest.raises(ValueError, match='原生权限'):
+    with pytest.raises(ValueError, match='native permissions'):
         files.apply(organization.id, directory)
     assert platform.organization.roles(organization.id) == []
 
@@ -115,7 +115,7 @@ def test_symlink_inputs_rejected_before_database_writes(setup, tmp_path, path):
         outside.write_text(target.read_text(encoding='utf-8'), encoding='utf-8')
         target.unlink()
     target.symlink_to(outside)
-    with pytest.raises(ValueError, match='符号链接'):
+    with pytest.raises(ValueError, match='symbolic link'):
         files.apply(organization.id, directory)
     assert platform.organization.roles(organization.id) == []
     assert platform.store.connection.execute('SELECT count(*) FROM organization_memories').fetchone()[0] == 0
@@ -126,7 +126,7 @@ def test_fifo_is_rejected_without_blocking(setup):
     target = directory / 'instructions.md'
     target.unlink()
     os.mkfifo(target)
-    with pytest.raises(ValueError, match='普通文件'):
+    with pytest.raises(ValueError, match='regular'):
         files.apply(organization.id, directory)
     assert platform.organization.roles(organization.id) == []
 
@@ -147,8 +147,8 @@ def test_active_appointment_requirements_and_capacity_cannot_be_broken(setup):
     agent = platform.organization.register(organization.id, workspace.id, 'manual')
     platform.organization.acquire(agent.id, role_id)
     replace_manifest(directory, 'requirements = []', 'requirements = ["missing-capability"]')
-    (directory / 'instructions.md').write_text('不得部分应用', encoding='utf-8')
-    with pytest.raises(ValueError, match='新能力需求'):
+    (directory / 'instructions.md').write_text('No partial application', encoding='utf-8')
+    with pytest.raises(ValueError, match='New capability requirements'):
         files.apply(organization.id, directory, role_id=role_id)
     assert platform.organization.get_role(role_id).requirements == ()
     assert {memory.id for memory in platform.organization.memories(organization.id, 'role', role_id)} == set(first['memory_ids'])
@@ -156,7 +156,7 @@ def test_active_appointment_requirements_and_capacity_cannot_be_broken(setup):
     platform.organization_evolution.resize(role_id, 2)
     another = platform.organization.register(organization.id, workspace.id, 'manual')
     platform.organization.acquire(another.id, role_id)
-    with pytest.raises(ValueError, match='缩容'):
+    with pytest.raises(ValueError, match='Shrinking'):
         files.apply(organization.id, directory, role_id=role_id)
     assert platform.organization.get_role(role_id).capacity == 2
 
@@ -164,11 +164,11 @@ def test_active_appointment_requirements_and_capacity_cannot_be_broken(setup):
 def test_cross_organization_or_archived_update_rejected(setup):
     platform, _, organization, files, directory = setup
     first = files.apply(organization.id, directory)
-    other = platform.organization.create('其他组织')
-    with pytest.raises(ValueError, match='同组织'):
+    other = platform.organization.create('Other organization')
+    with pytest.raises(ValueError, match='same organization'):
         files.apply(other.id, directory, role_id=first['role']['id'])
     platform.organization.archive_role(first['role']['id'])
-    with pytest.raises(ValueError, match='有效 Role'):
+    with pytest.raises(ValueError, match='active Role'):
         files.apply(organization.id, directory, role_id=first['role']['id'])
 
 
@@ -189,11 +189,11 @@ def test_input_budgets_rejected_before_mutation(setup, kind):
         (directory / 'instructions.md').write_text('x' * 256_001, encoding='utf-8')
     elif kind == 'knowledge_count':
         for index in range(101):
-            (directory / 'knowledge' / f'item-{index}.md').write_text('知识', encoding='utf-8')
+            (directory / 'knowledge' / f'item-{index}.md').write_text('Knowledge', encoding='utf-8')
     else:
         for index in range(5):
             (directory / 'knowledge' / f'item-{index}.md').write_text('x' * 210_000, encoding='utf-8')
-    with pytest.raises(ValueError, match='超过|最多'):
+    with pytest.raises(ValueError, match='exceed|most'):
         files.apply(organization.id, directory)
     assert platform.organization.roles(organization.id) == []
 
@@ -210,9 +210,9 @@ def test_database_failure_rolls_back_role_memories_and_fts(setup):
 
 def test_template_does_not_overwrite_user_directory_and_roundtrips_unicode(tmp_path):
     directory = tmp_path / 'role'
-    result = RoleFiles.template(directory, name='研究 "角色" 🧪')
+    result = RoleFiles.template(directory, name='Research "Role" 🧪')
     assert result['applied'] is False
-    assert tomllib.loads((directory / 'role.toml').read_text(encoding='utf-8'))['role']['name'] == '研究 "角色" 🧪'
+    assert tomllib.loads((directory / 'role.toml').read_text(encoding='utf-8'))['role']['name'] == 'Research "Role" 🧪'
     before = (directory / 'role.toml').read_bytes()
     with pytest.raises(FileExistsError):
         RoleFiles.template(directory)

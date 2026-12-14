@@ -1,4 +1,4 @@
-"""组织核心的薄 CLI 适配；不自行维护组织、任务或任职状态。"""
+"""Thin organization CLI over shared Core state, without separate organization/task/appointment storage."""
 from __future__ import annotations
 
 import json
@@ -13,36 +13,36 @@ def _json_value(path: Path):
     with path.open("rb") as stream:
         data = stream.read(_JSON_LIMIT + 1)
     if len(data) > _JSON_LIMIT:
-        raise ValueError("组织 JSON 输入超过 256 KiB；请提供必要状态，不导入完整会话")
+        raise ValueError("Organization JSON exceeds 256 KiB; provide necessary state, not complete sessions")
     return json.loads(data.decode("utf-8"))
 
 
 def _object(path: Path) -> dict:
     value = _json_value(path)
     if not isinstance(value, dict):
-        raise ValueError("组织状态与验收证据必须是 JSON 对象")
+        raise ValueError("Organization state and acceptance evidence must be JSON objects")
     return value
 
 
 def _targets(path: Path) -> list:
     value = _json_value(path)
     if not isinstance(value, list):
-        raise ValueError("多职责指令 targets 必须是 JSON 数组；不隐式转为全局指令")
-    return value  # 每个职责/任务/子条款的语义校验由统一 Router/Core 负责。
+        raise ValueError("Multi-Role directive targets must be a JSON array, never implicitly global instructions")
+    return value  # Shared Router/Core validates each Role/Task/clause’s semantics.
 
 
 def _lease(parser):
     parser.add_argument("appointment_id")
-    parser.add_argument("token", type=int, help="当前 Appointment 返回的任职代次")
+    parser.add_argument("token", type=int, help="Appointment generation returned by the current Appointment")
 
 
 def _execution(parser):
     parser.add_argument("execution_id")
-    parser.add_argument("token", type=int, help="当前 Execution 的任职代次")
+    parser.add_argument("token", type=int, help="Appointment generation of the current Execution")
 
 
 def configure(commands):
-    root = commands.add_parser("organization", aliases=["org"], help="持久组织、角色与动态任职；不自动调用模型")
+    root = commands.add_parser("organization", aliases=["org"], help="Persistent organizations, Roles and dynamic appointments without automatic model calls")
     actions = root.add_subparsers(dest="org_action", required=True)
     create = actions.add_parser("create")
     create.add_argument("name")
@@ -52,26 +52,26 @@ def configure(commands):
     listing.add_argument("--workspace-id")
     show = actions.add_parser("show")
     show.add_argument("id")
-    link = actions.add_parser("link", help="增加组织工作环境关联；不复制项目源文件")
+    link = actions.add_parser("link", help="Link an organization work environment without copying source")
     link.add_argument("organization_id")
     link.add_argument("workspace_id")
-    definition = actions.add_parser("definition", help="显式导入组织目录声明，不自动运行或变更原生权限").add_subparsers(dest="org_operation", required=True)
+    definition = actions.add_parser("definition", help="Explicitly import organization declarations without automatic execution or native permission changes").add_subparsers(dest="org_operation", required=True)
     template = definition.add_parser("template")
     template.add_argument("directory", type=Path)
     template.add_argument("--name", default="Organization")
     template.add_argument("--kind", choices=["temporary", "persistent"], default="persistent")
     importing = definition.add_parser("import")
     importing.add_argument("directory", type=Path)
-    importing.add_argument("--organization-id", help="显式更新既有组织；省略时使用此目录已记录的唯一组织")
-    importing.add_argument("--workspace-id", help="显式关联现有 Workspace，不从文件导入项目路径")
+    importing.add_argument("--organization-id", help="Explicitly update an organization; omission uses the directory’s sole recorded organization")
+    importing.add_argument("--workspace-id", help="Explicitly link an existing Workspace without importing project paths from files")
     role = actions.add_parser("role").add_subparsers(dest="org_operation", required=True)
     role_list = role.add_parser("list")
     role_list.add_argument("organization_id")
     role_show = role.add_parser("show")
     role_show.add_argument("id")
-    archive = role.add_parser("archive", help="归档职责前必须处理未完成任务、有效指令和知识")
+    archive = role.add_parser("archive", help="Resolve unfinished tasks, effective directives and knowledge before archiving a Role")
     archive.add_argument("role_id")
-    configure_role = role.add_parser("configure", help="更新完整职责/权限/范围/服务定义，不把角色退化为 Prompt")
+    configure_role = role.add_parser("configure", help="Update complete responsibilities/authority/scope/interfaces rather than reducing a Role to a Prompt")
     configure_role.add_argument("role_id")
     configure_role.add_argument("--definition", type=Path, required=True)
     create_role = role.add_parser("create")
@@ -80,25 +80,25 @@ def configure(commands):
     create_role.add_argument("--purpose", default="")
     create_role.add_argument("--requirement", action="append", default=[])
     create_role.add_argument("--capacity", type=int, default=1)
-    role_template = role.add_parser("template", help="在新目录生成可编辑角色文件，不登记或执行")
+    role_template = role.add_parser("template", help="Generate editable Role files in a new directory without registration or execution")
     role_template.add_argument("directory", type=Path)
     role_template.add_argument("--name", default="Generalist")
-    role_import = role.add_parser("import", help="显式事务导入角色定义、指令和知识，不更改原生权限")
+    role_import = role.add_parser("import", help="Atomically import Role definitions/instructions/knowledge without native permission changes")
     role_import.add_argument("organization_id")
     role_import.add_argument("directory", type=Path)
-    role_import.add_argument("--role-id", help="更新现有职责必须明确指定；不会按同名覆盖")
+    role_import.add_argument("--role-id", help="Updating an existing Role requires explicit selection; matching names never authorize overwrite")
     agent = actions.add_parser("agent").add_subparsers(dest="org_operation", required=True)
     agent_list = agent.add_parser("list")
     agent_list.add_argument("organization_id")
     agent_show = agent.add_parser("show")
     agent_show.add_argument("id")
-    register = agent.add_parser("register", help="显式登记顶层 Agent，不自动把 Subagent 注册为成员")
+    register = agent.add_parser("register", help="Explicitly register a top-level Agent; Subagents are not automatically members")
     register.add_argument("organization_id")
     register.add_argument("workspace_id")
     register.add_argument("runtime")
     register.add_argument("--model")
     register.add_argument("--capability", action="append", default=[])
-    replace = agent.add_parser("replace-model", help="保留 Agent 身份与角色归属，不隐式消费升级模型")
+    replace = agent.add_parser("replace-model", help="Preserve Agent identity/Role ownership without implicit model upgrades")
     replace.add_argument("agent_id")
     replace.add_argument("model")
     replace.add_argument("--runtime")
@@ -119,11 +119,11 @@ def configure(commands):
         _lease(item)
         if action == "renew":
             item.add_argument("--ttl", type=float, default=60)
-    revoke = appointment.add_parser("revoke", help="撤销受控组织写入权限；不假称原生进程已清理")
+    revoke = appointment.add_parser("revoke", help="Revoke controlled organization writes without claiming native process cleanup")
     revoke.add_argument("appointment_id")
-    actions.add_parser("reap", help="处理已过期租约；不盲重试外部副作用")
+    actions.add_parser("reap", help="Handle expired leases without blindly retrying external effects")
     task = actions.add_parser("task").add_subparsers(dest="org_operation", required=True)
-    create_task = task.add_parser("create", help="任务持久归属 Role；未任职也可创建")
+    create_task = task.add_parser("create", help="Tasks durably belong to Roles and may be created without an appointee")
     create_task.add_argument("role_id")
     create_task.add_argument("workspace_id")
     create_task.add_argument("goal")
@@ -137,13 +137,13 @@ def configure(commands):
         item = task.add_parser(action)
         item.add_argument("task_id")
         item.add_argument("--reason", required=True)
-    reassign = task.add_parser("reassign", help="原执行已停止并清理后，显式调整未完成任务归属")
+    reassign = task.add_parser("reassign", help="Explicitly reassign unfinished work after confirming prior execution stopped and cleaned up")
     reassign.add_argument("task_id")
     reassign.add_argument("role_id")
-    adopt = task.add_parser("adopt", help="显式接纳未归属的旧平台任务，保留原任务与运行历史")
+    adopt = task.add_parser("adopt", help="Explicitly adopt unowned legacy Tasks while preserving task/run history")
     adopt.add_argument("task_id")
     adopt.add_argument("role_id")
-    claim = task.add_parser("claim", help="原子认领；保留原任务目标和已有成果")
+    claim = task.add_parser("claim", help="Claim atomically while preserving the original goal and deliverables")
     _lease(claim)
     claim.add_argument("--task-id")
     execution = actions.add_parser("execution").add_subparsers(dest="org_operation", required=True)
@@ -152,52 +152,52 @@ def configure(commands):
     execution_list = execution.add_parser("list")
     execution_list.add_argument("--task-id")
     execution_list.add_argument("--agent-id")
-    cleanup = execution.add_parser("confirm-cleanup", help="宿主核实原执行者已停止后提交证据，不以旧 PID 猜测")
+    cleanup = execution.add_parser("confirm-cleanup", help="Submit host-verified evidence that the prior executor stopped, never guesses from old PIDs")
     cleanup.add_argument("execution_id")
     cleanup.add_argument("--owner-stopped", action="store_true", required=True)
     cleanup.add_argument("--evidence", type=Path, required=True)
-    write_file = execution.add_parser("write-file", help="按任职代次和期望内容/版本执行受控文件写入")
+    write_file = execution.add_parser("write-file", help="Controlled file writes using appointment generation and expected contents/version")
     _execution(write_file)
-    write_file.add_argument("--data", type=Path, required=True, help="包含 path/content，可选 expected_content/expected_version 的 JSON 对象")
-    request = execution.add_parser("request", help="向其他职责显式请求协作；不共享来源私有上下文")
+    write_file.add_argument("--data", type=Path, required=True, help="JSON object containing path/content and optional expected_content/expected_version")
+    request = execution.add_parser("request", help="Explicitly request another Role’s collaboration without private source context")
     _execution(request)
     request.add_argument("--target-role-id", required=True)
     request.add_argument("--request-id", required=True)
     request.add_argument("--content", required=True)
     request.add_argument("--mode", choices=["assistance", "collaboration"], default="assistance")
-    request_result = execution.add_parser("request-result", help="读取本来源任务准确关联的真实专业回复")
+    request_result = execution.add_parser("request-result", help="Read actual specialist replies linked to this source Task")
     _execution(request_result)
     request_result.add_argument("--request-id", required=True)
-    run = execution.add_parser("run", help="显式启动登记 Agent 的 Runtime，可能消耗额度；保留原生审批")
+    run = execution.add_parser("run", help="Explicitly start the registered Agent’s Runtime; may spend quota and preserves native approvals")
     _execution(run)
     run.add_argument("--timeout", type=float)
     run.add_argument("--session-id")
     run.add_argument("--access", choices=["read-only", "read-write"], default="read-write")
     run.add_argument("--terminal", action="store_true")
-    context = execution.add_parser("context", help="确定性加载有效组织/角色指令与任务约束")
+    context = execution.add_parser("context", help="Deterministically load effective Organization/Role instructions and Task constraints")
     _execution(context)
     checkpoint = execution.add_parser("checkpoint")
     _execution(checkpoint)
     checkpoint.add_argument("--data", type=Path, required=True)
-    finish = execution.add_parser("finish", help="结束执行；Done 仍须实际目标验收证据")
+    finish = execution.add_parser("finish", help="Finish execution; Done still requires actual goal-acceptance evidence")
     _execution(finish)
     finish.add_argument("status", choices=["done", "failed", "blocked", "interrupted", "cancelled"])
     finish.add_argument("--evidence", type=Path)
-    internal = execution.add_parser("internal", help="记录父 Execution 的内部执行者，不创建组织成员")
+    internal = execution.add_parser("internal", help="Record an internal executor under its parent Execution without creating an organization member")
     _execution(internal)
     internal.add_argument("native_id")
     internal.add_argument("--kind", choices=["subagent", "teammate", "process"], default="subagent")
     effect = actions.add_parser("effect").add_subparsers(dest="org_operation", required=True)
-    prepare = effect.add_parser("prepare", help="记录不可逆操作意图；unknown 不允许重复执行")
+    prepare = effect.add_parser("prepare", help="Record irreversible-effect intent; unknown outcomes forbid repeat execution")
     _execution(prepare)
     prepare.add_argument("operation_key")
     prepare.add_argument("description")
-    resolve = effect.add_parser("resolve", help="只有已查询外部真实状态后才提交结果与证据")
+    resolve = effect.add_parser("resolve", help="Submit results/evidence only after checking actual external state")
     _execution(resolve)
     resolve.add_argument("operation_key")
     resolve.add_argument("status", choices=["applied", "not_applied"])
     resolve.add_argument("--evidence", type=Path, required=True)
-    snapshot = actions.add_parser("snapshot", help="同时查看 Agent 实体、Role 职责与当前任职，不混淆 Runtime")
+    snapshot = actions.add_parser("snapshot", help="Show Agent identity, Role responsibility and current appointment separately from Runtime")
     snapshot.add_argument("organization_id")
     queue = task.add_parser("list")
     queue.add_argument("role_id")
@@ -214,7 +214,7 @@ def configure(commands):
     send.add_argument("--reply-to")
     inbox = message.add_parser("inbox")
     inbox.add_argument("role_id")
-    inbox.add_argument("--slice-id", help="仅请求指定任务片内消息，不广播其他片内容")
+    inbox.add_argument("--slice-id", help="Request messages only within the selected slice, without broadcasting other slices")
     memory = actions.add_parser("memory").add_subparsers(dest="org_operation", required=True)
     for action in ("write", "search"):
         item = memory.add_parser(action)
@@ -225,46 +225,46 @@ def configure(commands):
             item.add_argument("content")
             item.add_argument("--source", required=True)
             item.add_argument("--kind", choices=["knowledge", "instruction", "constraint"], default="knowledge")
-            item.add_argument("--supersedes", help="替代同一作用域内已有记忆，保留来源与失效历史")
+            item.add_argument("--supersedes", help="Replace memory within the same scope while retaining provenance/invalidation history")
         else:
             item.add_argument("query", nargs="?", default="")
     invalidate = memory.add_parser("invalidate")
     invalidate.add_argument("id")
-    override = actions.add_parser("override", help="撤销旧人类指令，可明确关联替代指令；不覆盖原话")
+    override = actions.add_parser("override", help="Revoke an old human Directive with optional explicit replacement, never overwrite original text")
     override.add_argument("id")
     override.add_argument("--replacement-id")
-    finish_internal = execution.add_parser("finish-internal", help="保存内部执行者的真实收据，不从进程结束推测任务成功")
+    finish_internal = execution.add_parser("finish-internal", help="Save actual internal-executor receipts without inferring task success from process exit")
     finish_internal.add_argument("id")
     finish_internal.add_argument("token", type=int)
     finish_internal.add_argument("--result", type=Path, required=True)
-    intake = actions.add_parser("intake", help="保存人类原话并按职责路由；歧义保持待定，不静默丢弃")
+    intake = actions.add_parser("intake", help="Persist original human input and route by responsibility; ambiguity stays unresolved rather than discarded")
     intake.add_argument("organization_id")
     intake.add_argument("content")
-    intake.add_argument("--request-id", required=True, help="调用方稳定 ID，用于重复投递去重")
+    intake.add_argument("--request-id", required=True, help="Stable caller ID for deduplicating repeated delivery")
     intake.add_argument("--source", default="human")
     intake.add_argument("--intent", choices=["question", "task", "directive", "discussion"])
     intake.add_argument("--role-id")
     intake.add_argument("--workspace-id")
     intake.add_argument("--task-id")
-    intake.add_argument("--targets", type=Path, help="多职责 Directive 子条款 JSON 数组文件；不与 --role-id/--task-id 混用")
-    intake.add_argument("--received-by", help="接收原话的顶层 Agent；目标职责仍按实际意义确定")
-    intake.add_argument("--execute", action="store_true", help="显式允许一次原生只读语义解析，可能消费额度；默认不调用模型")
-    intake.add_argument("--runtime", help="语义解析明确选择的已安装 Runtime；不自动选择或降级")
+    intake.add_argument("--targets", type=Path, help="JSON array file of multi-Role Directive clauses; cannot combine with --role-id/--task-id")
+    intake.add_argument("--received-by", help="Top-level Agent that received the original input; target responsibility follows actual meaning")
+    intake.add_argument("--execute", action="store_true", help="Explicitly allow one native read-only semantic resolution; may spend quota, default makes no model call")
+    intake.add_argument("--runtime", help="Explicitly selected installed semantic Runtime without automatic selection/downgrade")
     intake.add_argument("--model")
     intake.add_argument("--timeout", type=float, default=120)
-    mcp = actions.add_parser("mcp", help="固定 Workspace/Role 的组织 MCP，默认只读；不会开放身份登记与角色领工")
+    mcp = actions.add_parser("mcp", help="Fixed Workspace/Role organization MCP, read-only by default; no identity registration or Role acquisition")
     mcp.add_argument("--workspace-id", required=True)
     mcp.add_argument("--role-id", required=True)
     mcp.add_argument("--execution-id")
     mcp.add_argument("--token", type=int)
     mcp.add_argument("--enable-execution", action="store_true")
-    mcp.add_argument("--runtime-options", type=Path, help="宿主明确提供的原生适配器选项，不开放模型工具覆写身份或权限")
+    mcp.add_argument("--runtime-options", type=Path, help="Explicit host-provided adapter options; model tools cannot override identity/permissions")
     mcp.add_argument("--access", choices=["read-only", "read-write"], default="read-write")
-    mcp.add_argument("--session-id", help="宿主核实后明确指定的本任务已登记原生 Session")
+    mcp.add_argument("--session-id", help="This Task’s registered native Session explicitly selected after host verification")
     lifecycle = actions.add_parser("lifecycle").add_subparsers(dest="org_operation", required=True)
     for action in ("start", "work"):
-        item = lifecycle.add_parser(action, help=("识别组织、认领并显式执行一次工作；无任务不调用模型"
-                                                  if action == "work" else "识别工作空间与组织、匹配职责并认领；不自动执行模型"))
+        item = lifecycle.add_parser(action, help=("Identify organization, claim and explicitly execute one task; no work means no model call"
+                                                  if action == "work" else "Identify Workspace/Organization, match Role and claim without automatic model execution"))
         item.add_argument("cwd")
         item.add_argument("runtime")
         item.add_argument("--organization-id")
@@ -273,16 +273,16 @@ def configure(commands):
         item.add_argument("--model")
         item.add_argument("--capability", action="append", default=[])
         if action == "work":
-            item.add_argument("--execute", action="store_true", help="明确允许所选原生 Runtime 执行，可能消费模型额度")
+            item.add_argument("--execute", action="store_true", help="Explicitly permit the selected native Runtime to execute; may consume model quota")
             item.add_argument("--timeout", type=float)
-            item.add_argument("--session-id", help="已核实属于所选 Task/Runtime 的原生 Session；不自动恢复")
+            item.add_argument("--session-id", help="Native Session verified against selected Task/Runtime; no automatic resume")
             item.add_argument("--access", choices=["read-only", "read-write"], default="read-write")
     for action in ("stop", "recover"):
         item = lifecycle.add_parser(action)
         item.add_argument("agent_id")
-    lifecycle.add_parser("tick", help="按真实租约维护失联状态；不以轮询伪造存活心跳")
+    lifecycle.add_parser("tick", help="Maintain disconnection state from actual leases, not polling as a fabricated heartbeat")
     evolution = actions.add_parser("evolution").add_subparsers(dest="org_operation", required=True)
-    inventory = evolution.add_parser("inventory", help="派生角色迁移清单，不要求人工复制记录")
+    inventory = evolution.add_parser("inventory", help="Derive a Role-migration inventory without manual record copying")
     inventory.add_argument("role_id")
     resize = evolution.add_parser("resize")
     resize.add_argument("role_id")
@@ -293,7 +293,7 @@ def configure(commands):
     merge.add_argument("--purpose", default="")
     split = evolution.add_parser("split")
     split.add_argument("role_id")
-    split.add_argument("--plan", type=Path, required=True, help="含 parts 和 assignments 的 JSON 对象，ID 可由 inventory 派生")
+    split.add_argument("--plan", type=Path, required=True, help="JSON object with parts/assignments; IDs may come from inventory")
     transfer = evolution.add_parser("transfer")
     transfer.add_argument("source_role_id")
     transfer.add_argument("target_role_id")
@@ -301,11 +301,11 @@ def configure(commands):
         item = evolution.add_parser(action)
         item.add_argument("organization_id")
     for action in ("propose", "apply"):
-        item = evolution.add_parser(action, help="依据项目认知提出职责建议；应用必须明确确认，不按目录机械建角色")
+        item = evolution.add_parser(action, help="Propose responsibilities from project understanding; applying requires confirmation, never one Role per directory")
         item.add_argument("organization_id")
         item.add_argument("workspace_id")
         if action == "apply":
-            item.add_argument("--plan", type=Path, required=True, help="propose 返回且已核实的 proposals JSON envelope")
+            item.add_argument("--plan", type=Path, required=True, help="Verified proposals JSON envelope returned by propose")
             item.add_argument("--confirm", action="store_true")
 
 
@@ -328,7 +328,7 @@ def dispatch(args, platform):
         if operation == "apply":
             plan = _object(args.plan)
             if not isinstance(plan.get("proposals"), list):
-                raise ValueError("职责建议输入必须包含 propose 生成的 proposals 数组")
+                raise ValueError("Role proposal input must contain the proposals array generated by propose")
             return evolution.apply_role_proposals(args.organization_id, args.workspace_id,
                                                   plan["proposals"], confirmed=args.confirm)
         if operation == "inventory":
@@ -340,7 +340,7 @@ def dispatch(args, platform):
         if operation == "split":
             plan = _object(args.plan)
             if set(plan) != {"parts", "assignments"} or not isinstance(plan["parts"], list) or not isinstance(plan["assignments"], dict):
-                raise ValueError("角色拆分计划必须只包含 parts 数组与 assignments 对象")
+                raise ValueError("Role split plan must contain only a parts array and assignments object")
             return evolution.split(args.role_id, plan["parts"], plan["assignments"])
         if operation == "transfer":
             return evolution.transfer(args.source_role_id, args.target_role_id)
@@ -351,9 +351,9 @@ def dispatch(args, platform):
         if operation in {"start", "work"}:
             if operation == "work":
                 if not args.execute:
-                    raise PermissionError("lifecycle work 需要明确 --execute；可先用 lifecycle start 仅匹配职责")
+                    raise PermissionError("lifecycle work requires explicit --execute; lifecycle start may preview Role matching first")
                 if args.timeout is not None and (not math.isfinite(args.timeout) or args.timeout <= 0):
-                    raise ValueError("timeout 必须为有限正数")
+                    raise ValueError("timeout must be finite and positive")
             selection = lifecycle.start(args.cwd, args.runtime, org_id=args.organization_id,
                                         human_task_id=args.task_id, model=args.model, capabilities=args.capability,
                                         human_role_id=args.role_id)
@@ -363,7 +363,7 @@ def dispatch(args, platform):
                 run = lifecycle.work_once(selection, execute=True, timeout=args.timeout,
                                           session_id=args.session_id, access=args.access)
             except BaseException:
-                # 未返回身份的异常不能留下无人可继续控制的任职；已有成果和未知清理事实仍保留。
+                # Exceptions returning no identity must not orphan an appointment; preserve deliverables and unknown cleanup facts.
                 lifecycle.stop(selection.agent.id)
                 raise
             execution = service.get_execution(selection.execution.id) if selection.execution else None
@@ -397,12 +397,12 @@ def dispatch(args, platform):
         resolver = None
         if args.execute:
             if args.runtime is None or args.workspace_id is None:
-                raise ValueError("语义解析 --execute 必须明确提供 --runtime 和 --workspace-id")
+                raise ValueError("Semantic --execute requires explicit --runtime and --workspace-id")
             from .organization_routing import RuntimeResolver
             resolver = RuntimeResolver(platform, args.workspace_id, args.runtime, execute=True,
                                        model=args.model, timeout=args.timeout)
         elif args.runtime is not None or args.model is not None:
-            raise ValueError("指定语义 Runtime/Model 必须明确 --execute；默认不消费模型额度")
+            raise ValueError("Semantic Runtime/Model selection requires explicit --execute; default spends no model quota")
         result = platform.organization_router(resolver=resolver).receive(args.organization_id, args.content,
                     request_id=args.request_id, source=args.source, intent=args.intent,
                     role_id=args.role_id, workspace_id=args.workspace_id,
@@ -433,7 +433,7 @@ def dispatch(args, platform):
             definition = _object(args.definition)
             fields = {"responsibilities", "authority", "scope", "interfaces"}
             if set(definition) != fields or any(not isinstance(value, list) for value in definition.values()):
-                raise ValueError("角色定义必须完整提供 responsibilities/authority/scope/interfaces 四个文本数组")
+                raise ValueError("Role definitions require all four responsibilities/authority/scope/interfaces text arrays")
             return service.configure_role(args.role_id, **definition)
         if operation == "create":
             return service.create_role(args.organization_id, args.name, purpose=args.purpose,
@@ -500,7 +500,7 @@ def dispatch(args, platform):
         if operation == "write-file":
             data = _object(args.data)
             if not {"path", "content"} <= set(data) or set(data) - {"path", "content", "expected_content", "expected_version"}:
-                raise ValueError("文件写入输入须有 path/content，仅可额外提供 expected_content/expected_version")
+                raise ValueError("File-write input requires path/content with only optional expected_content/expected_version")
             return service.write_file(args.execution_id, args.token, **data)
         if operation == "run":
             return platform.run_execution(args.execution_id, args.token, timeout=args.timeout,
@@ -522,4 +522,4 @@ def dispatch(args, platform):
             return service.prepare_effect(args.execution_id, args.token, args.operation_key, args.description)
         return service.resolve_effect(args.execution_id, args.token, args.operation_key, args.status,
                                       _object(args.evidence))
-    raise ValueError("未知组织操作")
+    raise ValueError("Unknown organization operation")

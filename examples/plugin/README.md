@@ -1,5 +1,5 @@
-# 声明式上下文插件示例
+# Declarative context example
 
-此插件将调用方显式提供的 `workspace_name`、`task_goal` 格式化为带来源的上下文数据；不会读取文件、调用模型或执行工程命令。
+This plugin formats explicitly supplied `workspace_name` and `task_goal` into attributed context data. It reads no files, calls no models and executes no project commands.
 
-安装与运行示例见 [插件使用文档](../../docs/PLUGINS.md#离线运行示例)。本目录是本地示例，不代表已经发布到官方 GitHub 插件索引。
+See the [offline installation and invocation example](../../docs/PLUGINS.md#offline-example). This is a local example, not a claimed publication in an official GitHub plugin index.

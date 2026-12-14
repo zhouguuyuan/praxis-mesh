@@ -76,5 +76,5 @@ def test_invalid_scientific_values_rejected(kwargs):
 
 
 def test_duplicate_receipt_is_not_double_counted():
-    with pytest.raises(ValueError, match="重复收据"):
+    with pytest.raises(ValueError, match="Duplicate receipt"):
         result([receipt(), receipt()])

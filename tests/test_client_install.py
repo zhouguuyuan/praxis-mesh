@@ -1,4 +1,4 @@
-"""仅临时客户端根；真实配置写入和 Hook stdin，不修改用户安装或调用模型。"""
+"""Temporary client roots only; real config writes and Hook stdin without changing user installs or calling models."""
 import json
 import shlex
 import subprocess
@@ -51,11 +51,14 @@ def test_install_upgrade_and_uninstall_preserve_unknown_configuration(tmp_path):
     assert backup.read_bytes() == before and backup.stat().st_mode & 0o777 == 0o600
     installed = settings.read_bytes()
     skill, _, receipt = layout(tmp_path)
-    assert "{{command}}" not in skill.read_text() and receipt.is_file()
+    text = skill.read_text()
+    assert "{{command}}" not in text and receipt.is_file()
+    assert "# PraxisMesh integration" in text
+    assert not any(0x3400 <= ord(char) <= 0x9FFF for char in text)
     assert call(tmp_path, apply=True)["status"] == "unchanged"
     assert settings.read_bytes() == installed
     value = json.loads(installed)
-    # 同组加入用户自有 Hook，卸载也不能整组删掉。
+    # Keep user-added Hooks in the same group when uninstalling the owned Hook.
     extra = {"type": "command", "command": "later-user-hook"}
     value["hooks"]["SessionStart"][-1]["hooks"].append(extra)
     value["env"]["LATER"] = "preserve"
@@ -204,8 +207,8 @@ def test_final_write_rechecks_external_drift(tmp_path, monkeypatch):
             changed = True
             path.write_text('{"env":{"USER":"new"}}')
     monkeypatch.setattr(integration.os, "fsync", concurrent_write)
-    # 直接触发最终替换边界，不伪造任意全文件系统事务。
-    with pytest.raises(ValueError, match="漂移"):
+    # Exercise the final replacement boundary without claiming an arbitrary filesystem transaction.
+    with pytest.raises(ValueError, match="changed"):
         integration._replace(path, path.read_bytes(), b"{}")
     assert json.loads(path.read_text()) == {"env": {"USER": "new"}}
 
@@ -223,7 +226,7 @@ def test_real_cli_hook_uses_exact_instance_and_quoted_paths(tmp_path):
     assert args[4:6] == ["--data-home", str(state)]
     workspace = tmp_path / "real-project"
     workspace.mkdir()
-    # 使用实际包模块入口，-I 与正式安装相同；源码测试通过受控 sys.path 引导。
+    # Use the real package entry point with installed-style -I and controlled source sys.path bootstrapping.
     root = str(Path(__file__).resolve().parents[1])
     script = "import sys;sys.path.insert(0,sys.argv.pop(1));from praxismesh.cli import main;raise SystemExit(main())"
     actual = [args[0], "-I", "-c", script, root, *args[4:]]
@@ -260,10 +263,10 @@ def test_resource_upgrade_and_uninstall_preserve_platform_data(tmp_path, monkeyp
     resource = tmp_path / "resources"
     (resource / "_client").mkdir(parents=True)
     template = integration.files("praxismesh").joinpath("_client/SKILL.md").read_text()
-    (resource / "_client/SKILL.md").write_text(template + "\n升级后的技能说明。\n")
+    (resource / "_client/SKILL.md").write_text(template + "\nUpdated skill documentation.\n")
     monkeypatch.setattr(integration, "files", lambda _: resource)
     assert call(tmp_path, apply=True)["status"] == "installed"
-    assert "升级后的技能说明" in layout(tmp_path)[0].read_text()
+    assert "Updated skill documentation" in layout(tmp_path)[0].read_text()
     assert call(tmp_path, apply=True)["status"] == "unchanged"
     state = tmp_path / "state"
     state.mkdir()
@@ -323,7 +326,7 @@ def test_non_git_project_is_protected_when_git_is_initialized_later(tmp_path):
     git(tmp_path, "init", "-q")
     candidates = git(tmp_path, "status", "--porcelain", "--untracked-files=all")
     assert "praxismesh/SKILL.md" not in candidates and ".praxismesh-integration" not in candidates
-    # 可共享的最小忽略规则没有实例绝对路径或凭据。
+    # Shareable minimal ignore rules contain no instance absolute paths or credentials.
     ignore = (tmp_path / ".claude/.gitignore").read_text()
     assert str(tmp_path) not in ignore and "settings.local.json" in ignore
     assert call(tmp_path, scope="project", apply=True)["status"] == "unchanged"

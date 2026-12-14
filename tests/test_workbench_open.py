@@ -1,4 +1,4 @@
-"""本机打开器的真实 HTTP 与私有文件测试；不打开个人浏览器。"""
+"""Actual HTTP/private-file local opener tests, without opening personal browsers."""
 import json
 import threading
 from contextlib import contextmanager
@@ -58,13 +58,13 @@ def test_open_reads_same_instance_descriptor_and_never_exposes_bearer(tmp_path, 
 @pytest.mark.parametrize("url", ["https://attacker.invalid", "http://127.0.0.1@attacker.invalid", "http://user@localhost:8766",
                                   "http://localhost:8766/path", "http://localhost:8766?token=x", "file:///tmp/foo"])
 def test_nonlocal_or_credential_urls_refused_before_reading_secret(url, tmp_path):
-    with pytest.raises(ValueError, match="本机"):
+    with pytest.raises(ValueError, match="local"):
         open_workbench(tmp_path, url=url, token_file=tmp_path / "missing")
     assert list(tmp_path.iterdir()) == []
 
 
 def test_missing_token_is_not_created(tmp_path):
-    with pytest.raises(ValueError, match="私有认证文件"):
+    with pytest.raises(ValueError, match="authentication file not found"):
         open_workbench(tmp_path, url="http://127.0.0.1:8766")
     assert not (tmp_path / "api-token").exists()
 
@@ -73,7 +73,7 @@ def test_redirect_cannot_forward_private_bearer(tmp_path):
     path = tmp_path / "token"
     load_or_create_token(path)
     with endpoint(code=302, location="http://127.0.0.1:9/stolen") as (url, calls):
-        with pytest.raises(ValueError, match="拒绝重定向"):
+        with pytest.raises(ValueError, match="rejects redirects"):
             open_workbench(tmp_path, url=url, token_file=path)
         assert len(calls) == 1
 
@@ -83,7 +83,7 @@ def test_invalid_handoff_response_never_opens_browser(tmp_path, path):
     token = tmp_path / "token"
     load_or_create_token(token)
     opened = []
-    with endpoint(body={"path": path}) as (url, _), pytest.raises(ValueError, match="单次本机登录"):
+    with endpoint(body={"path": path}) as (url, _), pytest.raises(ValueError, match="one-time local login"):
         open_workbench(tmp_path, url=url, token_file=token, browser=lambda value, **kw: opened.append(value))
     assert not opened
 

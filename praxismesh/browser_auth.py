@@ -1,4 +1,4 @@
-"""本机 CLI 单次票据交接；浏览器只拿短会话，不拿长期 Bearer。"""
+"""One-time local CLI ticket handoff; browsers receive short sessions, never long-lived Bearer credentials."""
 from __future__ import annotations
 
 import hashlib
@@ -75,12 +75,12 @@ class BrowserSessions:
         @app.post("/api/auth/launch")
         def launch(request: Request):
             if request.state.auth_kind != "bearer":
-                raise HTTPException(403, "请通过本机启动器打开；浏览器会话不能签发新的登录票据")
+                raise HTTPException(403, "Open through the local launcher; browser sessions cannot issue new login tickets")
             now = self.clock()
             with self.lock:
                 self.pending = {k: v for k, v in self.pending.items() if v[0] > now}
                 if len(self.pending) >= 64:
-                    raise HTTPException(429, "待使用登录票据过多，请稍后重新打开工作台")
+                    raise HTTPException(429, "Too many pending login tickets; reopen the workbench later")
                 ticket = secrets.token_urlsafe(32)
                 self.pending[ticket] = (now + TICKET_SECONDS, self.origin(request))
             return {"path": "/#praxismesh-login=" + quote(ticket, safe=""), "expires_in": TICKET_SECONDS}
@@ -89,11 +89,11 @@ class BrowserSessions:
         def exchange(request: Request, body: ExchangeInput):
             if (not self.same_origin(request, required=True)
                     or request.headers.get(WORKBENCH_HEADER) != "1"):
-                raise HTTPException(403, "登录交接只接受工作台同源请求")
+                raise HTTPException(403, "Login handoff accepts same-origin workbench requests only")
             with self.lock:
                 entry = self.pending.pop(body.ticket, None)
             if entry is None or entry[0] <= self.clock() or entry[1] != self.origin(request):
-                raise HTTPException(401, "本机登录链接已失效或已使用，请重新通过 praxismesh open 打开")
+                raise HTTPException(401, "Local login link expired or used; reopen with praxismesh open")
             session = secrets.token_urlsafe(32)
             expiry = str(int(self.clock()) + SESSION_SECONDS)
             cookie = expiry + "." + self.digest("cookie:" + expiry, self.origin(request), session)

@@ -12,7 +12,7 @@ async function waitForWorkspaces(page: Page) {
   expect(response.status()).toBe(200);
 }
 
-test('本机启动器链接兑换为 HttpOnly 会话并支持退出与单次 ticket', async ({browser, request, baseURL}) => {
+test('the local launcher link is exchanged for an HttpOnly session, supporting sign-out and single ticket', async ({browser, request, baseURL}) => {
   const launchResponse = await request.post('/api/auth/launch', {
     headers: {
       ...WORKBENCH_HEADER,
@@ -36,7 +36,7 @@ test('本机启动器链接兑换为 HttpOnly 会话并支持退出与单次 tic
     await firstBusinessRequest;
     expect(new URL(page.url()).hash).toBe('');
     expect(page.url()).not.toContain(ticket!);
-    await expect(page.getByText('本机平台已连接', {exact: true})).toBeVisible();
+    await expect(page.getByText('Local platform connected', {exact: true})).toBeVisible();
 
     const stored = await page.evaluate(() => ({
       local: Object.fromEntries(Object.entries(localStorage)),
@@ -61,7 +61,7 @@ test('本机启动器链接兑换为 HttpOnly 会话并支持退出与单次 tic
     await page.reload();
     await reloadBusinessRequest;
     expect(new URL(page.url()).hash).toBe('');
-    await expect(page.getByText('本机平台已连接', {exact: true})).toBeVisible();
+    await expect(page.getByText('Local platform connected', {exact: true})).toBeVisible();
 
     const anonymousContext = await browser.newContext({baseURL});
     const anonymousPage = await anonymousContext.newPage();
@@ -72,17 +72,17 @@ test('本机启动器链接兑换为 HttpOnly 会话并支持退出与单次 tic
       });
       await anonymousPage.goto('/');
       expect((await anonymousBusinessRequest).status()).toBe(401);
-      await expect(anonymousPage.getByRole('alert')).toContainText('本机启动器');
+      await expect(anonymousPage.getByRole('alert')).toContainText('local launcher');
     } finally {
       await anonymousContext.close();
     }
 
-    await page.getByRole('button', {name: '设置', exact: true}).click();
+    await page.getByRole('button', {name: 'Settings', exact: true}).click();
     const logoutResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
       return response.request().method() === 'POST' && url.pathname === '/api/auth/logout';
     });
-    await page.getByRole('button', {name: '退出本页登录', exact: true}).click();
+    await page.getByRole('button', {name: 'Sign out of this page', exact: true}).click();
     expect((await logoutResponse).status()).toBe(200);
 
     await expect.poll(async () => (await context.cookies()).length).toBe(0);

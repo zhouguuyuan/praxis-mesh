@@ -1,4 +1,4 @@
-"""就绪不是裸进程存活：认证、持久库和工作台可用性分别报告。"""
+"""Readiness is not process liveness: authentication, persistence and workbench report separately."""
 from fastapi.testclient import TestClient
 
 from praxismesh.server import create_app

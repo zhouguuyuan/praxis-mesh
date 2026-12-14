@@ -1,4 +1,4 @@
-"""替代关系必须指向有效指令且保留原历史，不能靠换指针伪造连续性。"""
+"""Replacement points to active directives and retains history, not pointer-swapped continuity."""
 import pytest
 
 from praxismesh.sdk import Platform
@@ -11,7 +11,7 @@ def organization(tmp_path):
     with Platform(tmp_path / 'state') as platform:
         workspace = platform.workspaces.attach(root)
         service = platform.organization
-        org = service.create('指令更新', workspace_id=workspace.id)
+        org = service.create('Directive update', workspace_id=workspace.id)
         role = service.create_role(org.id, 'Generalist')
         yield platform, service, workspace, org, role
 
@@ -23,10 +23,10 @@ def directive(service, workspace, org, role, key):
 @pytest.mark.parametrize('intent', [None, 'discussion', 'question', 'task'])
 def test_non_directive_replacement_does_not_revoke_real_instruction(organization, intent):
     platform, service, workspace, org, role = organization
-    previous = directive(service, workspace, org, role, '旧约束')
-    candidate = service.intake(org.id, '不是有效长期指令', 'candidate', intent=intent,
+    previous = directive(service, workspace, org, role, 'Old constraint')
+    candidate = service.intake(org.id, 'Not an active long-term directive', 'candidate', intent=intent,
                                role_id=role.id, workspace_id=workspace.id)
-    with pytest.raises(ValueError, match='有效.*指令'):
+    with pytest.raises(ValueError, match='active.*directive'):
         service.override_directive(previous['id'], candidate['id'])
     assert service.get_directive(previous['id'])['status'] == 'active'
     assert service.get_directive(candidate['id'])['supersedes'] is None
@@ -36,21 +36,21 @@ def test_non_directive_replacement_does_not_revoke_real_instruction(organization
 
 def test_revoked_replacement_is_not_a_valid_successor(organization):
     _, service, workspace, org, role = organization
-    previous = directive(service, workspace, org, role, '仍有效的旧约束')
-    candidate = directive(service, workspace, org, role, '已被撤销的候选')
+    previous = directive(service, workspace, org, role, 'Still-active old constraint')
+    candidate = directive(service, workspace, org, role, 'Revoked candidate')
     service.override_directive(candidate['id'])
-    with pytest.raises(ValueError, match='有效.*指令'):
+    with pytest.raises(ValueError, match='active.*directive'):
         service.override_directive(previous['id'], candidate['id'])
     assert service.get_directive(previous['id'])['status'] == 'active'
 
 
 def test_replacement_cannot_erase_an_existing_predecessor(organization):
     platform, service, workspace, org, role = organization
-    first = directive(service, workspace, org, role, '第一条约束')
-    other = directive(service, workspace, org, role, '另一条独立约束')
-    successor = directive(service, workspace, org, role, '明确替代第一条')
+    first = directive(service, workspace, org, role, 'First constraint')
+    other = directive(service, workspace, org, role, 'Another independent constraint')
+    successor = directive(service, workspace, org, role, 'Explicitly replace first')
     service.override_directive(first['id'], successor['id'])
-    with pytest.raises(ValueError, match='历史|替代'):
+    with pytest.raises(ValueError, match='history|replacement'):
         service.override_directive(other['id'], successor['id'])
     assert service.get_directive(successor['id'])['supersedes'] == first['id']
     assert service.get_directive(other['id'])['status'] == 'active'
@@ -60,14 +60,14 @@ def test_replacement_cannot_erase_an_existing_predecessor(organization):
 
 def test_repeated_revoke_is_idempotent_and_new_context_loads_actual_successor(organization):
     platform, service, workspace, org, role = organization
-    previous = directive(service, workspace, org, role, '待替代约束')
-    successor = directive(service, workspace, org, role, '新约束')
+    previous = directive(service, workspace, org, role, 'Constraint to replace')
+    successor = directive(service, workspace, org, role, 'New constraint')
     first = service.override_directive(previous['id'], successor['id'])
     second = service.override_directive(previous['id'], successor['id'])
     assert first == second
     assert platform.store.connection.execute(
         "SELECT count(*) FROM directive_records WHERE directive_id=? AND action='revoked'", (previous['id'],)).fetchone()[0] == 1
-    task = service.create_task(role.id, workspace.id, '检查实际加载', ['pass'])
+    task = service.create_task(role.id, workspace.id, 'Check actual loading', ['pass'])
     agent = service.register(org.id, workspace.id, 'manual')
     appointment = service.acquire(agent.id, role.id)
     execution = service.claim(appointment.id, appointment.token, task.id)
@@ -85,8 +85,8 @@ def test_http_invalid_successor_is_rejected_without_losing_old_constraint(organi
     from praxismesh.server import create_app
 
     platform, service, workspace, org, role = organization
-    previous = directive(service, workspace, org, role, 'HTTP旧约束')
-    discussion = service.intake(org.id, '只是讨论', 'discussion', intent='discussion')
+    previous = directive(service, workspace, org, role, 'HTTP old constraint')
+    discussion = service.intake(org.id, 'Discussion only', 'discussion', intent='discussion')
     with TestClient(create_app(platform.store.home, token='override-local-test'),
                     base_url='http://127.0.0.1:8765',
                     headers={'Authorization': 'Bearer override-local-test'}) as client:

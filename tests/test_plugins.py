@@ -1,4 +1,4 @@
-"""插件生命周期、声明式实际消费与安装安全；不联网、不执行第三方代码。"""
+"""Plugin lifecycle, actual declarative consumption and installation safety without networking/third-party execution."""
 import asyncio
 from copy import deepcopy
 import gzip
@@ -21,9 +21,9 @@ def manifest(plugin_id="example.context", version="1.0.0", *, permissions=None, 
     if process:
         extension["command"] = ["python3", "plugin.py"]
     else:
-        extension.update(handler=handler, config=config if config is not None else {"template": "工作区：$workspace_name"})
-    return {"schema_version": 1, "id": plugin_id, "name": "示例插件", "version": version,
-            "description": "用于测试的本地声明式能力", "requires_praxismesh": ">=2.0.0.dev1,<3",
+        extension.update(handler=handler, config=config if config is not None else {"template": "Workspace: $workspace_name"})
+    return {"schema_version": 1, "id": plugin_id, "name": "Example plugin", "version": version,
+            "description": "Local declarative capability for testing", "requires_praxismesh": ">=2.0.0.dev1,<3",
             "permissions": permissions or [], "profiles": profiles or ["developer"], "extensions": [extension]}
 
 
@@ -48,8 +48,8 @@ def manifest_bytes(data):
 def package(root, data=None):
     root.mkdir(parents=True)
     (root / "praxismesh-plugin.toml").write_bytes(manifest_bytes(data or manifest()))
-    (root / "plugin.py").write_text("raise AssertionError('安装包不得被import或执行')\n")
-    (root / "setup.py").write_text("raise AssertionError('不得执行安装脚本')\n")
+    (root / "plugin.py").write_text("raise AssertionError('Installed packages must not be imported or executed')\n")
+    (root / "setup.py").write_text("raise AssertionError('Installation scripts must not execute')\n")
     return root
 
 
@@ -58,7 +58,7 @@ def manager(tmp_path, **kwargs):
 
 
 def invoke(manager_, **kwargs):
-    return asyncio.run(manager_.invoke("example.context", "main", {"workspace_name": "测试工程"}, **kwargs))
+    return asyncio.run(manager_.invoke("example.context", "main", {"workspace_name": "Test project"}, **kwargs))
 
 
 def archive(data=None, extra=None):
@@ -111,16 +111,16 @@ def test_install_enable_invoke_disable_uninstall_preserves_user_source(tmp_path)
     record = service.install_directory(source)
     assert record["enabled"] is False
     assert record["execution_supported"] is True
-    with pytest.raises(PluginError, match="未启用"):
+    with pytest.raises(PluginError, match="Plugin is disabled"):
         invoke(service)
     service.enable("example.context")
     result = invoke(service)
-    assert result["result"]["content"] == "工作区：测试工程"
+    assert result["result"]["content"] == "Workspace: Test project"
     assert result["instruction_priority"] == "data_only"
     assert result["result"]["source"].startswith("plugin:example.context@1.0.0/")
     assert PluginManager(tmp_path / "state", platform_version="2.0.0.dev1").get("example.context")["enabled"] is True
     service.disable("example.context")
-    with pytest.raises(PluginError, match="未启用"):
+    with pytest.raises(PluginError, match="Plugin is disabled"):
         invoke(service)
     outcome = service.uninstall("example.context")
     assert outcome["source_deleted"] is False
@@ -130,7 +130,7 @@ def test_install_enable_invoke_disable_uninstall_preserves_user_source(tmp_path)
 
 def test_same_version_never_overwritten_and_new_version_selected_explicitly(tmp_path):
     first = package(tmp_path / "first")
-    second = package(tmp_path / "second", manifest(version="1.1.0", config={"template": "新版：$workspace_name"}))
+    second = package(tmp_path / "second", manifest(version="1.1.0", config={"template": "New version: $workspace_name"}))
     service = manager(tmp_path)
     service.install_directory(first)
     service.enable("example.context")
@@ -144,9 +144,9 @@ def test_same_version_never_overwritten_and_new_version_selected_explicitly(tmp_
     assert len(service.versions("example.context")) == 2
     selected = service.select_version("example.context", "1.1.0")
     assert selected["enabled"] is True
-    assert invoke(service)["result"]["content"].startswith("新版")
+    assert invoke(service)["result"]["content"].startswith("New version")
     service.select_version("example.context", "1.0.0")
-    assert invoke(service)["result"]["content"].startswith("工作区")
+    assert invoke(service)["result"]["content"].startswith("Workspace")
 
 
 def test_new_permissions_disable_upgrade_without_grant_and_preserve_old_version(tmp_path):
@@ -180,7 +180,7 @@ def test_process_plugin_is_metadata_only_and_cannot_be_enabled_or_run(tmp_path):
 
 def test_host_capability_real_callback_requires_declared_and_granted_permissions(tmp_path):
     data = manifest(point="tool", handler="capability.call", permissions=["workspace.read"],
-                    config={"capability": "project.summary", "arguments": {"prefix": "模块"}})
+                    config={"capability": "project.summary", "arguments": {"prefix": "Module"}})
     service = manager(tmp_path)
     service.install_directory(package(tmp_path / "source", data))
     service.enable("example.context", granted_permissions=["workspace.read"])
@@ -193,8 +193,8 @@ def test_host_capability_real_callback_requires_declared_and_granted_permissions
 
     host.register("project.summary", summary, required_permissions=["workspace.read"])
     result = invoke(service, host=host)
-    assert result["result"]["text"] == "模块:测试工程"
-    assert calls == [({"prefix": "模块", "workspace_name": "测试工程"}, "example.context")]
+    assert result["result"]["text"] == "Module:Test project"
+    assert calls == [({"prefix": "Module", "workspace_name": "Test project"}, "example.context")]
     with pytest.raises(PluginError):
         host.register("project.summary", summary)
     assert host.capabilities()[0]["required_permissions"] == ["workspace.read"]
@@ -228,7 +228,7 @@ def test_workflow_consumes_host_capabilities_in_order_and_stops_on_native_denial
     def record(arguments, context):
         calls.append(arguments["number"])
         if arguments["number"] == 2:
-            raise PermissionError("原生审批拒绝")
+            raise PermissionError("Native approval denied")
         return arguments
 
     host.register("step.record", record)
@@ -290,7 +290,7 @@ def test_github_install_accepts_only_pinned_commit_and_never_executes_archive(tm
 
 def test_registry_identity_and_version_are_enforced_before_activation(tmp_path):
     document = {"schema": "agentos.plugin-index/1", "plugins": [{"id": "example.context", "repository": "example/repository",
-                "revision": SHA, "version": "1.0.0", "description": "示例声明式插件"}]}
+                "revision": SHA, "version": "1.0.0", "description": "Example declarative plugin"}]}
     registry = Registry(document)
     entry = registry.get("example.context")
     entry["id"] = "mutated"
@@ -405,7 +405,7 @@ def test_host_registration_sdk_and_data_budget(tmp_path):
     data = manifest(point="integration", handler="official.echo", config={})
     service.install_directory(package(tmp_path / "source", data))
     service.enable("example.context")
-    assert invoke(service)["result"] == {"echo": {"workspace_name": "测试工程"}}
+    assert invoke(service)["result"] == {"echo": {"workspace_name": "Test project"}}
     with pytest.raises(PluginError):
         asyncio.run(service.invoke("example.context", "main", {"too_big": "x" * 70000}))
     with pytest.raises(PluginError):
@@ -418,9 +418,9 @@ def test_repository_example_matches_documented_usage(tmp_path):
     service.install_directory(source)
     service.enable("example.context")
     result = asyncio.run(service.invoke("example.context", "summary", {
-        "workspace_name": "示例工程", "task_goal": "说明当前模块职责"}))
-    assert "示例工程" in result["result"]["content"]
-    assert "说明当前模块职责" in result["result"]["content"]
+        "workspace_name": "Example project", "task_goal": "Describe current module responsibilities"}))
+    assert "Example project" in result["result"]["content"]
+    assert "Describe current module responsibilities" in result["result"]["content"]
     service.disable("example.context")
     service.uninstall("example.context")
     assert service.list() == []
@@ -453,7 +453,7 @@ def test_uninstall_failed_restore_preserves_recovery_files(tmp_path, monkeypatch
 
     def refuse_restore(source, target):
         if "uninstall-" in str(source) and str(service.packages) in str(target):
-            raise PermissionError("模拟恢复被拒绝")
+            raise PermissionError("Simulated recovery denied")
         return real_rename(source, target)
 
     monkeypatch.setattr(module.os, "rename", refuse_restore)

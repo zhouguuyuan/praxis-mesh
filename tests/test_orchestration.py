@@ -1,4 +1,4 @@
-"""需求建议只消费合成目录和故障事实，不调用任何真实模型。"""
+"""Recommendations consume synthetic catalogs/failure facts only, never real models."""
 from dataclasses import replace
 import json
 
@@ -22,7 +22,7 @@ def catalog():
 
 class NoDiscovery:
     def model_profiles(self):
-        raise AssertionError("必须绕过 discovery")
+        raise AssertionError("Discovery must be bypassed")
 
 
 def test_deterministic_avoids_both_discovery_and_llm(catalog):
@@ -123,7 +123,7 @@ def test_missing_availability_or_context_stays_unknown(catalog):
 
 
 def test_capacity_history_changes_proposal_but_does_not_execute(catalog):
-    failure = Failure("capacity", native_started=False, evidence="公开接口明确拒绝不支持的上下文窗口")
+    failure = Failure("capacity", native_started=False, evidence="Public interface explicitly rejects unsupported context windows")
     proposal = propose(TaskFeatures(history=(failure,)), profiles=catalog)
     assert proposal.requirement.tier == "super"
     assert "documented_prestart_capacity_failure" in proposal.requirement.reasons
@@ -134,7 +134,7 @@ def test_capacity_history_changes_proposal_but_does_not_execute(catalog):
 
 @pytest.mark.parametrize("kind", ["environment", "timeout", "permission", "rate_limit", "task_unclear", "unknown"])
 def test_noncapacity_failure_never_upgrades_or_replays(catalog, kind):
-    failure = Failure(kind, native_started=False, evidence="已保存原始错误")
+    failure = Failure(kind, native_started=False, evidence="Original error saved")
     advice = advise_recovery("sub", failure)
     proposal = propose(TaskFeatures(history=(failure,)), profiles=catalog)
     assert advice.suggested_tier is None and not advice.can_replay
@@ -147,7 +147,7 @@ def test_noncapacity_failure_never_upgrades_or_replays(catalog, kind):
 
 @pytest.mark.parametrize("started,partial", [(True,False),(None,False),(False,True)])
 def test_started_unknown_or_partial_never_suggests_cross_model_replay(started, partial):
-    failure = Failure("capacity", native_started=started, partial_work=partial, evidence="某次失败")
+    failure = Failure("capacity", native_started=started, partial_work=partial, evidence="A failure")
     advice = advise_recovery("sub", failure)
     assert advice.action == "inspect_existing_execution"
     assert advice.suggested_tier is None and not advice.can_replay
@@ -156,7 +156,7 @@ def test_started_unknown_or_partial_never_suggests_cross_model_replay(started, p
 
 
 def test_stale_capacity_history_does_not_override_latest_environment_failure():
-    history = (Failure("capacity", False, "能力不足"), Failure("environment", False, "依赖缺失"))
+    history = (Failure("capacity", False, "capability insufficiency"), Failure("environment", False, "Dependency missing"))
     assert propose(TaskFeatures(history=history)).requirement.tier == "sub"
     no_evidence = Failure("capacity", False)
     assert propose(TaskFeatures(history=(no_evidence,))).requirement.tier == "sub"
@@ -170,7 +170,7 @@ def test_public_gateway_projection_never_infers_tiers_or_actual_execution():
          "provider":"provider-a", "account":{"mode":"auto"}, "capabilities":["native_tools"]},
         {"id":"second", "capabilities":["native_tools"]},
     ]
-    with pytest.raises(ValueError, match="缺少明确 tier"):
+    with pytest.raises(ValueError, match="lacks explicit tier"):
         profiles_from_gateway_targets(targets, tiers={})
     profiles = profiles_from_gateway_targets(targets, tiers={"first":"sub","second":"super"})
     assert [profile.id for profile in profiles] == ["first", "second"]
@@ -216,9 +216,9 @@ def test_invalid_profile_metadata_is_not_guessed(change):
 
 
 def test_invalid_and_duplicate_catalogs_do_not_create_hidden_priorities(catalog):
-    with pytest.raises(ValueError, match="一个目录来源"):
+    with pytest.raises(ValueError, match="catalog sources"):
         propose(TaskFeatures(), profiles=catalog, discovery=NoDiscovery())
-    with pytest.raises(ValueError, match="id 重复"):
+    with pytest.raises(ValueError, match="Duplicate"):
         propose(TaskFeatures(), profiles=(catalog[0], catalog[0]))
     with pytest.raises(ValueError, match="transport"):
         propose(TaskFeatures(), transport="secret-auto")

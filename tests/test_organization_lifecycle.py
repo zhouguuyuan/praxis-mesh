@@ -1,4 +1,4 @@
-"""Agent 诞生/恢复的真实持久路径；不读取安装配置或调用外部模型。"""
+"""Actual persistent Agent creation/recovery without installed configuration reads or external models."""
 from concurrent.futures import ThreadPoolExecutor
 import sys
 import threading
@@ -19,13 +19,13 @@ def setup(tmp_path):
     (project / "pyproject.toml").write_text('[project]\nname="fixture"\n')
     with Platform(tmp_path / "data") as platform:
         workspace = platform.workspaces.attach(project, kind="persistent")
-        organization = platform.organization.create("研究", workspace_id=workspace.id)
+        organization = platform.organization.create("Research", workspace_id=workspace.id)
         role = platform.organization.create_role(organization.id, "Research", requirements=("python",))
         yield platform, workspace, organization, role, project
 
 
-def task(platform, workspace, role, goal="验证已有成果", **options):
-    return platform.organization.create_task(role.id, workspace.id, goal, ("目标已验证",), **options)
+def task(platform, workspace, role, goal="Verify existing deliverables", **options):
+    return platform.organization.create_task(role.id, workspace.id, goal, ("Goal verified",), **options)
 
 
 def test_new_project_creates_one_minimal_organization_but_no_work(tmp_path):
@@ -49,8 +49,8 @@ def test_new_project_creates_one_minimal_organization_but_no_work(tmp_path):
 
 def test_start_prioritizes_human_target_and_never_uses_unqualified_agent(setup):
     platform, workspace, organization, role, project = setup
-    low = task(platform, workspace, role, "人类明确指定", priority=-10)
-    high = task(platform, workspace, role, "队列优先级高", priority=100)
+    low = task(platform, workspace, role, "Explicit human selection", priority=-10)
+    high = task(platform, workspace, role, "Higher queue priority", priority=100)
     lifecycle = OrganizationLifecycle(platform)
     unqualified = lifecycle.start(project, "fixture", capabilities=("shell",))
     assert unqualified.reason == "no_ready_work" and unqualified.execution is None
@@ -59,19 +59,19 @@ def test_start_prioritizes_human_target_and_never_uses_unqualified_agent(setup):
     assert selected.appointment.role_id == role.id
     assert platform.tasks.get(high.id).status == "ready"
     assert platform.tasks.runs(low.id) == []
-    # 不以职责匹配或当前任职当作模型执行授权。
+    # Responsibility matching/current appointments do not authorize model execution.
     with pytest.raises(PermissionError, match="execute=True"):
         lifecycle.work_once(selected)
     assert platform.tasks.runs(low.id) == []
-    with pytest.raises(ValueError, match="能力不足"):
+    with pytest.raises(ValueError, match="lacks capabilities"):
         lifecycle.start(project, "fixture", capabilities=(), human_task_id=high.id)
 
 
 def test_ambiguous_organization_requires_explicit_selection_before_register(setup):
     platform, workspace, organization, role, project = setup
-    second = platform.organization.create("第二组织", workspace_id=workspace.id)
+    second = platform.organization.create("Second organization", workspace_id=workspace.id)
     lifecycle = OrganizationLifecycle(platform)
-    with pytest.raises(ValueError, match="多个组织"):
+    with pytest.raises(ValueError, match="multiple organizations"):
         lifecycle.start(project, "fixture")
     assert platform.organization.agents(organization.id) == []
     assert platform.organization.agents(second.id) == []
@@ -88,7 +88,7 @@ def test_lifecycle_tick_does_not_fabricate_heartbeat_and_recovery_inherits_check
     lifecycle = OrganizationLifecycle(platform)
     selected = lifecycle.start(project, "fixture", capabilities=("python",))
     platform.organization.checkpoint(selected.execution.id, selected.appointment.token,
-                                     {"artifacts": ["partial.txt"], "pending": ["验证"]})
+                                     {"artifacts": ["partial.txt"], "pending": ["Verification"]})
     original_expiry = selected.appointment.expires_at
     now[0] += 10
     assert lifecycle.tick()["expired"] == 0
@@ -131,7 +131,7 @@ def test_runtime_observation_uses_bound_run_and_keeps_work_separate_from_task(se
     assert platform.tasks.get_run(run.id).status == "pending"
     with pytest.raises(ValueError, match="RuntimeEvent"):
         lifecycle.observe(run.id, {"kind": "runtime.started"})
-    with pytest.raises(ValueError, match="绑定"):
+    with pytest.raises(ValueError, match="bound"):
         lifecycle.observe("invented-run", RuntimeEvent("runtime.started", timestamp=time.time()))
     assert not lifecycle.tick([(run.id, RuntimeEvent("terminal.output", {"data": "done"}, time.time()))])["observations"][0]["observed"]
 
@@ -143,7 +143,7 @@ def test_explicit_work_once_runs_a_real_local_fixture_process(tmp_path):
     executable = tmp_path / "fixture-cli"
     executable.write_text('#!' + sys.executable + '\nimport sys,json,pathlib\n'
                           'prompt=sys.stdin.read()\n'
-                          'pathlib.Path("delivered.txt").write_text("实际本机子进程产物")\n'
+                          'pathlib.Path("delivered.txt").write_text("Actual local subprocess deliverable")\n'
                           'print(json.dumps({"type":"result","subtype":"success","is_error":False,"result":"done"}))\n')
     executable.chmod(0o700)
     factory = lambda name, home, **options: ClaudeCodeRuntime(home, executable=str(executable))
@@ -157,13 +157,13 @@ def test_explicit_work_once_runs_a_real_local_fixture_process(tmp_path):
         assert not (project / "delivered.txt").exists()
         run = lifecycle.work_once(selected, execute=True)
         assert run.status == "succeeded"
-        assert (project / "delivered.txt").read_text() == "实际本机子进程产物"
-        # 角色执行继续持有责任直到显式验收；合成收据本身不推进组织任务 Done。
+        assert (project / "delivered.txt").read_text() == "Actual local subprocess deliverable"
+        # Role execution retains responsibility until explicit acceptance; synthetic receipts do not mark organization tasks Done.
         assert platform.tasks.get(work.id).status == "running"
         saved = platform.organization.get_execution(selected.execution.id)
         assert saved.run_id == run.id and saved.checkpoint["runtime_result"]["receipt"]["subtype"] == "success"
         platform.organization.finish(selected.execution.id, selected.execution.token, "done",
-                                      {"目标已验证": "delivered.txt 已读取，内容为实际本机子进程产物"})
+                                      {"Goal verified": "delivered.txt was read and contains the actual local subprocess deliverable"})
         assert platform.tasks.get(work.id).status == "done"
 
 

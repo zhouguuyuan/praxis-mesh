@@ -1,4 +1,4 @@
-"""人类明确恢复已取消任务；消费实际 SDK、HTTP、CLI，不自动启动 Runtime。"""
+"""Human-explicit canceled-task recovery through actual SDK/HTTP/CLI, without automatic Runtime launch."""
 import json
 
 import pytest
@@ -17,36 +17,36 @@ def scope(tmp_path):
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('人类恢复工作', workspace_id=workspace.id)
-        role = service.create_role(org.id, '交付')
+        org = service.create('Human-restored work', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Delivery')
         agent = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, role.id)
-        task = service.create_task(role.id, workspace.id, '继续已有工作', ('结果可核实',))
+        task = service.create_task(role.id, workspace.id, 'Continue existing work', ('Verifiable result',))
         yield platform, service, workspace, org, role, agent, lease, task, project, home
 
 
 def test_explicit_requeue_preserves_artifact_progress_and_old_execution_fencing(scope):
     platform, service, workspace, _org, role, _agent, lease, task, project, _home = scope
     original = service.claim(lease.id, lease.token, task.id)
-    service.write_file(original.id, lease.token, 'partial.txt', '已完成的工作')
-    checkpoint = {'artifacts': ['partial.txt'], 'remaining': ['核实交付']}
+    service.write_file(original.id, lease.token, 'partial.txt', 'Completed work')
+    checkpoint = {'artifacts': ['partial.txt'], 'remaining': ['Verify delivery']}
     service.checkpoint(original.id, lease.token, checkpoint)
-    service.cancel_task(task.id, reason='人类临时停止')
+    service.cancel_task(task.id, reason='Human temporary stop')
     assert service.claim(lease.id, lease.token) is None
 
-    restored = service.requeue(task.id, reason='人类明确继续，优先使用已有成果')
+    restored = service.requeue(task.id, reason='Human explicitly continues, prioritizing existing artifacts')
     assert restored.id == task.id and restored.owner_role_id == role.id
     assert restored.status == 'ready' and restored.progress == checkpoint
     assert platform.tasks.runs(task.id) == []
     resumed = service.claim(lease.id, lease.token, task.id)
     assert resumed.id != original.id and resumed.checkpoint == checkpoint
-    assert (project / 'partial.txt').read_text() == '已完成的工作'
+    assert (project / 'partial.txt').read_text() == 'Completed work'
     with pytest.raises(PermissionError):
         service.checkpoint(original.id, lease.token, {'obsolete': True})
     records = [event for event in platform.events(workspace.id, task_id=task.id)
                if event['kind'] == 'task.requeued']
     assert records[-1]['payload']['automatic_replay'] is False
-    assert records[-1]['payload']['reason'] == '人类明确继续，优先使用已有成果'
+    assert records[-1]['payload']['reason'] == 'Human explicitly continues, prioritizing existing artifacts'
 
 
 def test_explicit_requeue_still_requires_internal_resource_cleanup(scope):
@@ -54,22 +54,22 @@ def test_explicit_requeue_still_requires_internal_resource_cleanup(scope):
     execution = service.claim(lease.id, lease.token, task.id)
     service.internal(execution.id, lease.token, 'native-child')
     service.cancel_task(task.id)
-    with pytest.raises(ValueError, match='清理'):
-        service.requeue(task.id, reason='不能绕过未停止的旧资源')
+    with pytest.raises(ValueError, match='not cleaned'):
+        service.requeue(task.id, reason='Never bypass unstopped resources')
     assert platform.tasks.get(task.id).status == 'cancelled'
-    service.confirm_cleanup(execution.id, owner_stopped=True, evidence={'host': '核实子资源已停止'})
-    assert service.requeue(task.id, reason='已核实资源清理，明确恢复').status == 'ready'
+    service.confirm_cleanup(execution.id, owner_stopped=True, evidence={'host': 'Verify child resources stopped'})
+    assert service.requeue(task.id, reason='Cleanup verified; explicitly recover').status == 'ready'
 
 
 def test_cancelled_external_effect_recovery_survives_restart_without_replay(scope):
     _platform, service, workspace, org, role, agent, lease, task, _project, home = scope
     execution = service.claim(lease.id, lease.token, task.id)
     service.checkpoint(execution.id, lease.token, {'external_ref': 'publish-1'})
-    service.prepare_effect(execution.id, lease.token, 'publish-1', '需核实的既有操作')
+    service.prepare_effect(execution.id, lease.token, 'publish-1', 'Existing action to verify')
     service.cancel_task(task.id)
     service.close_agent(agent.id)
     with Platform(home) as restarted:
-        restored = restarted.organization.requeue(task.id, reason='重启后先查实际外部状态')
+        restored = restarted.organization.requeue(task.id, reason='Check actual external state after restart')
         assert restored.status == 'interrupted'
         assert restarted.tasks.runs(task.id) == []
         successor = restarted.organization.register(org.id, workspace.id, 'manual')
@@ -78,39 +78,39 @@ def test_cancelled_external_effect_recovery_survives_restart_without_replay(scop
         context = restarted.organization.build_context(resumed.id, appointment.token)
         assert context['recovery']['checkpoint'] == {'external_ref': 'publish-1'}
         assert context['recovery']['effects'][0]['status'] == 'unknown'
-        with pytest.raises(ValueError, match='未知'):
-            restarted.organization.prepare_effect(resumed.id, appointment.token, 'publish-1', '不可重放')
-        with pytest.raises(ValueError, match='未知'):
-            restarted.organization.finish(resumed.id, appointment.token, 'done', {'结果可核实': '还未核实'})
+        with pytest.raises(ValueError, match='unknown'):
+            restarted.organization.prepare_effect(resumed.id, appointment.token, 'publish-1', 'replay prohibited')
+        with pytest.raises(ValueError, match='unknown'):
+            restarted.organization.finish(resumed.id, appointment.token, 'done', {'Verifiable result': 'Not yet verified'})
         restarted.organization.resolve_effect(resumed.id, appointment.token, 'publish-1', 'applied',
-                                               {'remote_receipt': '测试模拟的实际查询结果'})
+                                               {'remote_receipt': 'Actual query result simulated by test'})
         assert restarted.organization.prepare_effect(resumed.id, appointment.token, 'publish-1',
-                                                      '已执行，不再执行')['status'] == 'applied'
+                                                      'Already executed; never repeat')['status'] == 'applied'
 
 
 def test_cancelled_pending_task_keeps_dependency_contract(scope):
     _platform, service, workspace, _org, role, _agent, lease, task, _project, _home = scope
-    dependent = service.create_task(role.id, workspace.id, '依赖后的工作', ('结果可核实',),
+    dependent = service.create_task(role.id, workspace.id, 'Work after dependency', ('Verifiable result',),
                                     dependencies=(task.id,))
     service.cancel_task(dependent.id)
-    restored = service.requeue(dependent.id, reason='人类恢复等待依赖的工作')
+    restored = service.requeue(dependent.id, reason='Human restores dependency-waiting work')
     assert restored.status == 'pending'
-    with pytest.raises(ValueError, match='依赖'):
+    with pytest.raises(ValueError, match='dependencies are unmet'):
         service.claim(lease.id, lease.token, dependent.id)
     execution = service.claim(lease.id, lease.token, task.id)
-    service.finish(execution.id, lease.token, 'done', {'结果可核实': '调用方核实声明'})
+    service.finish(execution.id, lease.token, 'done', {'Verifiable result': 'Caller verification attestation'})
     assert service.claim(lease.id, lease.token, dependent.id).task_id == dependent.id
 
 
 def test_done_task_cannot_be_requeued_and_reason_is_required(scope):
     platform, service, workspace, _org, role, _agent, lease, task, _project, _home = scope
     execution = service.claim(lease.id, lease.token, task.id)
-    service.finish(execution.id, lease.token, 'done', {'结果可核实': '调用方核实声明'})
-    with pytest.raises(ValueError, match='角色任务'):
-        service.requeue(task.id, reason='禁止重放已完成任务')
-    another = service.create_task(role.id, workspace.id, '待取消工作', ('结果可核实',))
+    service.finish(execution.id, lease.token, 'done', {'Verifiable result': 'Caller verification attestation'})
+    with pytest.raises(ValueError, match='role tasks'):
+        service.requeue(task.id, reason='Never replay completed tasks')
+    another = service.create_task(role.id, workspace.id, 'Work pending cancellation', ('Verifiable result',))
     service.cancel_task(another.id)
-    with pytest.raises(ValueError, match='恢复原因'):
+    with pytest.raises(ValueError, match='Recovery reason'):
         service.requeue(another.id, reason=' ')
     assert platform.tasks.get(another.id).status == 'cancelled'
 
@@ -123,8 +123,8 @@ def test_requeue_does_not_revive_archived_responsibility(scope, archive):
         service.archive_role(role.id)
     else:
         platform.organization_evolution.archive(org.id)
-    with pytest.raises(ValueError, match='归档'):
-        service.requeue(task.id, reason='不能隐式复活已归档职责')
+    with pytest.raises(ValueError, match='archived'):
+        service.requeue(task.id, reason='Never implicitly revive archived responsibilities')
     assert platform.tasks.get(task.id).status == 'cancelled'
 
 
@@ -133,10 +133,10 @@ def test_workbench_http_cancel_then_explicit_requeue_uses_same_task(scope):
     token = 'human-recovery-test-only'
     with TestClient(create_app(home, token=token), base_url='http://127.0.0.1',
                     headers={'Authorization': 'Bearer ' + token}) as client:
-        cancelled = client.post(f'/api/organization-tasks/{task.id}/cancel', json={'reason': '人工停止'})
+        cancelled = client.post(f'/api/organization-tasks/{task.id}/cancel', json={'reason': 'Human stop'})
         assert cancelled.status_code == 200, cancelled.text
         assert cancelled.json()['status'] == 'cancelled'
-        restored = client.post(f'/api/organization-tasks/{task.id}/requeue', json={'reason': '人工明确恢复'})
+        restored = client.post(f'/api/organization-tasks/{task.id}/requeue', json={'reason': 'Explicit human recovery'})
         assert restored.status_code == 200, restored.text
         assert restored.json()['id'] == task.id and restored.json()['status'] == 'ready'
         queue = client.get(f'/api/roles/{role.id}/tasks').json()['tasks']
@@ -147,9 +147,9 @@ def test_workbench_http_cancel_then_explicit_requeue_uses_same_task(scope):
 def test_cli_cancel_then_explicit_requeue_reopens_durable_task(scope, capsys):
     platform, _service, _workspace, _org, _role, _agent, _lease, task, _project, home = scope
     command = ['--data-home', str(home), 'org', 'task']
-    assert main([*command, 'cancel', task.id, '--reason', '人工停止']) == 0
+    assert main([*command, 'cancel', task.id, '--reason', 'Human stop']) == 0
     assert json.loads(capsys.readouterr().out)['status'] == 'cancelled'
-    code = main([*command, 'requeue', task.id, '--reason', '人工明确恢复'])
+    code = main([*command, 'requeue', task.id, '--reason', 'Explicit human recovery'])
     result = capsys.readouterr()
     assert code == 0, result.err
     restored = json.loads(result.out)

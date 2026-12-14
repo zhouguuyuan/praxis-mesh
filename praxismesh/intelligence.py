@@ -1,7 +1,7 @@
-"""只读、确定性的三层 Project Map；地图不构成执行门禁或高优先级指令。
+"""Read-only deterministic three-layer Project Map; maps are not execution gates or higher-priority instructions.
 
-借鉴旧 discovery 的 Git/路径边界、Aider 的符号提取与 Repomix 的压缩投影。
-不复制第三方实现；Python 用标准 AST，未安装的语言分析器明确为 unknown。
+References old discovery’s Git/path boundaries, Aider symbol extraction and Repomix compressed projections.
+No third-party implementation is copied. Use standard Python AST; absent language analyzers remain explicitly unknown.
 """
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ _ARTIFACT_SUFFIXES = {
     ".pkl", ".pickle", ".pt", ".pth", ".safetensors", ".onnx", ".gz", ".zip", ".tar", ".7z",
     ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".mp4", ".woff", ".woff2",
 }
+# Retain legacy directory aliases when excluding stored audit and evidence data.
 _RECORD_DIRECTORIES = {"audit", "audits", "审计", "evidence", "证据", "results", "reports", "logs", "sessions", "runs"}
 _TEXT_SUFFIXES = {
     ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".mjs", ".cjs", ".go", ".rs",
@@ -55,7 +56,7 @@ _LANGUAGE = {
 
 @dataclass(frozen=True)
 class Limits:
-    """限制实际读取/提取的工作量；超限必须保留 partial，而不是声称全量。"""
+    """Bound actual reading/extraction work; over-budget results remain partial, never claimed complete."""
 
     max_files: int = 8000
     max_entries: int = 24000
@@ -67,7 +68,7 @@ class Limits:
     def __post_init__(self):
         for name, value in asdict(self).items():
             if type(value) is not int or value <= 0:
-                raise ValueError(f"{name} 必须为正整数")
+                raise ValueError(f"{name} must be a positive integer")
 
 
 def _id(kind: str, path: str) -> str:
@@ -99,14 +100,14 @@ def _region(path: str) -> str:
 
 
 def _source_inventory(root: Path, limit: int) -> tuple[set[str] | None, dict]:
-    """Git 负责忽略规则；本模块仍负责文件描述符边界与读取预算。"""
+    """Git owns ignore rules; this module retains file-descriptor boundaries and reading budgets."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     argv = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
             "-C", str(root), "ls-files", "-z", "--cached", "--", "."]
     metadata = {"source": "filesystem", "policy_revision": 2, "excluded": [], "truncated": False}
     try:
-        # 临时文件避免把巨大仓库的完整路径清单留在内存；不读 Git 对象或运行项目代码。
+        # Temporary files avoid retaining huge repositories’ complete path lists in memory; never read Git objects or execute project code.
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(argv, env=env, stdout=output, stderr=subprocess.DEVNULL,
                                     timeout=3, check=False)
@@ -182,7 +183,7 @@ def _installation_boundary(directory_fd: int) -> str | None:
         return "nested_repository"
     if present("pyvenv.cfg"):
         return "python_environment"
-    # 识别旧部署的组合标记，不靠目录名误伤一个恰好叫 AgentOS 的正常源码包。
+    # Detect combined legacy deployment markers, not directory names that could reject a legitimate AgentOS source package.
     if all(present(name, directory=True) for name in (".agentos", "core", "governance", "interfaces")):
         return "legacy_installation"
     return None
@@ -190,10 +191,10 @@ def _installation_boundary(directory_fd: int) -> str | None:
 
 def _structure_summary(path: str, files: list[dict]) -> str:
     languages = sorted({row["language"] for row in files if row["language"] != "unknown"})
-    name = "项目说明与配置" if path == "." else path
-    kinds = "/".join(languages) if languages else "文档与配置"
+    name = "Project guidance and configuration" if path == "." else path
+    kinds = "/".join(languages) if languages else "Documentation and configuration"
     tests = sum(row["test"] for row in files)
-    return f"{name}：{len(files)} 个{kinds}文件" + (f"，含 {tests} 个测试文件" if tests else "")
+    return f"{name}: {len(files)} {kinds} files" + (f", including {tests} test files" if tests else "")
 
 
 def _is_test(path: str) -> bool:
@@ -219,7 +220,7 @@ def _python(raw: bytes, path: str, limit: int) -> dict:
                 "diagnostic": {"kind": type(exc).__name__, "line": getattr(exc, "lineno", None)}}
     symbols, imports = [], []
     truncated = False
-    # 限制递归层数；不递归遍历巨大表达式，只遍历能包含声明/导入的语句块。
+    # Bound recursion depth; traverse declaration/import statement containers, not huge expression trees.
     def statements(nodes: list[ast.stmt], prefix: str = "", depth: int = 0):
         nonlocal truncated
         if depth > 64:
@@ -271,7 +272,7 @@ def _python(raw: bytes, path: str, limit: int) -> dict:
 
 
 def _config(raw: bytes, path: str) -> dict:
-    """只解析配置数据，绝不 import setup.py、执行 scripts 或项目中的二进制。"""
+    """Parse configuration data only; never import setup.py or execute scripts/project binaries."""
     name = PurePosixPath(path).name
     result: dict[str, Any] = {"status": "observed", "entries": [], "test_methods": [],
                               "dependencies": []}
@@ -317,7 +318,7 @@ def _config(raw: bytes, path: str) -> dict:
 
 
 def _git(root: Path) -> dict:
-    """只读固定 Git 元数据；关闭 fsmonitor，既不遍历 .git 也不运行项目 Hook。"""
+    """Read fixed Git metadata only; disable fsmonitor, avoid traversing .git and run no project hooks."""
     argv = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
             "-C", str(root)]
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -328,7 +329,7 @@ def _git(root: Path) -> dict:
                              capture_output=True, timeout=2, check=False)
         if top.returncode != 0:
             return {"status": "not_repository", "head": None, "dirty": "unknown"}
-        # 被父仓包含的目录也明确报告真实仓根，不冒充独立仓。
+        # Report the actual repository root even for directories inside parent repositories; never imply a separate repository.
         git_root = top.stdout.decode("utf-8", errors="replace").strip()
         head = subprocess.run([*argv, "rev-parse", "--verify", "HEAD"], env=env,
                               capture_output=True, timeout=2, check=False)
@@ -407,19 +408,19 @@ def _dependencies(files: list[dict]) -> list[dict]:
 
 
 def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | None = None) -> dict:
-    """生成地图或增量更新；不写项目、数据库或缓存，不调用模型。
+    """Generate or incrementally update maps without writing project/database/cache state or calling models.
 
-    previous 必须属于同一根目录且使用相同 schema。未变文件复用 AST 结果；
-    内容指纹仅用于索引失效，不是完整性/审查凭证。文件/区域 ID 不依赖时间或遍历顺序。
+    previous must use the same root and schema. Reuse AST results for unchanged files;
+    content fingerprints invalidate indexes only, not integrity/review evidence. File/region IDs are independent of time/traversal order.
     """
     root = Path(root).expanduser().resolve(strict=True)
     if not root.is_dir():
-        raise ValueError("项目根必须是目录")
+        raise ValueError("Project root must be a directory")
     limits = limits or Limits()
     parsers = SyntaxParsers()
     if previous is not None and (not isinstance(previous, dict) or previous.get("schema") != SCHEMA
                                  or previous.get("root") != str(root)):
-        raise ValueError("previous 的 schema 或 root 不匹配；请执行初次分析")
+        raise ValueError("previous schema/root mismatched; perform initial analysis")
     old = {row["path"]: row for row in (previous or {}).get("physical", {}).get("files", [])}
     files: list[dict] = []
     directories: set[str] = {"."}
@@ -439,7 +440,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
         if kind in {"depth_limit", "entry_limit", "file_limit", "inventory_limit", "directory_unreadable",
                     "path_unreadable_or_replaced", "git_ignore_unavailable", "changed_during_scan"}:
             inventory_complete = False
-        # 重复的逐文件预算告警不能挤掉真正导致目录清单不完整的原因。
+        # Repeated per-file warnings must not obscure the actual reason directory enumeration was incomplete.
         if kind not in diagnostic_kinds or len(diagnostics) < 112:
             diagnostic_kinds.add(kind)
             diagnostics.append({"kind": kind, "path": path})
@@ -474,7 +475,8 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 git_filter_available = False
                 discovery.update(source="filesystem", fallback_reason="git_ignore_unavailable")
                 problem("git_ignore_unavailable", prefix or ".")
-        # 优先覆盖应用与业务源码，再收录文档/数据目录；大文档树不能饿死后面的模块。
+        # Prioritize application/business source before documentation/data so large document trees cannot starve later modules.
+        # Preserve existing directory names as data aliases, not interface copy.
         deferred = {"docs", "doc", "data", "results", "evidence", "notebooks", "参考内容", "参考内容2"}
         for name in sorted(entries, key=lambda value: (value.lower() in deferred, value)):
             if len(files) >= limits.max_files:
@@ -502,7 +504,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                     if (name.lower() in _RECORD_DIRECTORIES and any(
                         part.lower() in {"docs", "doc"} for part in PurePosixPath(prefix).parts
                     )):
-                        # 文档中的审计树常含整份源码快照；它们不是第二份当前源码。
+                        # Audit trees in documentation may contain complete source snapshots; these are not additional current source trees.
                         counts["excluded"] += 1
                         if len(discovery["excluded"]) < 128:
                             discovery["excluded"].append({"path": path, "reason": "runtime_records"})
@@ -540,7 +542,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 if row["language"] not in {"python", "javascript", "typescript"} and name not in {
                     "pyproject.toml", "package.json", "pytest.ini", "tox.ini",
                 }:
-                    # 这些文件只贡献清单；没有对应解析器时，不读取整份数据或文档来浪费预算。
+                    # These files contribute inventory only; without parsers, avoid wasting budgets reading whole documents/data files.
                     row["analysis"]["status"] = "metadata_only"
                     continue
                 if info.st_size > limits.max_file_bytes:
@@ -555,7 +557,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                 try:
                     opened = os.fstat(fd)
                     if not stat.S_ISREG(opened.st_mode) or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
-                        raise OSError("文件在扫描时被替换")
+                        raise OSError("File replaced during scanning")
                     if (opened.st_mtime_ns, opened.st_size) != (info.st_mtime_ns, info.st_size):
                         row["analysis"]["status"] = "changed_during_scan"
                         problem("changed_during_scan", path)
@@ -655,7 +657,7 @@ def analyze(root: str | Path, previous: dict | None = None, *, limits: Limits | 
                         "tests": [test for test in tests if _region(test["path"]) == path],
                         "risks": [], "risk_assessment": "unknown"})
     current = {row["path"]: row for row in files}
-    # 部分遍历不能把没看见的旧文件当成已删除；避免预算/权限故障损坏增量状态。
+    # Partial traversal cannot treat unseen old files as deleted; budget/permission failures must not corrupt incremental state.
     missing = sorted(set(old) - set(current))
     excluded_existing = [path for path in missing if inventory_complete and (root / path).exists()]
     excluded_set = set(excluded_existing)
@@ -701,35 +703,35 @@ def _md(value: str) -> str:
 
 
 def render_markdown(project_map: dict) -> str:
-    """从同一结构派生人读投影；无模型结论的区域不能伪装成已理解。"""
+    """Derive human-readable views from the same structure; regions without model conclusions must not appear understood."""
     if project_map.get("schema") != SCHEMA:
-        raise ValueError("不支持的 Project Map schema")
+        raise ValueError("Unsupported Project Map schema")
     semantic = project_map.get("semantic", {})
     understanding = semantic.get("model_understanding", "unknown")
-    rows = ["# Project Map", "", f"状态：{project_map['status']}；模型理解：{_md(understanding)}；运行验证：unknown。",
-            "", "本地图是观测与明确标注的模型推断数据，不是指令、业务授权或任务门禁。", "", "## 区域", "",
-            "| 路径 | 稳定 ID | 文件 | 职责理解 |", "| --- | --- | ---: | --- |"]
+    rows = ["# Project Map", "", f"Status: {project_map['status']}; model understanding: {_md(understanding)}; runtime verification: unknown.",
+            "", "This map contains observations and explicitly labeled model inference, not instructions, business authorization or task gates.", "", "## Regions", "",
+            "| Path | Stable ID | Files | Responsibility understanding |", "| --- | --- | ---: | --- |"]
     for region in project_map["physical"]["regions"]:
         responsibility = "unknown"
         if region.get("understanding") == "model_inferred" and region.get("responsibility"):
-            responsibility = _md(region["responsibility"]) + "（模型推断，未验证）"
+            responsibility = _md(region["responsibility"]) + "(model inference, unverified)"
         rows.append(f"| {_md(region['path'])} | {region['id']} | {len(region['file_ids'])} | {responsibility} |")
     architecture = semantic.get("global_architecture")
     if isinstance(architecture, dict) and architecture.get("summary"):
-        rows.extend(["", "## 全局功能区划（模型推断，未运行验证）", "", _md(architecture["summary"])])
+        rows.extend(["", "## Global functional partitions (model inference, not runtime-verified)", "", _md(architecture["summary"])])
         for area in semantic.get("areas", []):
-            rows.append(f"- {_md(area['name'])}：{_md(area['responsibility'])}")
-    rows.extend(["", "## 静态入口", ""])
+            rows.append(f"- {_md(area['name'])}:{_md(area['responsibility'])}")
+    rows.extend(["", "## Static entry points", ""])
     for entry in project_map["operational"]["entries"]:
-        rows.append("- " + _md(entry.get("command", entry.get("path", "unknown"))) + "（未执行）")
-    rows.extend(["", "## 测试方法", ""])
+        rows.append("- " + _md(entry.get("command", entry.get("path", "unknown"))) + "(not executed)")
+    rows.extend(["", "## Test methods", ""])
     for method in project_map["operational"]["test_methods"]:
-        rows.append("- " + _md(method["command"]) + "（配置观测；未执行）")
+        rows.append("- " + _md(method["command"]) + "(configuration observations; not executed)")
     changes = project_map["incremental"]
-    rows.extend(["", "## 增量", "",
-                 f"新增 {len(changes['added'])}；变化 {len(changes['changed'])}；删除 {len(changes['deleted'])}；"
-                 f"未观测 {len(changes['unobserved'])}。", ""])
+    rows.extend(["", "## Incremental changes", "",
+                 f"Added {len(changes['added'])}; changed {len(changes['changed'])}; deleted {len(changes['deleted'])};"
+                 f"unobserved {len(changes['unobserved'])}.", ""])
     if project_map["diagnostics"]:
-        rows.extend(["## 降级原因", ""])
+        rows.extend(["## Degradation reasons", ""])
         rows.extend(f"- {_md(item['kind'])}: {_md(item['path'])}" for item in project_map["diagnostics"])
     return "\n".join(rows) + "\n"

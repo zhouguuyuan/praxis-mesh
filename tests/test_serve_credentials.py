@@ -1,4 +1,4 @@
-"""Agent 的文件式凭证交接不放宽原有认证或文件权限。"""
+"""Agent file-based credential handoff never weakens authentication/file permissions."""
 import json
 import os
 
@@ -53,9 +53,9 @@ def test_serve_token_file_does_not_print_secret(monkeypatch, tmp_path, capsys, e
     captured = capsys.readouterr()
     assert calls == [path.read_text().strip()]
     assert calls[0] not in captured.out + captured.err
-    assert "open" in captured.err and "无需复制 Bearer" in captured.err
+    assert "open" in captured.err and "No Bearer copying" in captured.err
     assert str(home) in captured.err
     descriptor = json.loads((home / "workbench.json").read_text())
     assert descriptor["token_file"] == str(path)
     assert descriptor["url"] == "http://127.0.0.1:8766"
-    assert not list(home.glob("*.sqlite3"))  # token 目录存在不等于数据库已就绪。
+    assert not list(home.glob("*.sqlite3"))  # Token-directory existence does not prove database readiness.

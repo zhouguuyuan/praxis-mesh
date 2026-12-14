@@ -26,7 +26,7 @@ Do not attach private memories, project maps, runtime credentials, or live sessi
 
 **English:** PraxisMesh is a local-first framework for human-directed agent organizations. Agents execute work; roles retain responsibility. Workspaces, tasks, checkpoints, and knowledge share a common local platform exposed through CLI, SDK, API, and MCP.
 
-**中文：** PraxisMesh 为人类主导的 Agent 组织提供本地优先的工作框架。Agent 执行，角色延续，人类决策；任务、检查点与知识连接在同一个平台中，让工作跨越单次会话。
+PraxisMesh gives human-led Agent organizations a local-first foundation. Agents execute, Roles preserve continuity and people decide. Tasks, checkpoints and sourced knowledge connect work across sessions.
 
 These are future announcement drafts. Follow venue rules, identify maintainership, and do not imply that a planned listing or experiment has already happened.
 

@@ -1,4 +1,4 @@
-"""确定性周期扫描不得丢弃有效模型认知；仅用统一平台合成 Runtime。"""
+"""Deterministic periodic scans retain valid model understanding, using unified-platform synthetic Runtime only."""
 import json
 from pathlib import Path
 

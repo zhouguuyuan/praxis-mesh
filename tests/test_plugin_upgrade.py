@@ -1,4 +1,4 @@
-"""先准备后切换、失败恢复、原配置和权限保留；合成服务不调用模型。"""
+"""Prepare-before-switch, failure recovery and configuration/permission retention; synthetic services call no models."""
 import io
 import json
 from pathlib import Path
@@ -30,7 +30,7 @@ def upgrade_candidate(candidate, monkeypatch):
     monkeypatch.setattr('praxismesh.plugins.manager.fetch_github', lambda *a, **kw: data.getvalue())
     registry = Registry({'schema': 'agentos.plugin-index/1', 'plugins': [{
         'id': 'fixture', 'repository': 'example/fixture', 'version': '0.2.0',
-        'revision': NEW_REVISION, 'description': '明确升级候选'}]})
+        'revision': NEW_REVISION, 'description': 'Explicit upgrade candidate'}]})
     return manager, registry, runner, calls, config
 
 
@@ -42,7 +42,7 @@ def perform(state, **kwargs):
 
 def services(state, monkeypatch):
     manager, registry, runner, _, _ = state
-    # 先准备新版环境，后续 upgrade 复用；两份描述均添加合成服务契约。
+    # Prepare the new environment for upgrade reuse; add synthetic service contracts to both descriptors.
     deployment._deploy(manager, registry, 'fixture', granted_permissions=PERMISSIONS,
                        runner=runner, start_service=False, prepare_only=True)
     for version in ('0.1.0', '0.2.0'):
@@ -86,7 +86,7 @@ def test_upgrade_stages_without_changing_current_and_preserves_config(upgrade_ca
     back = deployment.activate(manager, 'fixture', '0.1.0', granted_permissions=PERMISSIONS)
     assert back['plugin']['version'] == '0.1.0'
     assert back['deployment']['previous_version'] == '0.2.0'
-    assert len(calls) == 6  # 切回不下载、不重新安装
+    assert len(calls) == 6  # Rollback neither downloads nor reinstalls.
     assert config.read_text() == 'private-user-config\n'
 
 
@@ -199,7 +199,7 @@ def test_concurrent_disable_during_install_is_not_overwritten(upgrade_candidate)
     def disabling(command, **options):
         runner(command, **options)
         manager.disable('fixture')
-    with pytest.raises(PluginError, match='状态已变化'):
+    with pytest.raises(PluginError, match='state changed'):
         deployment.upgrade(manager, registry, 'fixture', granted_permissions=PERMISSIONS,
                            version='0.2.0', revision=NEW_REVISION, runner=disabling)
     assert manager.get('fixture')['version'] == '0.1.0'
@@ -209,7 +209,7 @@ def test_concurrent_disable_during_install_is_not_overwritten(upgrade_candidate)
 def test_missing_config_rejected_before_install(upgrade_candidate):
     manager, _, _, calls, config = upgrade_candidate
     config.unlink()
-    with pytest.raises(PluginError, match='私有配置'):
+    with pytest.raises(PluginError, match='private plugin configuration'):
         perform(upgrade_candidate)
     assert len(calls) == 3
     assert manager.get('fixture')['version'] == '0.1.0'
@@ -257,7 +257,7 @@ def test_deployment_operations_share_the_same_lock(upgrade_candidate):
 
 def test_activate_requires_new_explicit_grants(upgrade_candidate):
     perform(upgrade_candidate)
-    with pytest.raises(PluginError, match='重新明确授予'):
+    with pytest.raises(PluginError, match='explicitly granting'):
         deployment.activate(upgrade_candidate[0], 'fixture', '0.1.0', granted_permissions=[])
     assert upgrade_candidate[0].get('fixture')['version'] == '0.2.0'
 

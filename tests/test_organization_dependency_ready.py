@@ -1,4 +1,4 @@
-"""普通新任务可在认领前补充依赖；恢复旧任务不改变已执行契约。"""
+"""New tasks may add dependencies before claim; old-task recovery never changes executed contracts."""
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -16,9 +16,9 @@ def scope(tmp_path):
     home = tmp_path / 'state'
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project)
-        source = platform.create_task(workspace.id, '先交付公开结果', context='source-private',
-                                      acceptance=('通过',))
-        target = platform.create_task(workspace.id, '消费公开结果', acceptance=('通过',))
+        source = platform.create_task(workspace.id, 'Deliver public result first', context='source-private',
+                                      acceptance=('Pass',))
+        target = platform.create_task(workspace.id, 'Consume public result', acceptance=('Pass',))
         role = platform.organization.get_role(target.owner_role_id)
         agent = platform.organization.register(role.organization_id, workspace.id, 'manual')
         lease = platform.organization.acquire(agent.id, role.id)
@@ -36,35 +36,35 @@ def test_default_ready_tasks_can_declare_dependencies_before_claim(scope, capsys
     service = platform.organization
     assert target.status == source.status == 'ready'
     assert target.slice_id != source.slice_id
-    expected = {'source_task_id': source.id, 'summary': '公开交付摘要',
+    expected = {'source_task_id': source.id, 'summary': 'Public delivery summary',
                 'instruction_priority': 'data_only'}
     if entry == 'sdk':
-        assert platform.tasks.depend(target.id, source.id, '公开交付摘要') == expected
+        assert platform.tasks.depend(target.id, source.id, 'Public delivery summary') == expected
     else:
         assert main(['--data-home', str(home), 'task', 'depend', target.id,
-                     source.id, '公开交付摘要']) == 0
+                     source.id, 'Public delivery summary']) == 0
         assert json.loads(capsys.readouterr().out) == expected
     assert platform.tasks.get(target.id).status == 'pending'
     events = dependency_events(platform, workspace, target)
     assert len(events) == 1 and events[0]['payload'] == expected
     assert 'source-private' not in json.dumps(events)
-    with pytest.raises(ValueError, match='依赖'):
+    with pytest.raises(ValueError, match='dependency'):
         service.claim(lease.id, lease.token, target.id)
     producer = service.claim(lease.id, lease.token, source.id)
-    service.finish(producer.id, lease.token, 'done', {'通过': '纯内核测试的显式调用方验收'})
+    service.finish(producer.id, lease.token, 'done', {'Pass': 'Explicit caller acceptance in Core-only tests'})
     assert next(item for item in service.queue(target.owner_role_id)
                 if item['id'] == target.id)['status'] == 'ready'
     consumer = service.claim(lease.id, lease.token, target.id)
-    service.finish(consumer.id, lease.token, 'done', {'通过': '纯内核测试的显式调用方验收'})
+    service.finish(consumer.id, lease.token, 'done', {'Pass': 'Explicit caller acceptance in Core-only tests'})
 
-    # 已交付依赖不会让另一个新任务退回 Pending。
-    later = platform.create_task(workspace.id, '复用已交付结果', acceptance=('通过',))
-    platform.tasks.depend(later.id, source.id, '已交付的公开契约')
+    # Delivered dependencies cannot return another new task to Pending.
+    later = platform.create_task(workspace.id, 'Reuse delivered result', acceptance=('Pass',))
+    platform.tasks.depend(later.id, source.id, 'Delivered public contract')
     assert platform.tasks.get(later.id).status == 'ready'
     assert service.claim(lease.id, lease.token, later.id).task_id == later.id
     with Platform(home) as reopened:
         assert reopened.tasks.dependencies(target.id) == [
-            {'source_task_id': source.id, 'summary': '公开交付摘要', 'status': 'done'}]
+            {'source_task_id': source.id, 'summary': 'Public delivery summary', 'status': 'done'}]
         assert reopened.tasks.get(target.id).slice_id == target.slice_id
         assert reopened.tasks.runs(target.id) == []
 
@@ -75,23 +75,23 @@ def test_requeued_ready_task_cannot_rewrite_executed_dependency_contract(scope, 
     service = platform.organization
     if history == 'execution':
         execution = service.claim(lease.id, lease.token, target.id)
-        service.checkpoint(execution.id, lease.token, {'kept': '原执行检查点'})
+        service.checkpoint(execution.id, lease.token, {'kept': 'Original execution checkpoint'})
         service.cancel_task(target.id)
     else:
-        # 原生 Run 历史可以先于显式角色迁移；此处仅登记失败记录，不启动进程。
-        target = platform.tasks.create(workspace.id, '有旧运行历史的迁移任务', acceptance=('通过',))
+        # Native Run history may predate explicit Role migration; record failure only, without processes.
+        target = platform.tasks.create(workspace.id, 'Migrated task with prior Run history', acceptance=('Pass',))
         run = platform.tasks.create_run(target.id, 'record-only-fixture')
-        platform.tasks.finish_run(run.id, 'failed', {'error': '测试中的已知失败记录'})
+        platform.tasks.finish_run(run.id, 'failed', {'error': 'Known failure in test'})
         service.adopt_task(target.id, role.id)
-    restored = service.requeue(target.id, reason='保留旧工作明确恢复')
+    restored = service.requeue(target.id, reason='Preserve old work and recover explicitly')
     assert restored.status == 'ready'
-    with pytest.raises(ValueError, match='执行前'):
-        platform.tasks.depend(target.id, source.id, '不得追改旧契约')
+    with pytest.raises(ValueError, match='before execution'):
+        platform.tasks.depend(target.id, source.id, 'Never retroactively change old contracts')
     assert platform.tasks.get(target.id) == restored
     assert platform.tasks.dependencies(target.id) == []
     assert dependency_events(platform, workspace, target) == []
     if history == 'execution':
-        assert service.get_execution(execution.id).checkpoint == {'kept': '原执行检查点'}
+        assert service.get_execution(execution.id).checkpoint == {'kept': 'Original execution checkpoint'}
     else:
         assert platform.tasks.get_run(run.id).status == 'failed'
 
@@ -100,13 +100,13 @@ def test_requeued_ready_task_cannot_rewrite_executed_dependency_contract(scope, 
 def test_ready_dependency_entry_retains_organization_boundary(scope, source_kind):
     platform, workspace, _source, target, _role, _lease, _home = scope
     if source_kind == 'foreign':
-        organization = platform.organization.create('共享环境中的其他组织', workspace_id=workspace.id)
-        role = platform.organization.create_role(organization.id, '外组织职责')
-        source = platform.organization.create_task(role.id, workspace.id, '不能越界', ('通过',))
+        organization = platform.organization.create('Other organization in shared environment', workspace_id=workspace.id)
+        role = platform.organization.create_role(organization.id, 'Foreign organization responsibility')
+        source = platform.organization.create_task(role.id, workspace.id, 'Must not cross boundaries', ('Pass',))
     else:
-        source = platform.tasks.create(workspace.id, '未显式迁移的任务', acceptance=('通过',))
-    with pytest.raises(ValueError, match='同一组织'):
-        platform.tasks.depend(target.id, source.id, '不能靠 Ready 绕过组织边界')
+        source = platform.tasks.create(workspace.id, 'Task not explicitly migrated', acceptance=('Pass',))
+    with pytest.raises(ValueError, match='same organization'):
+        platform.tasks.depend(target.id, source.id, 'Ready cannot bypass organization boundaries')
     assert platform.tasks.get(target.id).status == 'ready'
     assert platform.tasks.dependencies(target.id) == []
     assert dependency_events(platform, workspace, target) == []
@@ -114,9 +114,9 @@ def test_ready_dependency_entry_retains_organization_boundary(scope, source_kind
 
 def test_ready_dependency_cycle_rejection_does_not_change_state_or_emit_event(scope):
     platform, workspace, source, target, _role, _lease, _home = scope
-    platform.tasks.depend(target.id, source.id, '源任务先交付')
-    with pytest.raises(ValueError, match='循环'):
-        platform.tasks.depend(source.id, target.id, '不能反向闭环')
+    platform.tasks.depend(target.id, source.id, 'Source task delivers first')
+    with pytest.raises(ValueError, match='cycle'):
+        platform.tasks.depend(source.id, target.id, 'Never close a reverse cycle')
     assert platform.tasks.get(source.id).status == 'ready'
     assert platform.tasks.get(target.id).status == 'pending'
     assert platform.tasks.dependencies(source.id) == []
@@ -132,7 +132,7 @@ def test_dependency_and_claim_on_independent_connections_have_one_legal_winner(s
             barrier.wait(timeout=10)
             try:
                 if action == 'depend':
-                    independent.tasks.depend(target.id, source.id, '并发前置交付')
+                    independent.tasks.depend(target.id, source.id, 'Concurrent prerequisite delivery')
                 else:
                     independent.organization.claim(lease.id, lease.token, target.id)
             except ValueError as error:
@@ -149,8 +149,8 @@ def test_dependency_and_claim_on_independent_connections_have_one_legal_winner(s
     if results['depend'][0]:
         assert platform.tasks.get(target.id).status == 'pending'
         assert len(dependencies) == 1 and executions == []
-        assert '依赖' in results['claim'][1]
+        assert 'dependency' in results['claim'][1]
     else:
         assert platform.tasks.get(target.id).status == 'running'
         assert dependencies == [] and len(executions) == 1
-        assert '执行前' in results['depend'][1]
+        assert 'before execution' in results['depend'][1]

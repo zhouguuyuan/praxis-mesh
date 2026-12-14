@@ -49,5 +49,5 @@ jobs:
       - if: always()
         run: free -h && uptime
 
-# 此工作流只构建可下载产物，不发布 PyPI，也不自动切换任何生产实例。
-# 源码已明确采用 MIT；正式 Release、PyPI 发布与生产部署仍需维护者单独决定。
+# This workflow only builds downloadable artifacts; it neither publishes to PyPI nor switches production instances automatically.
+# The source is licensed under MIT; formal releases, PyPI publication, and production deployment remain separate maintainer decisions.

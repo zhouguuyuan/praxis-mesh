@@ -1,4 +1,4 @@
-"""Agent 诞生、职责匹配和恢复入口；不启动独立调度器或自动模型调用。"""
+"""Agent creation, responsibility matching and recovery without a separate scheduler or automatic model calls."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -32,14 +32,14 @@ class OrganizationLifecycle:
         if org_id is not None:
             organization = service.get(org_id)
             if organization.status != "active":
-                raise ValueError("指定组织已归档")
-            # 显式组织选择可以增加工作环境关联，不复制项目或运行配置。
+                raise ValueError("Selected organization is archived")
+            # Explicit organization selection may associate another environment without copying projects or runtime configuration.
             return service.link_workspace(org_id, workspace.id)
-        # 首次接入的自动组织选择必须原子化，避免两个新 Agent 各造一个组织。
+        # First-connect automatic organization selection must be atomic so two new Agents cannot create duplicate organizations.
         with self.platform.store.transaction() as db:
             candidates = [item for item in service.list(workspace_id=workspace.id) if item.status == "active"]
             if len(candidates) > 1:
-                raise ValueError("工作空间关联多个组织，请明确指定 org_id；不会猜测责任归属")
+                raise ValueError("Workspace links multiple organizations; specify org_id explicitly rather than guessing responsibility ownership")
             if candidates:
                 return candidates[0]
             identity, now = new_id("org"), service.clock()
@@ -48,7 +48,7 @@ class OrganizationLifecycle:
             db.execute("INSERT INTO organization_workspaces(organization_id,workspace_id) VALUES(?,?)", (identity, workspace.id))
             role_id = new_id("role")
             db.execute("INSERT INTO roles(id,organization_id,name,purpose,requirements_json,capacity,status,generation) VALUES(?,?, 'Generalist',?,'[]',1,'active',0)",
-                       (role_id, identity, "临时项目的持续交付职责"))
+                       (role_id, identity, "Continuing delivery responsibility for a temporary project"))
             Store.emit(db, "organization.created", workspace_id=workspace.id,
                        payload={"organization_id": identity, "automatic": True})
             Store.emit(db, "role.created", workspace_id=workspace.id,
@@ -64,9 +64,9 @@ class OrganizationLifecycle:
             human_role_id = text(human_role_id, "human_role_id")
         workspace = self.platform.workspaces.attach(cwd)
         organization = self._organization_for(workspace, org_id)
-        # 选择候选前先按实际租约清理过期任职，使过期 running 任务可被新启动接管。
+        # Reclaim expired appointments using actual leases before candidate selection, allowing newly started Agents to take over expired running tasks.
         self.organization.reap()
-        # 显式任务/职责输入错误时不制造一个无用途的 Agent 登记。
+        # Invalid explicit task/responsibility inputs must not create useless Agent registrations.
         candidates = self._candidates(organization.id, workspace.id, capabilities, human_task_id,
                                       human_role_id=human_role_id)
         agent = self.organization.register(organization.id, workspace.id, runtime, model=model,
@@ -78,11 +78,11 @@ class OrganizationLifecycle:
         if human_role_id is not None:
             human_role = self.organization.get_role(human_role_id)
             if human_role.organization_id != org_id:
-                raise ValueError("人类指定职责不属于当前组织")
+                raise ValueError("Human-selected responsibility is outside the current organization")
             if human_role.status != "active":
-                raise ValueError("人类指定职责已归档")
+                raise ValueError("Human-selected responsibility is archived")
             if not set(human_role.requirements) <= set(capabilities):
-                raise ValueError("Agent 能力不足以承担指定职责；请明确选择合适能力，不自动升级模型")
+                raise ValueError("Agent lacks capabilities for the selected responsibility; explicitly choose suitable capabilities, without automatic model upgrades")
         candidates = []
         specified = None
         roles = [human_role] if human_role is not None else self.organization.roles(org_id)
@@ -99,13 +99,13 @@ class OrganizationLifecycle:
         if human_task_id is not None:
             if specified is None:
                 if human_role is not None:
-                    raise ValueError("人类指定任务不属于指定职责或当前组织/工作空间")
-                raise ValueError("人类指定任务不属于此组织/工作空间的有效职责")
+                    raise ValueError("Human-selected task is outside the selected responsibility or current organization/workspace")
+                raise ValueError("Human-selected task has no active responsibility in this organization/workspace")
             role, task = specified
             if not set(role.requirements) <= set(capabilities):
-                raise ValueError("Agent 能力不足以承担指定任务；请明确选择合适能力，不自动升级模型")
+                raise ValueError("Agent lacks capabilities for the selected task; explicitly choose suitable capabilities, without automatic model upgrades")
             return [specified] if task["status"] in {"ready", "interrupted"} else []
-        # 人类明确标记优先，其次任务优先级；不把目录或岗位名称当作能力。
+        # Human-designated precedence comes before task priority; directory/job names do not imply capabilities.
         return sorted(candidates, key=lambda item: (-int(item[1].get("human", False)),
                       -item[1].get("priority", 0), item[1]["created_at"], item[1]["id"]))
 
@@ -150,7 +150,7 @@ class OrganizationLifecycle:
             try:
                 appointment = self.organization.acquire(agent.id, role.id)
             except (ValueError, sqlite3.IntegrityError):
-                # 只有可确认的席位竞争才尝试其它职责；未知错误不冒充空闲成功。
+                # Try other responsibilities only for confirmed seat contention; unknown failures are not successful idle states.
                 if self._role_full(role):
                     blocked = True
                     continue
@@ -161,7 +161,7 @@ class OrganizationLifecycle:
                 self.organization.release(appointment.id, appointment.token)
                 if human_task_id is not None:
                     raise
-                # 仅跳过可确认的认领冲突或清理待定，不把故障吞成空闲。
+                # Skip confirmed claim conflicts/pending cleanup only; never swallow failures as idleness.
                 blocked = True
                 continue
             except ValueError:
@@ -176,11 +176,11 @@ class OrganizationLifecycle:
                            "roles_unavailable" if blocked else "no_ready_work")
 
     def stop(self, agent_id):
-        """撤销后续受控写入，实际进程清理由原有 cleanup 回调报告。"""
+        """Revoke subsequent controlled writes; existing cleanup callbacks report actual process reclamation."""
         return self.organization.close_agent(agent_id)
 
     def recover(self, agent_id):
-        """恢复逻辑身份，不复活旧任职；首先加载旧成果，不自动重放。"""
+        """Restore logical identity without reviving old appointments; load previous deliverables first, without automatic replay."""
         agent = self.organization.recover_agent(agent_id)
         previous = self.platform.store.connection.execute(
             "SELECT e.task_id FROM executions e JOIN tasks t ON t.id=e.task_id "
@@ -188,21 +188,21 @@ class OrganizationLifecycle:
             "ORDER BY e.updated_at DESC,e.id DESC LIMIT 1", (agent_id,)).fetchone()
         candidates = self._candidates(agent.organization_id, agent.workspace_id, agent.capabilities)
         if previous:
-            # 历史任务只在当前职责仍有效且能力匹配时优先，不冒充人类指定。
+            # Prefer historical tasks only while their responsibility remains active and capabilities match; never treat this as human designation.
             candidates.sort(key=lambda item: item[1]["id"] != previous[0])
         return self._select(agent, candidates)
 
     def observe(self, run_id, event):
-        """消费可信 Runtime 的结构化事件，不解析终端正文或推测进程存活。"""
+        """Consume structured trusted Runtime events, not terminal text or inferred process liveness."""
         from .runtime.process import RuntimeEvent
 
         if not isinstance(event, RuntimeEvent):
-            raise ValueError("生命周期观察须来自 RuntimeEvent，不把模型正文当作运行事件")
+            raise ValueError("Lifecycle observation requires RuntimeEvent; model body text is not a runtime event")
         observed_at = event.timestamp
         now = self.organization.clock()
         if (isinstance(observed_at, bool) or not isinstance(observed_at, (int, float))
                 or not math.isfinite(observed_at) or observed_at > now):
-            raise ValueError("Runtime 事件时间必须是已发生的有限时间")
+            raise ValueError("Runtime event time must be finite and already elapsed")
         states = {"runtime.started": "working", "agent.message": "working", "tool.started": "waiting",
                   "tool.finished": "working", "runtime.waiting": "waiting", "runtime.needs_input": "needs_input",
                   "agent.turn_ended": "waiting"}
@@ -212,12 +212,12 @@ class OrganizationLifecycle:
             row = db.execute("SELECT e.id,e.appointment_id,e.token,e.agent_id,r.status AS run_status "
                              "FROM executions e JOIN runs r ON r.id=e.run_id WHERE e.run_id=?", (run_id,)).fetchone()
             if row is None:
-                raise ValueError("Run 没有绑定实际组织 Execution")
+                raise ValueError("Run has no bound actual organization Execution")
             if row["run_status"] not in {"pending", "running"}:
                 return {"observed": False, "reason": "run_ended"}
             execution = self.organization._execution(row["id"], row["token"])
             agent = self.organization.get_agent(execution.agent_id)
-            # 宿主心跳与工作事件是不同维度：不能因较新的存活心跳吞掉真实 Needs Input。
+            # Host heartbeats and work events are independent; newer liveness must not hide actual Needs Input.
             latest = db.execute("SELECT payload_json FROM events WHERE kind='agent.runtime_observed' AND run_id=? ORDER BY seq DESC LIMIT 1",
                                 (run_id,)).fetchone()
             last_observed = json.loads(latest[0]).get("observed_at", float("-inf")) if latest else float("-inf")
@@ -229,7 +229,7 @@ class OrganizationLifecycle:
                        task_id=execution.task_id, run_id=run_id,
                        payload={"agent_id": agent.id, "kind": event.kind, "state": states[event.kind],
                                 "observed_at": observed_at})
-        # 不续租：租约只能由实际持有 Runtime 的宿主心跳维护，历史输出不证明现在还存活。
+        # No lease renewal here: only heartbeats from the actual Runtime-owning host renew leases; historical output does not prove present liveness.
         return {"observed": True, "agent_id": agent.id, "work_status": states[event.kind]}
 
     def tick(self, events=()):
@@ -237,11 +237,11 @@ class OrganizationLifecycle:
         return {**self.organization.reap(), "observations": observations}
 
     def work_once(self, selection: StartResult, *, execute=False, **options):
-        """仅在调用方明确要求执行时进入已有 Runtime，原生审批仍然有效。"""
+        """Enter the existing Runtime only on explicit execution requests; native approvals remain authoritative."""
         if execute is not True:
-            raise PermissionError("work_once 需要明确 execute=True；职责匹配本身不授权模型调用或外部操作")
+            raise PermissionError("work_once requires explicit execute=True; responsibility matching does not authorize model calls or external operations")
         if not isinstance(selection, StartResult):
-            raise ValueError("work_once 需要实际 start/recover 返回的选择结果")
+            raise ValueError("work_once requires the actual selection returned by start/recover")
         if selection.execution is None:
             return None
         return self.platform.run_execution(selection.execution.id, selection.execution.token, **options)

@@ -1,4 +1,4 @@
-"""源码 CLI → Platform → 临时项目；合成 Runtime 不证明真实模型验收。"""
+"""Source CLI to Platform to a temporary project; a synthetic Runtime does not prove real-model acceptance."""
 import json
 
 import pytest

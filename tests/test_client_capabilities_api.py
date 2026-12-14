@@ -1,4 +1,4 @@
-"""认证 API → 实际发现与既有 producer；只操作临时客户端目录。"""
+"""Authenticated API to real discovery and existing producers; temporary client directories only."""
 import json
 from pathlib import Path
 

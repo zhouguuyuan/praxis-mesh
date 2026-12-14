@@ -1,4 +1,4 @@
-"""消息身份来自发送时的受控执行；不得以当前任职或任意sender标签补造。"""
+"""Message identity comes from controlled send-time execution, never current appointments/arbitrary sender labels."""
 from dataclasses import asdict
 
 import pytest
@@ -14,16 +14,16 @@ def world(tmp_path):
     with Platform(tmp_path / 'state') as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('消息历史责任', workspace_id=workspace.id)
-        source = service.create_role(org.id, '原开发职责')
-        target = service.create_role(org.id, '专业职责')
-        other = service.create_role(org.id, '之后的职责')
+        org = service.create('Historical message responsibility', workspace_id=workspace.id)
+        source = service.create_role(org.id, 'Original developer Role')
+        target = service.create_role(org.id, 'Specialist responsibility')
+        other = service.create_role(org.id, 'Later responsibility')
         agent = service.register(org.id, workspace.id, 'manual')
         appointment = service.acquire(agent.id, source.id)
-        task = service.create_task(source.id, workspace.id, '独立交付', ['可核实'])
+        task = service.create_task(source.id, workspace.id, 'Independent delivery', ['Verifiable'])
         execution = service.claim(appointment.id, appointment.token, task.id)
         collaboration = OrganizationCollaboration(service)
-        request = collaboration.request(execution.id, appointment.token, target.id, '明确的专业请求', 'request-1')
+        request = collaboration.request(execution.id, appointment.token, target.id, 'Explicit specialist request', 'request-1')
         yield platform, workspace, org, source, target, other, agent, appointment, execution, request
 
 
@@ -52,7 +52,7 @@ def test_reply_return_and_inbox_preserve_original_sender_after_task_transfer(wor
     platform, workspace, _org, _source, target, other, _, _, _, request = world
     service = platform.organization
     selected = platform.organization_lifecycle.start(workspace.root, 'manual', human_task_id=request['target_task_id'])
-    reply = service.reply(selected.execution.id, selected.appointment.token, request['message_id'], '已核实的专业意见')
+    reply = service.reply(selected.execution.id, selected.appointment.token, request['message_id'], 'Verified specialist advice')
     expected = {'sender_agent_id': selected.agent.id, 'sender_role_id': target.id,
                 'sender_execution_id': selected.execution.id, 'sender_appointment_id': selected.appointment.id}
     assert identity(reply) == expected
@@ -68,7 +68,7 @@ def test_reply_return_and_inbox_preserve_original_sender_after_task_transfer(wor
 def test_unverified_sender_label_does_not_create_verified_agent_identity(world, sender):
     platform, _, org, _, target, _, agent, _, _, _ = world
     label = agent.id if sender == 'agent-label' else sender
-    message = platform.organization.send(org.id, target.id, '保留原始标签但不猜测责任', sender=label)
+    message = platform.organization.send(org.id, target.id, 'Preserve original labels without guessing responsibility', sender=label)
     assert message.sender == label
     assert identity(message) == {'sender_agent_id': None, 'sender_role_id': None,
                                  'sender_execution_id': None, 'sender_appointment_id': None}

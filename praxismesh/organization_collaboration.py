@@ -1,4 +1,4 @@
-"""受 fencing 保护的组织请求；复用 Task/Message/Events，不创建第二套工作队列。"""
+"""Fenced organization requests reuse Task/Message/Events without another work queue."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import json
 from .core.store import Store, encode, new_id
 from .tasks import text
 
-_ACCEPTANCE = '通过关联回复给出有来源的专业意见或明确说明证据不足'
+_ACCEPTANCE = 'Provide attributed specialist advice or explicitly state insufficient evidence through linked replies'
 
 
 class OrganizationCollaboration:
@@ -20,14 +20,14 @@ class OrganizationCollaboration:
         appointment = service.get_appointment(execution.appointment_id)
         role = service.get_role(appointment.role_id)
         if task.owner_role_id != role.id:
-            raise PermissionError('执行的任务归属与当前任职不一致')
+            raise PermissionError('Execution task ownership does not match the current appointment')
         return execution, task, role
 
     @staticmethod
     def _key(request_id):
         request_id = text(request_id, 'request_id')
         if len(request_id) > 200:
-            raise ValueError('request_id 最多200字符')
+            raise ValueError('request_id must not exceed 200 characters')
         return request_id
 
     @staticmethod
@@ -47,7 +47,7 @@ class OrganizationCollaboration:
                 or message['organization_id'] != source_role.organization_id
                 or message['role_id'] != target_role.id or message['task_id'] != target.id
                 or message['slice_id'] != target.slice_id or message['kind'] != 'request'):
-            raise PermissionError('组织请求的职责、任务或任务片关联已不一致')
+            raise PermissionError('Organization request Role/Task/slice linkage changed')
         replies = [service._message_row(row['id']) for row in db.execute(
             "SELECT id FROM organization_messages WHERE reply_to=? "
             "AND organization_id=? AND role_id=? AND task_id=? AND slice_id=? AND kind='reply' ORDER BY created_at,id",
@@ -63,7 +63,7 @@ class OrganizationCollaboration:
         request_id = self._key(request_id)
         content, target_role_id = text(content, 'content'), text(target_role_id, 'target_role_id')
         if len(content) > 64000 or mode not in {'assistance', 'collaboration'}:
-            raise ValueError('请求内容最多64000字符，mode 须为 assistance 或 collaboration；稳定服务使用现有服务接口')
+            raise ValueError('Request content must not exceed 64000 characters; mode must be assistance or collaboration, while stable services use existing interfaces')
         service = self.organization
         with service.store.transaction() as db:
             execution, task, role = self._source(execution_id, token)
@@ -71,18 +71,18 @@ class OrganizationCollaboration:
             if reference is not None:
                 original = service._message_row(reference['message_id'])
                 if (reference['original_target_role_id'], original['content'], original['mode']) != (target_role_id, content, mode):
-                    raise ValueError('同一 request_id 不能复用不同目标、内容或协作模式')
+                    raise ValueError('The same request_id cannot change target, content or collaboration mode')
                 return self._response(db, task, role, reference)
             target_role = service.get_role(target_role_id)
             if target_role.organization_id != role.organization_id or target_role.status != 'active':
-                raise ValueError('目标须为同组织中的有效 Role')
+                raise ValueError('Target must be an effective Role in the same Organization')
             if target_role.id == role.id:
-                raise ValueError('本职责工作直接处理，不为自己创建跨角色请求')
-            # 新任务仅包含显式请求及关联 ID，不复制来源目标、检查点、收件箱或私有上下文。
+                raise ValueError('Handle same-Role work directly rather than creating a cross-Role request to yourself')
+            # New tasks contain only explicit requests/linked IDs, not source goals/checkpoints/inboxes/private context.
             target = service._create_task(
                 db, target_role.id, task.workspace_id, content, (_ACCEPTANCE,),
                 encode({'source_task_id': task.id, 'request_id': request_id, 'kind': 'organizational_request'}),
-                ('仅处理显式请求；区分事实、判断与未知；不获得额外原生权限。',), 0, False, ())
+                ('Handle only the explicit request; distinguish facts, judgment and unknowns without extra native permissions.',), 0, False, ())
             identity = new_id('message')
             db.execute("INSERT INTO organization_messages VALUES(?,?,?,?,?,'request',?,?,?,NULL,'unread',?)",
                        (identity, role.organization_id, target_role.id, target.id, execution.agent_id,
@@ -100,5 +100,5 @@ class OrganizationCollaboration:
             _, task, role = self._source(execution_id, token)
             reference = self._reference(db, task, request_id)
             if reference is None:
-                raise ValueError('当前来源任务没有此组织请求')
+                raise ValueError('Current source Task has no such organization request')
             return self._response(db, task, role, reference)

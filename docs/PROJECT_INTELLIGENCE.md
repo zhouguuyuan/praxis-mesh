@@ -1,65 +1,65 @@
 # Project Intelligence
 
-`Platform.scan()`、`praxismesh map scan` 与工作台读取同一份结构化地图；确定性提取不调用模型、不运行项目代码，地图缺失或过期不是普通任务的门禁。
+`Platform.scan()`, `praxismesh map scan` and workbench consume the same structured map. Deterministic extraction calls no models/project code; missing/stale maps do not gate ordinary tasks.
 
-## 使用
+## Usage
 
 ```bash
 python -m praxismesh map scan WSP_ID
 python -m praxismesh map show WSP_ID --markdown
 ```
 
-Python 使用标准库 AST，Core 无第三方依赖。可选 JS/JSX、TS/TSX、MJS/CJS、MTS/CTS 提取使用 Tree-sitter：
+Python uses stdlib AST; Core has no third-party dependencies. Optional JS/JSX, TS/TSX, MJS/CJS and MTS/CTS extraction uses Tree-sitter:
 
 ```bash
 python -m pip install -e '.[intelligence]'
 python -m praxismesh map scan WSP_ID
 ```
 
-可复现依赖组合为 `tree-sitter==0.26.1`、`tree-sitter-javascript==0.25.0`、`tree-sitter-typescript==0.23.2`。未安装、版本不兼容或依赖无法加载时，文件仍进入 Physical Map，`analysis.status=unsupported`，`semantic.parser_capabilities` 给出原因，不伪造空 AST 成功。
+Reproducible versions: `tree-sitter==0.26.1`, `tree-sitter-javascript==0.25.0`, `tree-sitter-typescript==0.23.2`. Missing/incompatible/unloadable dependencies retain files in Physical Map with `analysis.status=unsupported` and reasons in `semantic.parser_capabilities`, never fabricated empty-AST success.
 
-只从当前解释器的系统/用户安装目录加载语法依赖，不从被扫描项目的 CWD、`tree_sitter.py` 或本地伪造 dist-info 发现执行代码。依赖安装由用户选择，不因扫描而自动下载、安装或调用模型。
+Grammar dependencies load only from current-interpreter system/user installation locations, not scanned-project CWD, `tree_sitter.py` or forged local dist-info. Operators choose dependency installation; scanning never downloads, installs or calls models automatically.
 
-## 同一地图的三层数据
+## Three layers of one map
 
-- **Physical**：稳定文件/区域 ID、相对路径、目录、语言、增量版本。ID 不随扫描时间、遍历顺序、前置注释或工程绝对位置变化；跨 Workspace 消费仍须加 `workspace_id` 作用域。
-- **Semantic**：Python AST，及已安装时的 JS/TS 函数、类、方法、命名箭头函数、接口、类型、枚举、命名空间与字面量依赖。字符串和注释中的伪声明不成为符号。模型局部摘要和全局区划仍由现有显式 `semantic_service` 提供；静态解析不等于模型理解或实际运行验证。
-- **Operational**：入口、配置中观测的测试方法、包依赖、Git 信息。解析器不执行源文件、package scripts、构建、测试或入口。
+- **Physical**: stable file/region IDs, relative paths, directories, languages and incremental versions. IDs do not depend on time, traversal order, leading comments or absolute project location. Cross-Workspace consumption still needs `workspace_id` scope.
+- **Semantic**: Python AST and, when installed, JS/TS functions/classes/methods/named arrows/interfaces/types/enums/namespaces/literal dependencies. Fake declarations in strings/comments are not symbols. Explicit existing `semantic_service` owns model-local summaries/global regions; static parsing is neither model understanding nor runtime verification.
+- **Operational**: entry points, configured test methods, package dependencies and Git observations. Parsers execute no source, package scripts, builds, tests or entry points.
 
-Markdown 从同一份地图派生，已有模型理解时展示真实的理解状态、模块职责及全局功能区划，并标为模型推断、未验证；没有理解时保留 unknown。不会把模型摘要当运行成功。
+Markdown derives from the same map. Existing model understanding shows actual state, module responsibilities and global functional regions, labeled unverified model inference; missing understanding stays unknown, never runtime success.
 
-JS/TS 依赖支持静态 import、re-export、字面量 `require()` 和字面量动态 `import()`。相对路径映射到实际观测文件，支持扩展名/index 候选及 NodeNext 的 `.js→.ts/.tsx`、`.mjs→.mts`、`.cjs→.cts` 源码候选。多个匹配保留 `ambiguous`，单个匹配仍仅为 `candidate`；均为 `runtime_verified=false`。不猜测 TypeScript paths、bundler alias、包解析、条件 exports、动态拼接路径或跨根目录引用。复杂转义字面量保持未解析。
+JS/TS dependencies support static import/re-export, literal `require()` and dynamic `import()`. Relative references map to observed files with extension/index candidates and NodeNext `.js→.ts/.tsx`, `.mjs→.mts`, `.cjs→.cts`. Multiple matches remain `ambiguous`; single matches remain `candidate`, all `runtime_verified=false`. No guessed TypeScript paths, bundler aliases, package resolution, conditional exports, concatenated paths or cross-root references. Complex escaped literals remain unresolved.
 
-## 增量与失败边界
+## Incremental behavior and failures
 
-内容指纹只用于索引失效，不是安全、审查或任务成功证明。缓存复用同时要求源码内容、提取预算与 `parser_revision` 一致；安装可选解析器、语法版本变化、提取算法变化或缩小符号预算都会重新提取，即使源文件内容没变。文件级 `incremental.unchanged` 只表示内容未变，不表示解析器没升级。
+Fingerprints invalidate indexes, not prove security/review/task success. Cache reuse requires matching source, extraction budget and `parser_revision`. Parser installation, grammar/algorithm changes or reduced symbol budgets reextract even unchanged source. File `incremental.unchanged` describes content, not unchanged parser versions.
 
-单文件/总读取体积、文件数量、目录深度与符号/导入数量沿用 `Limits`。Tree-sitter 额外采用每文件 0.5 秒软时间预算和最多 128000 个访问节点，通过原生进度回调与遍历检查停止工作；这不是实时调度保证。预算不足返回 partial。语法错误、无效 UTF-8 与超时都不会标为完整提取。
+`Limits` bounds per-file/total bytes, file count, depth and symbol/import counts. Tree-sitter also uses a soft 0.5-second/file budget and 128000 visited-node cap, stopping through native progress callbacks/traversal checks, not real-time guarantees. Insufficient budgets return partial; syntax errors, invalid UTF-8 and timeouts never count as complete extraction.
 
-当前固定 Tree-sitter 版本是针对已知回调缺陷的兼容选择：旧版进度回调会发生原生崩溃，不能仅改为无回调字节解析而失去超时边界。实现使用已核实的 `(byte_offset, has_error)` 回调签名，并拒绝未经本实现验证的 runtime 版本。参考 [官方缺陷与复现](https://github.com/tree-sitter/py-tree-sitter/issues/511) 和 [官方 0.26.1 发布](https://github.com/tree-sitter/py-tree-sitter/releases/tag/v0.26.1)。
+Pinned Tree-sitter avoids a known native-crash progress-callback defect. Removing callbacks would lose timeout bounds. The implementation uses verified `(byte_offset, has_error)` callback signature and rejects unverified runtime versions. See [official issue/reproducer](https://github.com/tree-sitter/py-tree-sitter/issues/511) and [0.26.1 release](https://github.com/tree-sitter/py-tree-sitter/releases/tag/v0.26.1).
 
-最新 partial 地图可以展示，但不会把未观测旧文件当已删除；SDK 单独保存 last-complete 基线。扫描路径继续拒绝秘密文件名、符号链接、FIFO 与非普通文件。文件名过滤不等于秘密内容审计，用户仍须控制显式传给模型的摘要或源码片段。
+Latest partial maps may display, without declaring unobserved old files deleted; SDK separately retains last-complete baselines. Paths reject secret names, symlinks, FIFOs and nonregular files. Filename filtering is no secret-content audit; users still control summaries/snippets explicitly sent to models.
 
-SDK 的增量、周期及手动全量静态扫描不会清空仍有效的模型认知。它按原分析预算比较区域的文件版本与请求投影，保留输入未变的局部摘要、真实 Task／Run 引用及原预算；变化、删除或未观测区域的认知失效，同时撤销受影响的全局区划。静态扫描不调用模型，也不重新读取或保存显式源码片段。后续显式语义分析继续使用同一 latest 地图中的有效缓存；`refresh=True` 仍表示显式重新分析。last-complete 基线始终只含确定性扫描结果，模型推断继续标为 `runtime_verified=false`。
+Incremental, periodic and manual full static scans preserve valid model understanding. Original analysis budgets compare region versions/request projections, retaining unchanged local summaries, actual Task/Run references and original budgets. Changed/deleted/unobserved regions invalidate understanding and affected global regions. Static scans call no models and reread/store no explicit source snippets. Later explicit analysis reuses valid latest-map cache; `refresh=True` explicitly reanalyzes. Last-complete baselines remain deterministic-only; inference stays `runtime_verified=false`.
 
-## 验证
+## Verification
 
 ```bash
-# 安装了 intelligence extra 的环境：实际官方 grammar，不是 mock AST。
+# With intelligence extra: actual official grammars, not mock AST.
 python -m pytest tests/test_intelligence_parsers.py tests/test_intelligence.py -o addopts= -q
 
-# Core 环境仍可运行：缺少语法包的原生 parser 用例明确 skip，不能算原生解析通过。
+# Core still runs: missing grammar cases explicitly skip, not pass native parsing.
 python -m pytest tests/test_intelligence.py -o addopts= -q
 
-# 合成 Runtime 验证语义认知→静态扫描→再次显式分析的缓存／失效链，不调用模型。
+# Synthetic Runtime verifies semantic → static rescan → explicit analysis cache/invalidation, without models.
 python -m pytest tests/test_map_semantic_cache.py tests/test_intelligence_service.py -o addopts= -q
 ```
 
-测试覆盖公开 `analyze()` 到物理文件、符号、文件依赖和区域依赖的消费链、增量缓存、依赖变化失效、语法错误、敏感路径与源代码不执行。没有真实模型调用，也不证明 Sub/Super 成本或任务成功率收益。
+Tests cover public `analyze()` through actual files, symbols, file/region dependencies, incremental caches, dependency invalidation, syntax errors, sensitive paths and source nonexecution. No actual models or claims of Sub/Super cost/completion-rate benefits.
 
-## 研究与取舍
+## Research and choices
 
-- [Aider RepoMap](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py)：参考符号/路径投影，不复制其实现或引入全量打包。
-- [Repomix](https://github.com/yamadashy/repomix)：参考有界项目资料聚合，不将所有项目内容默认发给模型。
-- [Serena](https://github.com/oraios/serena)：参考语义导航，不复制 GPL 应用实现或要求启动语言服务器。
-- [py-tree-sitter](https://github.com/tree-sitter/py-tree-sitter)、[JavaScript grammar](https://github.com/tree-sitter/tree-sitter-javascript)、[TypeScript grammar](https://github.com/tree-sitter/tree-sitter-typescript)：直接使用 MIT 许可官方依赖与公开 API，不 vendoring parser 源码。
+- [Aider RepoMap](https://github.com/Aider-AI/aider/blob/main/aider/repomap.py): symbol/path projection reference, without copied implementation/full project packaging.
+- [Repomix](https://github.com/yamadashy/repomix): bounded project aggregation reference, not default transfer of all content to models.
+- [Serena](https://github.com/oraios/serena): semantic navigation reference, without copied GPL application code or required language servers.
+- [py-tree-sitter](https://github.com/tree-sitter/py-tree-sitter), [JavaScript grammar](https://github.com/tree-sitter/tree-sitter-javascript), [TypeScript grammar](https://github.com/tree-sitter/tree-sitter-typescript): use official MIT dependencies/public APIs directly, without vendored parser source.

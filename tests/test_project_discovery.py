@@ -1,4 +1,4 @@
-"""从用户项目的真实源码发现结构，而不是让旧安装和产物占满扫描预算。"""
+"""Discover actual project structure without legacy installs/artifacts consuming scan budgets."""
 import subprocess
 
 from praxismesh.intelligence import Limits, analyze
@@ -70,7 +70,7 @@ def test_local_summary_has_file_evidence_not_fake_semantics(tmp_path):
     write(tmp_path, 'apps/ui/package.json', '{"scripts":{"start":"vite","test":"vitest"}}')
     write(tmp_path, 'packages/api/pyproject.toml', '[project]\nname="api"\n[project.scripts]\napi="api:main"\n')
     result = analyze(tmp_path)
-    assert result['overview']['languages'] == []  # 配置文件不冒充代码语言。
+    assert result['overview']['languages'] == []  # Configuration files are not code languages.
     assert len(result['overview']['entrypoints']) == 2
     assert result['semantic']['model_understanding'] == 'unknown'
     assert result['operational']['commands_executed'] is False

@@ -30,9 +30,9 @@ def test_cli_fresh_project_to_map_and_memory(sample, capsys):
     task = json.loads(capsys.readouterr().out)
     assert main(base + ["map", "scan", workspace["id"]]) == 0
     assert json.loads(capsys.readouterr().out)["schema"] == "agentos.project-map/1"
-    assert main(base + ["memory", "write", workspace["id"], "本地知识", "--source", "tested"]) == 0
+    assert main(base + ["memory", "write", workspace["id"], "Local knowledge", "--source", "tested"]) == 0
     capsys.readouterr()
-    assert main(base + ["memory", "search", workspace["id"], "知识"]) == 0
+    assert main(base + ["memory", "search", workspace["id"], "Knowledge"]) == 0
     assert json.loads(capsys.readouterr().out)["records"]
     assert main(base + ["events", workspace["id"], "--task-id", task["id"]]) == 0
     assert json.loads(capsys.readouterr().out)[0]["kind"] == "task.created"

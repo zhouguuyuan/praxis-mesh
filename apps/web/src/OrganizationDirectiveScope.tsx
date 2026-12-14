@@ -11,21 +11,21 @@ export function OrganizationDirectiveScope({input, currentWorkspaceId}: {
   input: ScopeInput;
   currentWorkspaceId?: string;
 }) {
-  // 多职责输入使用各自目标条款的规范范围，不把父记录误当组织广播。
+  // multi-responsibility input uses each target clause’s canonical scope without mistaking the parent record for an organization broadcast.
   if (input.intent !== 'directive' || input.targets?.length) return null;
   const workspace = input.workspace_id;
   const outside = workspace != null && currentWorkspaceId != null && workspace !== currentWorkspaceId;
-  return <section aria-label="已保存的指令范围">
-    <p className="hint"><strong>工作环境范围：</strong>{workspace === undefined
-      ? '未知：此响应未提供范围，请使用兼容后端核对。'
-      : workspace === null ? '同组织全部工作环境' : `仅工作环境 ${workspace}`}
-      {outside && <strong>（不适用于当前工作环境）</strong>}
+  return <section aria-label="Saved directive scope">
+    <p className="hint"><strong>Working environment scope:</strong>{workspace === undefined
+      ? 'Unknown: scope absent from this response; verify with a compatible backend.'
+      : workspace === null ? 'All working environments in this organization' : `Only working environment ${workspace}`}
+      {outside && <strong> (does not apply to the current environment)</strong>}
     </p>
-    <p className="hint">{input.role_id ? `职责 ${input.role_id}` : '组织级，未限定职责'}；
-      {input.task_id ? `仅任务 ${input.task_id}` : '未限定任务'}。
+    <p className="hint">{input.role_id ? `Responsibility ${input.role_id}` : 'Organization-level, no responsibility restriction'};
+      {input.task_id ? `Only task ${input.task_id}` : 'No task restriction'}.
       {input.status === 'active'
-        ? workspace === undefined ? '请先核对持久范围，再判断当前环境是否适用。' : '有效指令按此范围加载，不扩大原生权限。'
-        : '此记录尚未生效或已失效，不作为当前约束。'}
+        ? workspace === undefined ? 'Verify the persisted scope before deciding whether it applies here.' : 'Active directives load within this scope without expanding native permissions.'
+        : 'This record is not yet active or is invalid; it is not a current constraint.'}
     </p>
   </section>;
 }

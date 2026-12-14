@@ -1,4 +1,4 @@
-"""插件／调度 API 使用实际服务；高风险触发保持阻止，不运行模型。"""
+"""Actual plugin/scheduler services keep high-risk triggers blocked, without models."""
 from pathlib import Path
 
 import pytest
@@ -25,7 +25,7 @@ def test_real_plugin_install_profile_enable_disable_and_uninstall(client):
     listed = client.get("/api/plugins").json()
     assert listed["plugins"][0]["id"] == plugin_id
     assert listed["profile"] == "minimal"
-    # 权限清单必须由调用方明确传入，不从 manifest 自动授权。
+    # Callers explicitly provide permissions; never auto-grant from manifest.
     assert client.post(f"/api/plugins/{plugin_id}/enable", json={}).status_code == 422
     enabled = client.post(f"/api/plugins/{plugin_id}/enable", json={"granted_permissions": row["manifest"]["permissions"]})
     assert enabled.status_code == 200, enabled.text
@@ -47,7 +47,7 @@ def test_plugin_github_requires_immutable_revision_before_network(client):
 def test_github_subdirectory_rejected_before_network(client, monkeypatch, subdirectory):
     pytest.importorskip("packaging")
     def forbidden(*args, **kwargs):
-        raise AssertionError("不安全子目录不能发起下载")
+        raise AssertionError("Unsafe subdirectories must not start downloads")
     monkeypatch.setattr("praxismesh.plugins.manager.fetch_github", forbidden)
     response = client.post("/api/plugins/install-github", json={"repository": "example/example", "revision": "a" * 40,
                                                                "subdirectory": subdirectory})
@@ -59,7 +59,7 @@ def test_automation_defaults_disabled_and_explicit_tick_preserves_authorization(
     root = tmp_path / "project"
     root.mkdir()
     workspace_id = client.post("/api/workspaces", json={"path": str(root)}).json()["id"]
-    body = {"id": "verify-job", "task": {"workspace_id": workspace_id, "goal": "验证触发边界", "acceptance": ["原生权限保持"]},
+    body = {"id": "verify-job", "task": {"workspace_id": workspace_id, "goal": "Verify trigger boundaries", "acceptance": ["Native permissions retained"]},
             "run": {"runtime": "not-started-fixture"}, "risk": "high"}
     created = client.post("/api/automation/jobs", json=body)
     assert created.status_code == 201, created.text

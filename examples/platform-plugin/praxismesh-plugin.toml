@@ -1,8 +1,8 @@
 schema_version = 1
 id = "example.platform"
-name = "平台只读能力示例"
+name = "Read-only platform capabilities example"
 version = "1.0.0"
-description = "通过可信宿主绑定器读取已保存地图与可见记忆；不执行包内代码"
+description = "Read saved maps and visible memory through trusted host bindings without executing package code."
 requires_praxismesh = ">=2.0.0.dev1,<3"
 permissions = ["workspace.read", "context.read"]
 profiles = ["developer", "researcher"]
@@ -31,5 +31,5 @@ handler = "workflow.sequence"
 [extensions.config]
 steps = [
     {capability = "project.map"},
-    {capability = "context.search", arguments = {query = "示例知识", limit = 3}},
+    {capability = "context.search", arguments = {query = "Example knowledge", limit = 3}},
 ]

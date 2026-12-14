@@ -1,4 +1,4 @@
-"""公开插件SDK与生命周期服务；导入时不创建状态或导入安装包。"""
+"""Public plugin SDK/lifecycle services; importing creates no state and imports no installed package."""
 from .manager import PluginManager, Registry
 from .manifest import Extension, Manifest, PluginError, UnsupportedPlugin
 from .sdk import HostServices, Invocation, PluginSDK

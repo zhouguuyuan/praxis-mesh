@@ -1,4 +1,4 @@
-"""可加性组织迁移：旧任务保持原归属，不推断组织与角色。"""
+"""Additive organization migrations preserve legacy task ownership without inferred Organizations/Roles."""
 from .organization import DIRECTIVE_TARGET_SCHEMA, SCHEMA
 
 
@@ -10,7 +10,7 @@ def migrate(db, version=3):
     else:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'role_tasks' not in tables:
-            raise ValueError('检测到未发布的旧 v4 草稿数据库；请保留它并使用新的开发数据目录，不能猜测迁移归属')
+            raise ValueError('Unreleased old v4 draft database detected; preserve it and use a fresh development data directory rather than guessing migration ownership')
         columns = {row[1] for row in db.execute('PRAGMA table_info(directives)')}
         if 'received_by' not in columns:
             db.execute('ALTER TABLE directives ADD COLUMN received_by TEXT REFERENCES agents(id)')
@@ -20,6 +20,6 @@ def migrate(db, version=3):
             db.execute(statement)
     columns = {row[1] for row in db.execute('PRAGMA table_info(directives)')}
     if 'workspace_id' not in columns:
-        # 旧记录保留原有效范围，不从接收者或历史讨论猜测工作环境。
+        # Legacy records retain effective scope; never infer environments from receiver/history/discussion.
         db.execute('ALTER TABLE directives ADD COLUMN workspace_id TEXT REFERENCES workspaces(id)')
     db.execute('PRAGMA user_version=7')

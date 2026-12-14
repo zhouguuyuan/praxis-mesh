@@ -1,4 +1,4 @@
-"""组织浏览器验收专用后端；临时库与合成子进程，不调用模型或生产配置。"""
+"""Backend dedicated to organization browser acceptance; temporary database and synthetic subprocesses, no models or production configuration."""
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory

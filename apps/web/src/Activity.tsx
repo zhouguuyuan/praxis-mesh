@@ -36,19 +36,19 @@ export function Activity({events, connected, error}: {
     for (const event of events) {
       if(event.kind==='terminal.output'&&event.payload?.encoding==='base64'&&typeof event.payload.data==='string'){
         try {terminal.current.write(Uint8Array.from(atob(event.payload.data),character=>character.charCodeAt(0)));}
-        catch {setTerminalError('终端原始字节无法解码；没有用替代文本伪造输出');}
+        catch {setTerminalError('Unable to decode raw terminal bytes; no replacement text was used to fabricate output');}
       } else terminal.current.write(`[${formatTime(event.created_at)}] ${event.kind}\r\n${eventText(event)}\r\n`);
     }
   }, [events, output, ready]);
-  return <section className={`activity ${expanded?'':'activity-collapsed'}`} aria-label="真实运行活动">
+  return <section className={`activity ${expanded?'':'activity-collapsed'}`} aria-label="Actual run activity">
     <div className="section-toolbar"><div className="tabs">
-      <button className={!output ? 'selected' : ''} onClick={() => {setOutput(false);setExpanded(true);}}>实时活动</button>
-      <button className={output ? 'selected' : ''} onClick={() => {setOutput(true);setExpanded(true);}}>运行输出</button>
-    </div><button className="quiet-button activity-toggle" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'收起活动':`展开活动（${events.length}）`}</button><span className="stream-state"><i className={connected ? 'indicator good' : 'indicator'}/>{connected ? '事件流已连接' : '事件流未连接'}</span></div>
+      <button className={!output ? 'selected' : ''} onClick={() => {setOutput(false);setExpanded(true);}}>Live activity</button>
+      <button className={output ? 'selected' : ''} onClick={() => {setOutput(true);setExpanded(true);}}>Run output</button>
+    </div><button className="quiet-button activity-toggle" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded?'Collapse activity':`Expand activity (${events.length})`}</button><span className="stream-state"><i className={connected ? 'indicator good' : 'indicator'}/>{connected ? 'Event stream connected' : 'Event stream disconnected'}</span></div>
     {(error || terminalError) && <p className="inline-error">{error || terminalError}</p>}
-    {expanded&&(output ? <div className="terminal" ref={container} aria-label="只读运行输出；不是交互式Shell"/>
+    {expanded&&(output ? <div className="terminal" ref={container} aria-label="Read-only run output; not an interactive shell"/>
       : <div className="event-list">{events.length ? [...events].reverse().map(event => <div className="event-row" key={event.seq}>
-        <time>{formatTime(event.created_at)}</time><span className="event-kind">{eventLabel(event.kind)}</span><div>{eventText(event)}<details className="event-detail"><summary>原始记录</summary><code>{event.kind}</code><pre>{JSON.stringify(event.payload,null,2)}</pre></details></div>
-      </div>) : <p className="empty-inline">还没有此工作空间的公共活动。选择任务可查看该任务的私有运行事件。</p>}</div>)}
+        <time>{formatTime(event.created_at)}</time><span className="event-kind">{eventLabel(event.kind)}</span><div>{eventText(event)}<details className="event-detail"><summary>Raw record</summary><code>{event.kind}</code><pre>{JSON.stringify(event.payload,null,2)}</pre></details></div>
+      </div>) : <p className="empty-inline">No public activity for this workspace yet. Select a task to see its private run events.</p>}</div>)}
   </section>;
 }

@@ -1,4 +1,4 @@
-"""受控文件发布前检查任职与真实文件冲突；不调用模型。"""
+"""Controlled file publication checks appointment/actual conflicts before writes, without models."""
 import os
 
 import pytest
@@ -15,13 +15,13 @@ def work(tmp_path):
         now = [1000.0]
         service.clock = lambda: now[0]
         workspace = platform.workspaces.attach(root, kind='persistent')
-        organization = service.create('文件写入组织', workspace_id=workspace.id)
-        role = service.create_role(organization.id, '工程')
+        organization = service.create('File-writing organization', workspace_id=workspace.id)
+        role = service.create_role(organization.id, 'Project')
         agent = service.register(organization.id, workspace.id, 'manual')
         appointment = service.acquire(agent.id, role.id, ttl=10)
-        task = service.create_task(role.id, workspace.id, '保留文件与进度', ('内容可恢复',))
+        task = service.create_task(role.id, workspace.id, 'Preserve files/progress', ('Content recoverable',))
         execution = service.claim(appointment.id, appointment.token, task.id)
-        service.checkpoint(execution.id, appointment.token, {'artifacts': ['已有成果']})
+        service.checkpoint(execution.id, appointment.token, {'artifacts': ['Existing artifacts']})
         yield platform, service, root, workspace, organization, role, appointment, execution, now
 
 
@@ -32,8 +32,8 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
     target = root / 'result.txt'
     version, expected = 0, None
     if existing:
-        service.write_file(execution.id, appointment.token, 'result.txt', '已有用户成果')
-        version, expected = 1, '已有用户成果'
+        service.write_file(execution.id, appointment.token, 'result.txt', 'Existing user artifacts')
+        version, expected = 1, 'Existing user artifacts'
     previous = [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')]
     events = platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0]
     fsync = os.fsync
@@ -46,8 +46,8 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
 
     with monkeypatch.context() as patch:
         patch.setattr(os, 'fsync', expire_after_sync)
-        with pytest.raises(PermissionError, match='任职已失效'):
-            service.write_file(execution.id, appointment.token, 'result.txt', '失效执行不应发布',
+        with pytest.raises(PermissionError, match='fencing token expired'):
+            service.write_file(execution.id, appointment.token, 'result.txt', 'Expired execution must not publish',
                                expected_content=expected, expected_version=version)
     assert len(calls) == 1
     if existing:
@@ -58,7 +58,7 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
     assert [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')] == previous
     assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == events
 
-    # 实际重开 SQLite 后，继任者继承同一任务与检查点，而非重放旧写入。
+    # Reopen actual SQLite; successor inherits Task/checkpoint without replaying prior writes.
     with Platform(platform.store.home) as restarted:
         successor = restarted.organization
         successor.clock = lambda: now[0]
@@ -66,13 +66,13 @@ def test_expiry_during_fsync_rejects_publication_and_allows_takeover(work, monke
         lease = successor.acquire(agent.id, role.id)
         resumed = successor.claim(lease.id, lease.token, execution.task_id)
         assert lease.token > appointment.token
-        assert resumed.checkpoint == {'artifacts': ['已有成果']}
+        assert resumed.checkpoint == {'artifacts': ['Existing artifacts']}
         assert restarted.tasks.get(execution.task_id).owner_role_id == role.id
-        assert successor.write_file(resumed.id, lease.token, 'result.txt', '继任者已合并',
+        assert successor.write_file(resumed.id, lease.token, 'result.txt', 'Successor merged',
                                     expected_content=expected, expected_version=version)['version'] == version + 1
-        assert target.read_text() == '继任者已合并'
+        assert target.read_text() == 'Successor merged'
         with pytest.raises(PermissionError):
-            successor.write_file(execution.id, appointment.token, 'late.txt', '过期写入')
+            successor.write_file(execution.id, appointment.token, 'late.txt', 'Expired write')
         assert not (root / 'late.txt').exists()
 
 
@@ -82,11 +82,11 @@ def test_file_changed_during_fsync_is_not_overwritten(work, monkeypatch, tmp_pat
     target = root / 'result.txt'
     expected, version = None, 0
     if change in {'edit', 'delete'}:
-        service.write_file(execution.id, appointment.token, 'result.txt', '已有成果')
-        expected, version = '已有成果', 1
+        service.write_file(execution.id, appointment.token, 'result.txt', 'Existing artifacts')
+        expected, version = 'Existing artifacts', 1
     outside = tmp_path / 'outside.txt'
     if change == 'symlink':
-        outside.write_text('外部用户文件')
+        outside.write_text('External user file')
     writes = [dict(row) for row in platform.store.connection.execute('SELECT * FROM resource_writes')]
     events = platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0]
     fsync = os.fsync
@@ -94,7 +94,7 @@ def test_file_changed_during_fsync_is_not_overwritten(work, monkeypatch, tmp_pat
     def change_after_sync(fd):
         fsync(fd)
         if change in {'create', 'edit'}:
-            target.write_text('用户刚保存的修改')
+            target.write_text('User’s newly saved edits')
         elif change == 'delete':
             target.unlink()
         else:
@@ -103,16 +103,16 @@ def test_file_changed_during_fsync_is_not_overwritten(work, monkeypatch, tmp_pat
     with monkeypatch.context() as patch:
         patch.setattr(os, 'fsync', change_after_sync)
         with pytest.raises((ValueError, PermissionError)):
-            service.write_file(execution.id, appointment.token, 'result.txt', '不能覆盖新修改',
+            service.write_file(execution.id, appointment.token, 'result.txt', 'Never overwrite new edits',
                                expected_content=expected, expected_version=version)
     if change in {'create', 'edit'}:
-        assert target.read_text() == '用户刚保存的修改'
+        assert target.read_text() == 'User’s newly saved edits'
     elif change == 'delete':
         assert not target.exists()
     else:
         assert target.is_symlink() and target.readlink() == outside
         if change == 'symlink':
-            assert outside.read_text() == '外部用户文件'
+            assert outside.read_text() == 'External user file'
         else:
             assert not outside.exists()
     assert list(root.glob('.praxismesh-write-*')) == []
@@ -120,17 +120,17 @@ def test_file_changed_during_fsync_is_not_overwritten(work, monkeypatch, tmp_pat
     assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == events
     assert service.get_execution(execution.id).status == 'running'
 
-    # 冲突仅拒绝本次提交；人类保留或移除冲突后，当前任职可显式合并。
+    # Conflict rejects this submission only; after human resolution the current appointee may merge explicitly.
     if change in {'create', 'edit'}:
         expected = target.read_text()
     else:
         if target.is_symlink():
             target.unlink()
         expected = None
-    merged = service.write_file(execution.id, appointment.token, 'result.txt', '显式合并后的成果',
+    merged = service.write_file(execution.id, appointment.token, 'result.txt', 'Explicitly merged artifact',
                                 expected_content=expected, expected_version=version)
     assert merged['version'] == version + 1
-    assert target.read_text() == '显式合并后的成果'
+    assert target.read_text() == 'Explicitly merged artifact'
 
 
 def test_slow_write_with_valid_lease_still_publishes(work, monkeypatch):
@@ -142,8 +142,8 @@ def test_slow_write_with_valid_lease_still_publishes(work, monkeypatch):
         now[0] = appointment.expires_at - 1
 
     monkeypatch.setattr(os, 'fsync', sync_before_expiry)
-    result = service.write_file(execution.id, appointment.token, 'result.txt', '仍有有效任职')
+    result = service.write_file(execution.id, appointment.token, 'result.txt', 'still has active appointments')
     assert result['version'] == 1
-    assert (root / 'result.txt').read_text() == '仍有有效任职'
+    assert (root / 'result.txt').read_text() == 'still has active appointments'
     assert list(root.glob('.praxismesh-write-*')) == []
     assert platform.store.connection.execute("SELECT count(*) FROM events WHERE kind='resource.written'").fetchone()[0] == 1

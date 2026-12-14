@@ -1,4 +1,4 @@
-"""一次性组织工作 CLI；真实本机合成子进程，不访问模型或生产配置。"""
+"""One-shot organization CLI with actual local synthetic subprocesses, no models or production configuration."""
 import json
 import os
 import subprocess
@@ -20,13 +20,13 @@ def world(tmp_path, monkeypatch):
     (project / 'pyproject.toml').write_text('[project]\nname="fixture"\n')
     executable = tmp_path / 'claude'
     receipt = {'type': 'result', 'subtype': 'success', 'is_error': False,
-               'result': '合成工作完成', 'session_id': 'local-fixture-session'}
+               'result': 'Synthetic work finished', 'session_id': 'local-fixture-session'}
 
     def native(value=receipt, exit_code=0):
         executable.write_text('#!' + sys.executable + '\n'
                               'import json, pathlib, sys\n'
                               'pathlib.Path("prompt.txt").write_text(sys.stdin.read())\n'
-                              'pathlib.Path("delivered.txt").write_text("实际合成子进程成果")\n'
+                              'pathlib.Path("delivered.txt").write_text("Actual synthetic subprocess deliverable")\n'
                               f'print(json.dumps({value!r}, ensure_ascii=False))\n'
                               f'sys.exit({exit_code})\n')
         executable.chmod(0o700)
@@ -37,8 +37,8 @@ def world(tmp_path, monkeypatch):
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project)
         service = platform.organization
-        organization = service.create('一次性组织工作', workspace_id=workspace.id)
-        role = service.create_role(organization.id, '持续交付')
+        organization = service.create('One-shot organization work', workspace_id=workspace.id)
+        role = service.create_role(organization.id, 'Continuing delivery')
     return home, project, workspace, organization, role, native
 
 
@@ -50,19 +50,19 @@ def invoke(world, capsys, *options):
     return code, json.loads(captured.out) if captured.out else None, captured.err
 
 
-def add_task(world, goal='生成成果', priority=0):
+def add_task(world, goal='Generate deliverable', priority=0):
     home, _, workspace, _, role, _ = world
     with Platform(home) as platform:
         return platform.organization.create_task(role.id, workspace.id, goal,
-                                                  ['实际成果已经验证'], priority=priority)
+                                                  ['Actual deliverable verified'], priority=priority)
 
 
 def test_work_executes_one_claimed_task_and_preserves_unaccepted_result(world, capsys):
     home, project, _, organization, role, _ = world
-    low = add_task(world, '稍后处理', priority=1)
-    high = add_task(world, '当前优先工作', priority=10)
+    low = add_task(world, 'Handle later', priority=1)
+    high = add_task(world, 'Current priority work', priority=10)
     with Platform(home) as platform:
-        platform.organization.intake(organization.id, '不得扩大工具权限', 'human-rule',
+        platform.organization.intake(organization.id, 'Do not expand tool permissions', 'human-rule',
                                      intent='directive', role_id=role.id)
     code, output, error = invoke(world, capsys, '--execute', '--model', 'explicit-fixture-model')
     assert code == 0 and not error
@@ -72,19 +72,19 @@ def test_work_executes_one_claimed_task_and_preserves_unaccepted_result(world, c
     assert output['appointment']['agent_id'] == output['agent']['id']
     assert output['agent']['model'] == 'explicit-fixture-model'
     assert output['run']['status'] == 'succeeded'
-    assert output['task_status'] == 'running'  # 收据不是用户验收。
+    assert output['task_status'] == 'running'  # A receipt is not user acceptance.
     assert output['native_permissions_changed'] is False
-    assert (project / 'delivered.txt').read_text() == '实际合成子进程成果'
-    assert '不得扩大工具权限' in (project / 'prompt.txt').read_text()
+    assert (project / 'delivered.txt').read_text() == 'Actual synthetic subprocess deliverable'
+    assert 'Do not expand tool permissions' in (project / 'prompt.txt').read_text()
     with Platform(home) as platform:
         assert platform.tasks.get(low.id).status == 'ready'
         assert len(platform.tasks.runs(high.id)) == 1
         assert platform.tasks.runs(low.id) == []
         saved = platform.organization.get_execution(output['execution']['id'])
         assert saved.checkpoint['runtime_result']['receipt']['session_id'] == 'local-fixture-session'
-        # 用户实际读取成果后，使用返回的真实执行和代次验收，不重新执行模型。
+        # After actual inspection, accept using returned Execution/generation identities without rerunning the model.
         platform.organization.finish(saved.id, saved.token, 'done',
-                                      {'实际成果已经验证': '已读取delivered.txt并核对实际合成子进程成果'})
+                                      {'Actual deliverable verified': 'delivered.txt was read and the actual synthetic subprocess deliverable verified'})
         assert platform.tasks.get(high.id).status == 'done'
 
 
@@ -92,7 +92,7 @@ def test_work_executes_one_claimed_task_and_preserves_unaccepted_result(world, c
 def test_idle_work_never_constructs_runtime_or_creates_task(world, capsys, monkeypatch, specified_role):
     home, project, _, _, role, _ = world
     monkeypatch.setattr(cli, 'Platform', lambda data: Platform(
-        data, runtime_factory=lambda *args, **kwargs: pytest.fail('空闲不能调用 Runtime')))
+        data, runtime_factory=lambda *args, **kwargs: pytest.fail('Idle must not invoke Runtime')))
     options = ['--execute'] + (['--role-id', role.id] if specified_role else [])
     code, output, error = invoke(world, capsys, *options)
     assert code == 0 and not error
@@ -126,7 +126,7 @@ def test_missing_authorization_or_invalid_timeout_has_no_agent_or_run(world, cap
     ({'type': 'result', 'subtype': 'error', 'is_error': True}, 1, 'failed'),
     ({'type': 'result', 'subtype': 'success', 'is_error': False,
       'permission_denials': [{'tool_name': 'Write'}]}, 0, 'blocked'),
-    ({'result': '未知协议不等于成功'}, 0, 'unknown'),
+    ({'result': 'Unknown protocol is not success'}, 0, 'unknown'),
 ])
 def test_native_failure_denial_or_unknown_returns_nonzero_without_replay(
         world, capsys, receipt, native_exit, status):
@@ -148,7 +148,7 @@ def test_startup_error_fences_new_agent_without_discarding_work(world, capsys, m
     task = add_task(world)
     if failure == 'runtime-preflight':
         def reject(*args, **kwargs):
-            raise ValueError('合成 Runtime 前置检查失败')
+            raise ValueError('Synthetic Runtime preflight failed')
         monkeypatch.setattr(cli, 'Platform', lambda data: Platform(data, runtime_factory=reject))
         options = []
     else:
@@ -183,4 +183,4 @@ def test_real_cli_process_uses_one_entrypoint_without_copying_identity(world):
     output = json.loads(result.stdout)
     assert output['run']['status'] == 'succeeded'
     assert output['execution']['task_id'] == task.id
-    assert (project / 'delivered.txt').read_text() == '实际合成子进程成果'
+    assert (project / 'delivered.txt').read_text() == 'Actual synthetic subprocess deliverable'

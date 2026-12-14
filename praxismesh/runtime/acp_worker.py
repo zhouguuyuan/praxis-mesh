@@ -1,4 +1,4 @@
-"""隔离启动的官方 SDK 客户端；stdout 只输出结构化事实，不执行客户端工具。"""
+"""Isolated official SDK client; stdout emits structured facts only and executes no client tools."""
 from __future__ import annotations
 
 import argparse
@@ -20,11 +20,11 @@ def serialize(value):
 
 
 async def select_model(connection, session_id, session, requested_model):
-    """只消费 Agent 原生公开的模型选项；不把 model alias 当作已执行模型。"""
+    """Consume only Agent-published model options; aliases do not establish which model executed."""
     candidates = [option for option in (session.config_options or [])
                   if option.type == "select" and option.category == "model"]
     if len(candidates) != 1:
-        raise ValueError("ACP 模型选择需要一个明确的 category=model 配置选项；不猜测 mode 或权限选项")
+        raise ValueError("ACP model selection requires one explicit category=model option; never guess mode or permission options")
     option = candidates[0]
     values = []
     for item in option.options:
@@ -33,7 +33,7 @@ async def select_model(connection, session_id, session, requested_model):
         else:
             values.append(item.value)
     if requested_model not in values:
-        raise ValueError("请求的模型不在 Agent 原生公布的可选值中，不回退到其他模型")
+        raise ValueError("Requested model is absent from Agent-published choices; no fallback")
     response = await connection.set_config_option(
         config_id=option.id, session_id=session_id, value=requested_model,
     )
@@ -41,13 +41,13 @@ async def select_model(connection, session_id, session, requested_model):
                     if updated.id == option.id and updated.type == "select"
                     and updated.category == "model" and updated.current_value == requested_model]
     if len(acknowledged) != 1:
-        raise ValueError("Agent 未确认请求的模型配置，不继续 prompt 或重试")
+        raise ValueError("Agent did not confirm requested model configuration; no prompt or retry")
     emit("acp.model_selected", session_id=session_id, config_id=option.id,
          requested_model=requested_model, response=serialize(response))
 
 
 async def drive(args, prompt):
-    # 在导入可选依赖之前安装取消信号处理器，避免启用额外工具权限。
+    # Install cancellation signal handlers before optional imports, without adding tool permissions.
     cancelled = asyncio.Event()
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGUSR1, cancelled.set)
@@ -82,10 +82,10 @@ async def drive(args, prompt):
             )
             emit("acp.initialized", response=serialize(initialized))
             if initialized.protocol_version != PROTOCOL_VERSION:
-                raise ValueError("ACP 协议版本不匹配")
+                raise ValueError("ACP protocol version mismatch")
             if args.session:
                 if not initialized.agent_capabilities.load_session:
-                    emit("acp.error", code="unsupported_resume", message="Agent 未声明 session/load")
+                    emit("acp.error", code="unsupported_resume", message="Agent did not declare session/load")
                     return 2
                 session = await connection.load_session(cwd=args.cwd, session_id=args.session, mcp_servers=[])
                 session_id = args.session

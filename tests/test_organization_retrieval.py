@@ -1,4 +1,4 @@
-"""组织 SQLite 真源到可选向量检索的实际消费者；无模型、下载或服务调用。"""
+"""Actual consumer of organization SQLite truth through optional vector retrieval, without models, downloads or services."""
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -26,7 +26,7 @@ class TinyEmbedding:
 
 
 class LocalClientFixture:
-    """实现现有 Qdrant 调用形状；不假装真实 Qdrant 或模型性能验收。"""
+    """Match existing Qdrant call shapes without claiming actual Qdrant/model performance acceptance."""
     def __init__(self):
         self.points = {}
         self.ignore_filters = False
@@ -67,8 +67,8 @@ def world(tmp_path):
     with Platform(tmp_path / 'state', organization_index=backend) as platform:
         workspace = platform.workspaces.attach(root)
         service = platform.organization
-        org = service.create('组织知识实际消费者', workspace_id=workspace.id)
-        role = service.create_role(org.id, '执行研究')
+        org = service.create('Actual organization knowledge consumer', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Execution research')
         agent = service.register(org.id, workspace.id, 'manual')
         yield platform, service, workspace, org, role, agent, backend
 
@@ -88,10 +88,10 @@ def test_remember_index_semantic_query_and_question_share_current_sqlite_memory(
     payload = next(iter(backend.client.points.values())).payload
     assert 'content' not in payload and memory.content not in str(payload)
     assert not platform.store.connection.execute('SELECT 1 FROM contexts WHERE id=?', (memory.id,)).fetchone()
-    # 英文查询没有词法命中，确由注入的向量通道消费中文知识。
+    # English queries have no lexical hit; the injected vector path actually consumes Chinese knowledge as cross-language test data.
     assert [item.id for item in service.memories(org.id, 'role', role.id, query='execution friction')] == [memory.id]
     assert bridge.status['status'] == 'available'
-    # 在 Router 继续查询公共范围前，验证这次 Role 检索的完整向量过滤器。
+    # Check complete Role vector filters before Router continues searching public scopes.
     filters = {item.key: item.match.value for item in backend.client.last_filter.must}
     assert filters == {'record_type': 'organization_memory', 'organization_id': org.id,
                        'memory_scope': 'role', 'owner_id': role.id, 'embedding_model': backend.model_id}
@@ -105,7 +105,7 @@ def test_remember_index_semantic_query_and_question_share_current_sqlite_memory(
 @pytest.mark.parametrize('scope', ['organization', 'workspace', 'role', 'task', 'agent'])
 def test_all_five_scopes_have_real_owner_validation_and_vector_consumption(world, scope):
     _, service, workspace, org, role, agent, _ = world
-    task = service.create_task(role.id, workspace.id, '记忆作用域任务', ['人工验收'])
+    task = service.create_task(role.id, workspace.id, 'Memory-scope task', ['Human acceptance'])
     owner = {'organization': org.id, 'workspace': workspace.id, 'role': role.id, 'task': task.id, 'agent': agent.id}[scope]
     memory = knowledge(world, scope, owner)
     service.memory_retrieval.index(org.id, scope, owner, [memory.id])
@@ -114,9 +114,9 @@ def test_all_five_scopes_have_real_owner_validation_and_vector_consumption(world
 
 def test_forged_index_metadata_and_ignored_filters_cannot_cross_actual_owners(world):
     _, service, workspace, org, role, _, backend = world
-    other_role = service.create_role(org.id, '另一职责')
-    other_org = service.create('另一组织', workspace_id=workspace.id)
-    foreign_role = service.create_role(other_org.id, '外部职责')
+    other_role = service.create_role(org.id, 'Another responsibility')
+    other_org = service.create('Another organization', workspace_id=workspace.id)
+    foreign_role = service.create_role(other_org.id, 'External responsibility')
     memory = service.remember(other_org.id, 'role', foreign_role.id, '滑点秘密', 'fixture:private')
     bridge = service.memory_retrieval
     bridge.index(other_org.id, 'role', foreign_role.id, [memory.id])
@@ -124,7 +124,7 @@ def test_forged_index_metadata_and_ignored_filters_cannot_cross_actual_owners(wo
     point = backend.client.points[backend._point_id(memory.id)]
     point.payload.update(organization_id=org.id, owner_id=role.id)
     assert service.memories(org.id, 'role', role.id, query='friction') == []
-    with pytest.raises(ValueError, match='不属于'):
+    with pytest.raises(ValueError, match='outside'):
         bridge.index(org.id, 'role', other_role.id, [memory.id])
     with pytest.raises(ValueError):
         bridge(other_org.id, 'role', role.id, 'friction', [])
@@ -138,11 +138,11 @@ def test_invalidated_or_superseded_or_migrated_memory_is_never_trusted_from_old_
     current = service.remember(org.id, 'role', role.id, '滑点新结论', 'fixture:new', supersedes=old.id)
     assert service.memories(org.id, 'role', role.id, query='friction') == []
     bridge.index(org.id, 'role', role.id, [current.id])
-    target = service.create_role(org.id, '迁移后职责')
+    target = service.create_role(org.id, 'Migrated responsibility')
     platform.organization_evolution.transfer(role.id, target.id)
     assert service.memories(org.id, 'role', role.id, query='friction') == []
     assert service.memories(org.id, 'role', target.id, query='friction') == []
-    # 迁移的 SQLite 真源无需重建即可按字面查阅；语义投影须明确在新归属重新索引。
+    # Migrated SQLite content remains lexically readable without rebuilding; explicitly reindex semantic projections under new ownership.
     assert [item.id for item in service.memories(org.id, 'role', target.id, query='滑点')] == [current.id]
     bridge.index(org.id, 'role', target.id, [current.id])
     assert [item.id for item in service.memories(org.id, 'role', target.id, query='friction')] == [current.id]
@@ -153,18 +153,18 @@ def test_invalidated_or_superseded_or_migrated_memory_is_never_trusted_from_old_
 def test_mandatory_instructions_do_not_depend_on_ranking_or_embedding_health(world):
     _, service, workspace, org, role, agent, backend = world
     for index in range(101):
-        service.remember(org.id, 'role', role.id, '必须遵守指令' + str(index), 'human', kind='instruction')
-    instruction = service.remember(org.id, 'organization', org.id, '禁止发布', 'human', kind='constraint')
-    with pytest.raises(ValueError, match='正式指令'):
+        service.remember(org.id, 'role', role.id, 'Mandatory directive' + str(index), 'human', kind='instruction')
+    instruction = service.remember(org.id, 'organization', org.id, 'Do not publish', 'human', kind='constraint')
+    with pytest.raises(ValueError, match='formal directives'):
         service.memory_retrieval.index(org.id, 'organization', org.id, [instruction.id])
     backend.embedder.fail = True
     lease = service.acquire(agent.id, role.id)
-    task = service.create_task(role.id, workspace.id, '有强制纪律的工作', ['人工验收'])
+    task = service.create_task(role.id, workspace.id, 'Work with mandatory rules', ['Human acceptance'])
     execution = service.claim(lease.id, lease.token, task.id)
     calls = len(backend.embedder.calls)
     context = service.build_context(execution.id, lease.token)
     assert len(context['instructions']) == 102
-    assert any(row['content'] == '禁止发布' for row in context['instructions'])
+    assert any(row['content'] == 'Do not publish' for row in context['instructions'])
     assert len(backend.embedder.calls) == calls
 
 
@@ -172,13 +172,13 @@ def test_explicit_backend_failure_is_visible_and_default_fts_still_works(world):
     platform, service, _, org, role, _, backend = world
     memory = knowledge(world)
     backend.embedder.fail = True
-    with pytest.raises(ValueError, match='组织向量检索不可用') as error:
+    with pytest.raises(ValueError, match='Organization vector retrieval unavailable') as error:
         service.memories(org.id, 'role', role.id, query='滑点')
     assert 'private-path' not in str(error.value)
     assert service.memory_retrieval.status['status'] == 'degraded'
     assert [item.id for item in service.memories(org.id, 'role', role.id)] == [memory.id]
     home = platform.store.home
-    # 另一个普通 Platform 没有组织索引，不自动加载模型、创建向量库或依赖旧context_index。
+    # Another ordinary Platform has no organization index and never loads models, creates vector stores or depends on old context_index automatically.
     with Platform(home) as plain:
         assert plain.organization.memory_retrieval is None
         assert [item.id for item in plain.organization.memories(org.id, 'role', role.id, query='滑点')] == [memory.id]

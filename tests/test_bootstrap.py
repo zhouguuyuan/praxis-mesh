@@ -1,4 +1,4 @@
-"""部署入口拒绝接管未知状态，并把 installed 与 ready 分开。"""
+"""Deployment rejects unknown-state takeover and distinguishes installed from ready."""
 import json
 import subprocess
 
@@ -12,7 +12,7 @@ def test_unknown_prefix_is_untouched(tmp_path):
     prefix.mkdir(mode=0o700)
     saved = prefix / "user-file"
     saved.write_text("preserve")
-    with pytest.raises(bootstrap.BootstrapError, match="拒绝接管"):
+    with pytest.raises(bootstrap.BootstrapError, match="takeover refused"):
         bootstrap.claim_prefix(prefix)
     assert [p.name for p in prefix.iterdir()] == ["user-file"]
     assert saved.read_text() == "preserve"
@@ -24,7 +24,7 @@ def test_owned_prefix_reuses_data_but_rejects_live_lock(tmp_path):
         (prefix / "data").mkdir()
         saved = prefix / "data" / "user-artifact"
         saved.write_text("retained")
-        with pytest.raises(bootstrap.BootstrapError, match="正在安装或前台运行"):
+        with pytest.raises(bootstrap.BootstrapError, match="installing or running in foreground"):
             bootstrap.claim_prefix(prefix)
     with bootstrap.claim_prefix(prefix):
         assert saved.read_text() == "retained"
@@ -44,7 +44,7 @@ def test_symlink_targets_are_not_adopted(tmp_path, linked):
     else:
         with bootstrap.claim_prefix(prefix):
             (prefix / linked).symlink_to(target, target_is_directory=True)
-    with pytest.raises(bootstrap.BootstrapError, match="符号链接"):
+    with pytest.raises(bootstrap.BootstrapError, match="[Ss]ymbolic[- ]links?"):
         bootstrap.claim_prefix(prefix)
     assert list(target.iterdir()) == []
 

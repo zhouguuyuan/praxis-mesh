@@ -1,4 +1,4 @@
-"""原生插件接线的合成进程验收；不登录、不调用模型、不读取宿主账号。"""
+"""Synthetic process acceptance for native plugin integration; no login, model calls or host-account reads."""
 from copy import deepcopy
 import io
 import json
@@ -50,7 +50,7 @@ module="fixture.service"
             stream.add(path, arcname='root/' + path.name)
     monkeypatch.setattr('praxismesh.plugins.manager.fetch_github', lambda *a, **kw: archive.getvalue())
     registry = Registry({'schema': 'agentos.plugin-index/1', 'plugins': [
-        {'id': 'orchestra', 'repository': 'example/fixture', 'revision': REVISION, 'version': '0.1.0', 'description': '合成'}]})
+        {'id': 'orchestra', 'repository': 'example/fixture', 'revision': REVISION, 'version': '0.1.0', 'description': 'Synthetic'}]})
     result = deployment.deploy(manager, registry, 'orchestra', granted_permissions=PERMISSIONS,
                                runner=runner, start_service=False)
     assert len(calls) == 3 and result['service'] is None
@@ -84,7 +84,7 @@ def test_api_native_without_config_or_service_keeps_native_model_default(native,
                     headers={'Authorization': 'Bearer synthetic'}) as client:
         workspace = client.post('/api/workspaces', json={'path': str(project)}).json()
         task = client.post('/api/tasks', json={'workspace_id': workspace['id'], 'goal': 'synthetic task',
-                                              'acceptance': ['调用方检查实际产物']}).json()
+                                              'acceptance': ['Caller inspects actual deliverable']}).json()
         body = {'runtime': 'orchestra', 'execution_mode': 'native', 'channel': 'claude-native'}
         if explicit:
             body.update(model='native-model', timeout=23)
@@ -116,9 +116,9 @@ def test_invalid_selection_never_starts(native, options):
 
 def test_managed_without_owned_service_never_falls_back_to_production_gateway(native, tmp_path):
     project = tmp_path / 'project'; project.mkdir()
-    request = RuntimeRequest('no_implicit_gateway', '合成', project)
+    request = RuntimeRequest('no_implicit_gateway', 'Synthetic', project)
     with runtime_for('orchestra', native[0].root.parent) as adapter:
-        with pytest.raises(PluginError, match='不会自动连接其他网关'):
+        with pytest.raises(PluginError, match='other gateways are never connected automatically'):
             adapter.command(request)
     with runtime_for('orchestra', native[0].root.parent, gateway_url='http://127.0.0.1:9') as adapter:
         assert adapter.command(request)[-2:] == ['--gateway-url', 'http://127.0.0.1:9']
@@ -132,7 +132,7 @@ def test_native_discovery_uses_isolated_cli_even_without_configuration(native, m
                'assert sys.argv[1:]==["-I","-m","fixture","targets"]\n'
                'assert sys.stdin.read()==""\n'
                f'print(json.dumps({CATALOG!r}))\n')
-    monkeypatch.setattr(plugin_targets, '_get', lambda *a: pytest.fail('原生发现不允许 HTTP'))
+    monkeypatch.setattr(plugin_targets, '_get', lambda *a: pytest.fail('Native discovery must not use HTTP'))
     value = plugin_targets.describe_native(manager, 'orchestra')
     assert [row['id'] for row in value['channels']] == NATIVE['channels']
     assert value['channels'][0]['available'] is True
@@ -181,7 +181,7 @@ def test_run_preserves_mode_on_denial_timeout_and_cancel_no_replay(native, tmp_p
     project = tmp_path / 'project'; project.mkdir()
     with Platform(native[0].root.parent) as platform:
         workspace = platform.workspaces.attach(project)
-        task = platform.tasks.create(workspace.id, '合成任务', acceptance=['人工检查'])
+        task = platform.tasks.create(workspace.id, 'Synthetic task', acceptance=['Manual inspection'])
         run = platform.run(task.id, 'orchestra', execution_mode='native', channel='claude-native', timeout=1,
                            on_started=(lambda run_id: platform.cancel(run_id)) if ending == 'cancelled' else None)
         assert run.status == {'denied': 'blocked', 'timeout': 'failed', 'cancelled': 'cancelled'}[ending]
@@ -237,7 +237,7 @@ def test_api_and_cli_install_only_preserve_explicit_choice(native, monkeypatch):
     from praxismesh.cli import parser
     manager, _, registry = native
     monkeypatch.setattr(deployment, 'marketplace', lambda: registry)
-    monkeypatch.setattr(deployment, '_control_service', lambda *a, **kw: pytest.fail('仅安装不能启动服务'))
+    monkeypatch.setattr(deployment, '_control_service', lambda *a, **kw: pytest.fail('Installation alone must not start services'))
     with TestClient(create_app(manager.root.parent, token='synthetic'), base_url='http://127.0.0.1:8766',
                     headers={'Authorization': 'Bearer synthetic'}) as client:
         response = client.post('/api/plugins/orchestra/deploy', json={'granted_permissions': PERMISSIONS,

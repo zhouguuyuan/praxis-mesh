@@ -1,4 +1,4 @@
-"""OpenCode 原生 JSON CLI；stdin 传入提示，不使用自动批准选项。"""
+"""OpenCode native JSON CLI; prompt over stdin without automatic approval flags."""
 from __future__ import annotations
 
 from .process import ProcessRuntime, RuntimeEvent, RuntimeRequest
@@ -29,7 +29,7 @@ class OpenCodeRuntime(ProcessRuntime):
         if kind == "text":
             return [RuntimeEvent("agent.message", {"text": part.get("text", "")})]
         if kind == "tool_use":
-            # CLI 仅在工具完成时上报；不能伪造之前的 tool.started。
+            # CLI reports tools only on completion; never fabricate an earlier tool.started.
             return [RuntimeEvent("tool.finished", part)]
         if kind == "step_finish":
             events = []

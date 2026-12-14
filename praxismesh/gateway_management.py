@@ -1,4 +1,4 @@
-"""复用网关唯一候选配置 producer；不写 live，不接受任意代理路径。"""
+"""Reuse the gateway’s sole candidate-configuration producer; no live writes or arbitrary proxy paths."""
 from __future__ import annotations
 
 import json
@@ -35,15 +35,15 @@ def _members(source, canonical, catalog):
     aliases = source.get('aliases')
     rows = aliases.get(canonical) if isinstance(aliases, dict) else None
     if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
-        _failure(502, 'Super/Sub 模型池未就绪；请先在网关配置执行目标。')
+        _failure(502, 'Super/Sub model pools are not ready; configure gateway execution targets first.')
     members = []
     for row in rows:
         if not isinstance(row, dict) or not all(_name(row.get(key)) for key in ('provider', 'model')):
-            _failure(502, '网关兼容模型池格式不兼容；请检查网关版本。')
-        # 历史 HTTP 池没有执行目标 ID，以带来源前缀的界面 ID 保留原有成员。
+            _failure(502, 'Gateway compatibility-pool schema is incompatible; inspect the gateway version.')
+        # Historical HTTP pools lack execution-target IDs; preserve members through source-prefixed UI IDs.
         target_id = f"legacy:{row['provider']}/{row['model']}"
         if not _name(target_id):
-            _failure(502, '网关兼容模型池名称过长；请检查配置。')
+            _failure(502, 'Gateway compatibility-pool name is too long; inspect configuration.')
         if not any(target['id'] == target_id for target in catalog):
             catalog.append({'id': target_id, 'provider': row['provider'], 'model': row['model'],
                             'agent': None, 'channel': 'gateway', 'capabilities': [], 'legacy': True})
@@ -54,17 +54,17 @@ def _members(source, canonical, catalog):
 def _project(data, url):
     candidate, running = data.get('candidate'), data.get('running')
     if not isinstance(candidate, dict) or not isinstance(running, dict):
-        _failure(502, '网关候选配置不可读取；请在网关控制台修复配置后刷新。')
+        _failure(502, 'Gateway candidate configuration is unreadable; repair it in the gateway console, then refresh.')
     revision = data.get('revision')
     if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
-        _failure(502, '网关未提供配置版本，暂不能安全保存；请更新网关后重试。')
+        _failure(502, 'Gateway supplied no configuration revision; safe saving is unavailable until the gateway is updated.')
     targets = candidate.get('execution_targets')
     if not isinstance(targets, list) or len(targets) > 200:
-        _failure(502, '当前网关未提供统一执行目标目录；请更新网关后管理 Super/Sub。')
+        _failure(502, 'Gateway lacks the shared execution-target catalog; update before managing Super/Sub.')
     catalog = []
     for target in targets:
         if not isinstance(target, dict) or not _name(target.get('id')) or not _name(target.get('model')):
-            _failure(502, '网关执行目标目录格式不兼容；请检查网关版本。')
+            _failure(502, 'Gateway execution-target catalog schema is incompatible; inspect the gateway version.')
         catalog.append({key: target.get(key) if _name(target.get(key)) else None
                         for key in ('id', 'model', 'provider', 'agent')}
                        | {'channel': target.get('channel') if target.get('channel') in {'gateway', 'seatmux', 'claude-official'} else None,
@@ -77,10 +77,10 @@ def _project(data, url):
             members, target_format = _members(source, canonical, catalog)
             if (not isinstance(members, list) or not members or len(members) > 200
                     or any(not _name(item) for item in members) or len(set(members)) != len(members)):
-                _failure(502, 'Super/Sub 模型池未就绪；请先在网关配置执行目标。')
+                _failure(502, 'Super/Sub model pools are not ready; configure gateway execution targets first.')
             snapshots.append(members)
         if any(member not in {target['id'] for target in catalog} for member in snapshots[1]):
-            _failure(502, '候选池引用了不存在的执行目标；请先修复网关候选。')
+            _failure(502, 'Candidate pool references nonexistent execution targets; repair gateway candidates first.')
         pools.append({'id': role, 'label': role.capitalize() if role == 'super' else 'Sub',
                       'running': snapshots[0], 'candidate': snapshots[1], 'target_format': target_format})
     return {'schema': SCHEMA, 'configured': True, 'available': True, 'url': url,
@@ -92,13 +92,13 @@ def _project(data, url):
 def _translate(exc):
     if isinstance(exc, HTTPError):
         if exc.code == 409:
-            _failure(409, '配置已被其他页面修改；请刷新模型池，再重新保存。')
+            _failure(409, 'Configuration changed in another page; refresh model pools before saving again.')
         if exc.code in {400, 404, 422}:
-            _failure(422, '网关拒绝了本次成员配置；请刷新可选目标后重试。')
-        _failure(502, f'网关管理请求失败（HTTP {exc.code}）；未自动重试，请刷新确认候选状态。')
+            _failure(422, 'Gateway rejected this member configuration; refresh available targets before retrying.')
+        _failure(502, f'Gateway management request failed (HTTP {exc.code}); no automatic retry. Refresh to confirm candidate state.')
     if isinstance(exc, (URLError, TimeoutError, OSError)):
-        _failure(503, '无法连接网关或请求超时；未自动重试，请刷新确认候选状态。')
-    _failure(502, '网关管理响应格式不兼容或超过大小限制；请检查网关版本。')
+        _failure(503, 'Cannot connect to gateway or request timed out; no automatic retry. Refresh to confirm candidate state.')
+    _failure(502, 'Gateway management response is incompatible or oversized; inspect the gateway version.')
 
 
 def describe(url: str | None) -> dict:
@@ -117,33 +117,33 @@ def describe(url: str | None) -> dict:
 def replace_pool(url: str | None, *, pool: str, targets: list[str], revision: str) -> dict:
     base = validate_gateway_url(url)
     if base is None:
-        _failure(409, '尚未连接网关；请先连接再配置模型池。')
+        _failure(409, 'Gateway is not connected; connect before configuring model pools.')
     if pool not in _POOLS:
-        _failure(422, '只允许编辑 Super 或 Sub 模型池。')
+        _failure(422, 'Only Super or Sub model pools may be edited.')
     if (not isinstance(targets, list) or not 1 <= len(targets) <= 200
             or any(not _name(target) for target in targets) or len(set(targets)) != len(targets)):
-        _failure(422, '模型池至少保留一个目标，成员不能重复。')
+        _failure(422, 'Model pools require at least one target without duplicate members.')
     if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
-        _failure(422, '配置版本无效；请刷新模型池后保存。')
+        _failure(422, 'Invalid configuration revision; refresh model pools before saving.')
     current = describe(base)
     if current['revision'] != revision:
-        _failure(409, '配置已被其他页面修改；请刷新模型池，再重新保存。')
+        _failure(409, 'Configuration changed in another page; refresh model pools before saving again.')
     if set(targets) - {target['id'] for target in current['catalog']}:
-        _failure(422, '选择的执行目标不在网关目录中；请刷新后重新选择。')
+        _failure(422, 'Selected execution target is absent from the gateway catalog; refresh and reselect.')
     if pool == 'sub' and any(target['id'] in targets and 'native_session' in target['capabilities'] and 'native_task' not in target['capabilities']
                              for target in current['catalog']):
-        _failure(422, '原生会话目标仅用于 Super，不能作为 Sub 无头执行目标。')
+        _failure(422, 'Native-session targets support Super only, not Sub headless execution.')
     selected = [next(item for item in current['catalog'] if item['id'] == target) for target in targets]
     target_format = next(item['target_format'] for item in current['pools'] if item['id'] == pool)
     if target_format == 'provider_models':
         if any(item['provider'] is None for item in selected):
-            _failure(422, '当前兼容 HTTP 池只能添加 HTTP 目标；原生目标需使用网关统一执行池。')
+            _failure(422, 'Current compatibility HTTP pools accept HTTP targets only; native targets require shared gateway execution pools.')
         outgoing = [{'provider': item['provider'], 'model': item['model']} for item in selected]
         if len({(item['provider'], item['model']) for item in outgoing}) != len(outgoing):
-            _failure(422, '兼容池不能重复添加同一个 Provider/Model。')
+            _failure(422, 'Compatibility pools cannot duplicate Provider/Model pairs.')
     else:
         if any(item.get('legacy') for item in selected):
-            _failure(422, '此成员尚未登记为统一执行目标，请在网关登记后添加。')
+            _failure(422, 'This member is not registered as a shared execution target; register it in the gateway first.')
         outgoing = targets
     body = json.dumps({'pool': _POOLS[pool], 'targets': outgoing, 'revision': revision}).encode()
     request = Request(base + '/admin/model-config/pools', data=body, method='PUT',
@@ -157,9 +157,9 @@ def replace_pool(url: str | None, *, pool: str, targets: list[str], revision: st
             raise ValueError('oversized')
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get('saved') is not True or data.get('published') is not False:
-            _failure(502, '网关没有确认候选保存；未自动重试，请刷新确认。')
+            _failure(502, 'Gateway did not confirm candidate save; no automatic retry. Refresh to confirm.')
         return _project(data, base) | {'saved': True, 'published': False,
-                                     'notice': '模型池候选已保存，运行配置尚未改变。'}
+                                     'notice': 'Model-pool candidates saved; runtime configuration is unchanged.'}
     except GatewayManagementError:
         raise
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, TypeError) as exc:

@@ -1,4 +1,4 @@
-"""公开前检查使用临时 Git 仓库，不联网、不提交真实项目或输出密钥正文。"""
+"""Public-source checks use temporary Git repositories, without network, real-project commits or secret contents."""
 import importlib.util
 import json
 from pathlib import Path
@@ -108,7 +108,7 @@ def test_large_source_is_explicitly_unscanned_not_passed(repository, monkeypatch
 def test_shallow_history_is_rejected(repository, tmp_path):
     clone = tmp_path / "shallow"
     subprocess.run(["git", "clone", "-q", "--depth", "1", repository.as_uri(), str(clone)], check=True, capture_output=True)
-    with pytest.raises(ValueError, match="浅克隆"):
+    with pytest.raises(ValueError, match="Shallow clones"):
         public_source.check(clone, history=True)
 
 

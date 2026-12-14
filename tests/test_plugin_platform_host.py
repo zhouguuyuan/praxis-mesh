@@ -1,4 +1,4 @@
-"""安装声明式插件后消费真实 Platform 只读服务；不联网、不启动 Runtime。"""
+"""Install a declarative plugin and consume real read-only Platform services without network or Runtime execution."""
 import asyncio
 import json
 from pathlib import Path
@@ -13,13 +13,13 @@ from praxismesh.sdk import Platform
 @pytest.fixture
 def platform(tmp_path):
     def forbidden(*args, **kwargs):
-        raise AssertionError("只读插件不得启动 Runtime")
+        raise AssertionError("Read-only plugins must not start a Runtime")
     workspace = tmp_path / "project"
     workspace.mkdir()
     (workspace / "main.py").write_text("def hello():\n    return 1\n")
     with Platform(tmp_path / "state", runtime_factory=forbidden) as platform:
         current = platform.workspaces.attach(workspace)
-        task = platform.tasks.create(current.id, "读取项目摘要", acceptance=("只读返回绑定范围",), slice_id="slice-a")
+        task = platform.tasks.create(current.id, "Read project summary", acceptance=("Read-only results stay within the bound scope",), slice_id="slice-a")
         run = platform.tasks.create_run(task.id, "fixture")
         yield platform, current, task, run
 
@@ -30,8 +30,8 @@ def install(tmp_path, capability="context.search", *, permissions=("context.read
     config = ('steps = [{capability="project.map"}, {capability="task.get"}]' if workflow
               else 'capability = ' + json.dumps(capability))
     (package / "praxismesh-plugin.toml").write_text(
-        'schema_version = 1\nid = "example.platform"\nname = "平台只读插件"\n'
-        'version = "1.0.0"\ndescription = "集成测试"\nrequires_praxismesh = ">=2.0.0.dev1,<3"\n'
+        'schema_version = 1\nid = "example.platform"\nname = "Read-only platform plugin"\n'
+        'version = "1.0.0"\ndescription = "Integration test"\nrequires_praxismesh = ">=2.0.0.dev1,<3"\n'
         'profiles = ["developer"]\npermissions = ' + json.dumps(list(permissions)) + '\n'
         '[[extensions]]\nid = "main"\nkind = "declarative"\npoint = "' + ('workflow' if workflow else 'tool') + '"\n'
         'handler = "' + ('workflow.sequence' if workflow else 'capability.call') + '"\n'
@@ -52,8 +52,8 @@ def enabled(tmp_path, capability="context.search", *, permissions=("context.read
 
 
 def seed(platform, workspace, task, run):
-    peer = platform.tasks.create(workspace.id, "同片任务", acceptance=("隔离校验",), slice_id=task.slice_id)
-    other = platform.tasks.create(workspace.id, "异片任务", acceptance=("隔离校验",), slice_id="slice-b")
+    peer = platform.tasks.create(workspace.id, "Same-slice task", acceptance=("Check isolation",), slice_id=task.slice_id)
+    other = platform.tasks.create(workspace.id, "Different-slice task", acceptance=("Check isolation",), slice_id="slice-b")
     peer_run = platform.tasks.create_run(peer.id, "fixture")
     other_run = platform.tasks.create_run(other.id, "fixture")
     engine = platform.context(run_id=run.id)
@@ -133,7 +133,7 @@ def test_task_get_reads_only_bound_task_without_changing_status(platform, tmp_pa
 def test_plugin_cannot_override_bound_identity(platform, tmp_path, key):
     app, workspace, _, run = platform
     manager = enabled(tmp_path)
-    with pytest.raises(PluginError, match="身份只能由可信宿主绑定") as error:
+    with pytest.raises(PluginError, match="only trusted hosts bind") as error:
         invoke(manager, platform_host(app, run_id=run.id), {"query": "needle", key: "foreign"})
     assert error.value.code == "invalid_data"
 
@@ -200,8 +200,8 @@ def test_map_preserves_inference_unknown_validation_and_truncation(platform, tmp
 def test_binding_rejects_changed_run_ownership(platform, tmp_path):
     app, workspace, task, run = platform
     host = platform_host(app, run_id=run.id)
-    other = app.tasks.create(workspace.id, "另一任务片", acceptance=("保持隔离",), slice_id="other-slice")
-    # 模拟宿主迁移/修复改变归属；已发出的绑定不能悄悄获得另一片的读取能力。
+    other = app.tasks.create(workspace.id, "Another task slice", acceptance=("Preserve isolation",), slice_id="other-slice")
+    # Simulate host migration/repair; old bindings must not silently gain another slice’s visibility.
     with app.store.transaction() as db:
         db.execute("UPDATE runs SET task_id=? WHERE id=?", (other.id, run.id))
     manager = enabled(tmp_path, "task.get")
@@ -268,7 +268,7 @@ def test_shipped_example_installs_and_consumes_real_platform(platform, tmp_path)
     app, workspace, _, _ = platform
     app.scan(workspace.id)
     engine = app.context(workspace_id=workspace.id)
-    memory = engine.write(engine.workspace_scope(workspace.id), "示例知识：地图是静态观察", source="example")
+    memory = engine.write(engine.workspace_scope(workspace.id), "Example knowledge: maps are static observations", source="example")
     manager = PluginManager(tmp_path / "example-state")
     manager.install_directory(Path(__file__).resolve().parents[1] / "examples/platform-plugin")
     manager.enable("example.platform", granted_permissions=["workspace.read", "context.read"])

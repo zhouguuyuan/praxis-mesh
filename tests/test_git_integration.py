@@ -1,4 +1,4 @@
-"""只在隔离临时仓库验证 Git，不提交本源码仓库，不调用模型。"""
+"""Only isolated temporary Git repositories, without source-repository commits/models."""
 import json
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ def project(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / "config"))
-    # 不读取调用者的身份、签名或全局 Git 配置。
+    # Never read caller identity/signing/global Git configuration.
     for key in list(os.environ):
         if key.startswith("GIT_"):
             monkeypatch.delenv(key)
@@ -84,7 +84,7 @@ def test_native_success_is_not_acceptance(project):
     source = task(api, workspace, root, accepted=False)
     count = git(root, "count-objects", "-v")
     assert api.tasks.get(source.id).status == "awaiting_acceptance"
-    with pytest.raises(GitError, match="实际验收"):
+    with pytest.raises(GitError, match="actual Task acceptance"):
         api.git(workspace.id).snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "count-objects", "-v") == count
 
@@ -116,7 +116,7 @@ def test_literal_paths_deletion_modes_and_raw_bytes_without_filters(project):
     api, workspace, root = project
     source = task(api, workspace, root)
     (root / "base.txt").unlink()
-    name = ":(glob)*成果.txt"
+    name = ":(glob)*artifact.txt"
     (root / name).write_bytes(b"raw\r\n")
     (root / name).chmod(0o755)
     (root / ".gitattributes").write_text("* filter=untrusted\n")
@@ -136,7 +136,7 @@ def test_existing_snapshot_is_never_overwritten(project):
     service = api.git(workspace.id)
     first = service.snapshot(source.id, ["result.txt"], apply=True)
     (root / "result.txt").write_text("changed after acceptance")
-    with pytest.raises(GitError, match="不会覆盖"):
+    with pytest.raises(GitError, match="no overwrite"):
         service.snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "rev-parse", first["ref"]) == first["commit"]
     assert any(e["kind"] == "git.snapshot_failed" for e in api.events(workspace.id, task_id=source.id))
@@ -147,7 +147,7 @@ def test_real_head_trigger_uses_existing_automation_deduplication(project):
     scheduler = api.automation()
     scheduler.create_job("git-build", workspace_id=workspace.id, callback="project_scan", trigger="git")
     service = api.git(workspace.id)
-    with pytest.raises(ValueError, match="禁用"):
+    with pytest.raises(ValueError, match="disabled"):
         service.trigger("git-build")
     scheduler.set_enabled("git-build", True)
     first = service.trigger("git-build")
@@ -197,7 +197,7 @@ def test_native_ref_gate_is_not_bypassed_and_error_is_persistent(project):
     hook.write_text('#!/bin/sh\nif [ "$1" = prepared ]; then exit 1; fi\nexit 0\n')
     hook.chmod(0o755)
     head = git(root, "rev-parse", "HEAD")
-    with pytest.raises(GitError, match="不自动重试"):
+    with pytest.raises(GitError, match="without automatic retry"):
         api.git(workspace.id).snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "rev-parse", "HEAD") == head
     assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
@@ -211,7 +211,7 @@ def test_author_failure_does_not_undo_actual_task_acceptance(project):
     api, workspace, root = project
     source = task(api, workspace, root, accepted=False)
     git(root, "config", "--unset", "user.email")
-    with pytest.raises(GitError, match="任务已验收"):
+    with pytest.raises(GitError, match="Task accepted"):
         api.complete_with_git(source.id, {"artifact checked": "checked fixture"}, paths=["result.txt"])
     assert api.tasks.get(source.id).status == "succeeded"
     assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
@@ -231,7 +231,7 @@ def test_ref_publication_uses_compare_and_swap(project, monkeypatch):
             git(root, "update-ref", args[1], other)
         return original(*args, **kwargs)
     monkeypatch.setattr(service, "_git", race)
-    with pytest.raises(GitError, match="不自动重试"):
+    with pytest.raises(GitError, match="without automatic retry"):
         service.snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "rev-parse", f"refs/praxismesh/tasks/{source.id}") == other
 
@@ -250,12 +250,12 @@ def test_snapshot_event_failure_reports_already_published_ref(project, monkeypat
                 raise OSError("fixture database write failure")
         return original(kind, *args)
     monkeypatch.setattr(service, "_event", fail_created)
-    with pytest.raises(GitError, match="ref 已创建") as failure:
+    with pytest.raises(GitError, match="ref was created") as failure:
         service.snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "show", f"refs/praxismesh/tasks/{source.id}:result.txt") == "generated"
     events = [e for e in api.events(workspace.id, task_id=source.id) if e["kind"] == "git.snapshot_failed"]
     if database_read_only:
-        assert "失败事件也未保存" in str(failure.value)
+        assert "failure event was also not saved" in str(failure.value)
         assert not events
         api.store.connection.execute("PRAGMA query_only=OFF")
     else:
@@ -271,7 +271,7 @@ def test_auto_git_keeps_acceptance_fact_when_database_becomes_read_only(project,
         api.store.connection.execute("PRAGMA query_only=ON")
         return accepted
     monkeypatch.setattr(api, "complete_task", accept_then_read_only)
-    with pytest.raises(GitError, match="任务已验收"):
+    with pytest.raises(GitError, match="Task accepted"):
         api.complete_with_git(source.id, {"artifact checked": "checked fixture"}, paths=["result.txt"])
     assert api.tasks.get(source.id).status == "succeeded"
     assert git(root, "for-each-ref", "refs/praxismesh/tasks") == ""
@@ -283,7 +283,7 @@ def test_file_size_budget_is_not_silently_truncated(project):
     source = task(api, workspace, root)
     (root / "result.txt").write_bytes(b"x" * (2 * 1024 * 1024 + 1))
     count = git(root, "count-objects", "-v")
-    with pytest.raises(GitError, match="单文件上限"):
+    with pytest.raises(GitError, match="Single-file limit"):
         api.git(workspace.id).snapshot(source.id, ["result.txt"], apply=True)
     assert git(root, "count-objects", "-v") == count
 

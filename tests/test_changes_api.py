@@ -1,4 +1,4 @@
-"""真实临时 Git→认证 API，只读状态与工作文件相对 HEAD 差异。"""
+"""Actual temporary Git → authenticated API, read-only status and raw working files versus HEAD."""
 import os
 import subprocess
 

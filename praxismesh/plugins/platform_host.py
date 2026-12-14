@@ -1,4 +1,4 @@
-"""可信宿主显式绑定平台只读能力；插件不能选择另一 Workspace/Run。"""
+"""Trusted host binds read-only platform capabilities; plugins cannot select other Workspaces/Runs."""
 from __future__ import annotations
 
 from .manifest import PluginError
@@ -7,12 +7,12 @@ from .sdk import HostServices
 
 def _arguments(arguments, allowed=()):
     if arguments.keys() - set(allowed):
-        raise PluginError("invalid_data", "能力参数含未知字段；Workspace/Run/Task 身份只能由可信宿主绑定")
+        raise PluginError("invalid_data", "Unknown capability arguments; only trusted hosts bind Workspace/Run/Task identities")
 
 
 def _integer(value, name, minimum, maximum):
     if type(value) is not int or not minimum <= value <= maximum:
-        raise PluginError("invalid_data", f"{name} 必须是 {minimum}..{maximum} 的整数")
+        raise PluginError("invalid_data", f"{name} must be {minimum}..{maximum} integer")
     return value
 
 
@@ -24,11 +24,11 @@ def _text(value, byte_limit):
 
 
 def platform_host(platform, *, workspace_id: str | None = None, run_id: str | None = None) -> HostServices:
-    """返回固定作用域的 HostServices；不扫描、不创建 Run，不自动授予插件权限。
+    """Return fixed-scope HostServices without scans, Runs or automatic plugin permission grants.
 
-    project.map 提供已保存地图的有界区域摘要；context.search 复用四级检索。
-    只有显式绑定真实 Run 才提供 task.get；作用域由平台推导，不接收片身份。
-    SQLite 所属线程内调用，不能把此对象缓存为多请求共享的权限上下文。
+    project.map summarizes bounded saved regions; context.search reuses four-level retrieval.
+    task.get requires a real explicitly bound Run; Platform derives scope without caller slice identities.
+    Use on SQLite’s owning thread, never as cached authorization shared across requests.
     """
     engine = platform.context(workspace_id=workspace_id, run_id=run_id)
     initial = engine.scope_for_run(run_id) if run_id is not None else engine.workspace_scope(workspace_id)
@@ -37,7 +37,7 @@ def platform_host(platform, *, workspace_id: str | None = None, run_id: str | No
         current = engine.scope_for_run(run_id) if run_id is not None else engine.workspace_scope(workspace_id)
         if (current.workspace_id, current.task_id, current.slice_id) != (
                 initial.workspace_id, initial.task_id, initial.slice_id):
-            raise PluginError("scope_changed", "绑定的 Run 归属已变化；请由可信宿主重新绑定")
+            raise PluginError("scope_changed", "Bound Run ownership changed; trusted host must rebind")
         return current
 
     def project_map(arguments, invocation):
@@ -66,7 +66,7 @@ def platform_host(platform, *, workspace_id: str | None = None, run_id: str | No
         _arguments(arguments, {"query", "limit"})
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip() or len(query) > 400:
-            raise PluginError("invalid_data", "query 必须是 1..400 字符的非空文本")
+            raise PluginError("invalid_data", "query must be nonempty text of 1..400 characters")
         limit = _integer(arguments.get("limit", 10), "limit", 1, 10)
         results = []
         for record in engine.search(scope(), query, limit=limit):

@@ -1,4 +1,4 @@
-"""WebSocket → 公共 SDK → 真实临时 PTY；不运行模型、系统 Shell 或生产会话。"""
+"""WebSocket → public SDK → actual temporary PTY, without models/system shells/production sessions."""
 import base64
 from pathlib import Path
 import sys
@@ -23,7 +23,7 @@ def receive_until(socket, predicate, observed):
         observed.append(frame)
         if predicate(frame):
             return frame
-    raise AssertionError("未在有界终端消息中观察到预期结果")
+    raise AssertionError("Expected result not observed within bounded terminal frames")
 
 
 def output(observed):
@@ -51,7 +51,7 @@ while True:
         return TerminalRuntime(state, native_runtime="custom", executable=sys.executable, arguments=(str(script),))
     with Platform(home) as service:
         workspace = service.workspaces.attach(project)
-        task = service.tasks.create(workspace.id, "临时 PTY 协议测试", acceptance=("输入输出和取消保留原生事实",))
+        task = service.tasks.create(workspace.id, "Temporary PTY protocol test", acceptance=("Input/output/cancellation preserve native facts",))
     results, errors = [], []
     def run():
         try:
@@ -129,7 +129,7 @@ def test_real_terminal_roundtrip_binary_output_and_resize(live_terminal):
             assert ack["automatic_retry"] is False
             if "REPLY:你好".encode() not in output(observed):
                 receive_until(socket, lambda frame: "REPLY:你好".encode() in output(observed), observed)
-        # 关闭浏览器连接不会取消、重开或复活原生进程。
+        # Closing browser transport never cancels/reopens/revives native processes.
         with Platform(home) as service:
             assert service.terminal_capabilities(run_id)["active"] is True
             assert len(service.tasks.runs(task_id)) == 1
@@ -138,11 +138,11 @@ def test_real_terminal_roundtrip_binary_output_and_resize(live_terminal):
 def test_terminal_refuses_cross_task_and_oversized_frames(live_terminal):
     home, workspace_id, task_id, run_id = live_terminal
     with Platform(home) as service:
-        other = service.tasks.create(workspace_id, "另一任务", acceptance=("不能接入其他 Task 的终端",))
+        other = service.tasks.create(workspace_id, "Another task", acceptance=("Cannot attach another Task’s terminal",))
     with client_for(home) as client:
         with client.websocket_connect(f"ws://127.0.0.1/api/tasks/{other.id}/runs/{run_id}/terminal", headers=ORIGIN) as socket:
             socket.send_json({"type": "auth", "token": TOKEN})
-            assert "不属于" in socket.receive_json()["detail"]
+            assert "does not belong" in socket.receive_json()["detail"]
         with client.websocket_connect(f"ws://127.0.0.1/api/tasks/{task_id}/runs/{run_id}/terminal", headers=ORIGIN) as socket:
             socket.send_json({"type": "auth", "token": TOKEN})
             assert socket.receive_json()["type"] == "ready"

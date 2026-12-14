@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""离线检查公开源码候选与 Git 历史；只报告位置，不输出匹配到的秘密。"""
+"""Offline public-source candidate/Git-history checks; report locations without matched secrets."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +20,7 @@ PATTERNS = {
     "aws_access_key": re.compile(rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     "url_credentials": re.compile(rb"https?://[^\s/:@]{1,80}:[^\s/@]{3,120}@[^\s/\"'<>]+"),
 }
-# 仅允许明确的本机合成 URL，不豁免整个 tests/ 目录或任何密钥形态。
+# Exempt explicit local synthetic URLs only, never all tests or any key pattern.
 SYNTHETIC_URLS = {
     b"http://" + b"fake-user:fake-pass@127.0.0.1:1",
     b"http://" + b"user:secret@127.0.0.1:8000",
@@ -34,8 +34,8 @@ PRIVATE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".db", ".sqlite", ".sqlite3"
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
     result = subprocess.run(["git", "-C", str(root), *args], input=data, capture_output=True)
     if result.returncode:
-        # Git stderr 可能带远端凭据或路径，不把它不加筛选地写进公开日志。
-        raise ValueError(f"Git 操作失败：{args[0]}，退出码 {result.returncode}")
+        # Git stderr may contain remote credentials/paths; never dump it unfiltered into public logs.
+        raise ValueError(f"Git operation failed: {args[0]}; exit code {result.returncode}")
     return result.stdout
 
 
@@ -70,19 +70,19 @@ def check(root: Path, *, history: bool = False) -> dict:
     root = root.resolve()
     actual = Path(git(root, "rev-parse", "--show-toplevel").decode().strip()).resolve()
     if actual != root:
-        raise ValueError("请指定仓库根目录，不从子目录推测公开范围")
+        raise ValueError("Specify the repository root; public scope is not inferred from subdirectories")
     findings = []
     paths = set(filter(None, git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z").decode().split("\0")))
     worktree_files = 0
     for path in sorted(paths):
         findings.extend(path_findings(path, "worktree"))
         location = root / path
-        # 中间目录也不能通过 symlink 把安装实例引入发布范围。
+        # Intermediate symlinks must not bring installation instances into publication scope.
         if any(parent.is_symlink() for parent in [location, *location.parents] if parent != root and root in parent.parents):
             findings.append({"path": path, "origin": "worktree", "rule": "symlink"})
             continue
         if not location.exists():
-            continue  # 工作树已删除的历史文件由 --history 单独检查。
+            continue  # Deleted worktree files are checked separately through --history.
         if not location.is_file():
             findings.append({"path": path, "origin": "worktree", "rule": "not_regular_file"})
             continue
@@ -96,7 +96,7 @@ def check(root: Path, *, history: bool = False) -> dict:
     objects = defaultdict(set)
     if history:
         if git(root, "rev-parse", "--is-shallow-repository").strip() == b"true":
-            raise ValueError("浅克隆不能证明全部历史已检查；请在完整克隆中运行 --history")
+            raise ValueError("Shallow clones cannot establish complete history coverage; run --history in a full clone")
         commits = git(root, "rev-list", "--all").decode().splitlines()
         for commit in commits:
             for entry in git(root, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
@@ -116,7 +116,7 @@ def check(root: Path, *, history: bool = False) -> dict:
             total = sum(int(line.split()[1]) for line in sizes)
             oversized = {line.split()[0] for line in sizes if int(line.split()[1]) > MAX_FILE_BYTES}
             if total > MAX_HISTORY_BYTES:
-                raise ValueError("Git 历史超过本次有界扫描预算；未检查，不报告通过")
+                raise ValueError("Git history exceeds this bounded scan budget; unchecked, not passed")
             for oid in oversized:
                 for path in objects[oid]:
                     findings.append({"path": path, "origin": "history", "rule": "file_exceeds_scan_budget", "object": oid})
@@ -126,13 +126,13 @@ def check(root: Path, *, history: bool = False) -> dict:
                 for expected in selected:
                     oid, kind, length = stream.readline().decode().split()
                     if oid != expected or kind != "blob":
-                        raise ValueError("Git 对象输出与请求不一致；扫描未完成")
+                        raise ValueError("Git object output mismatched the request; scan incomplete")
                     content = stream.read(int(length))
                     if len(content) != int(length) or stream.read(1) != b"\n":
-                        raise ValueError("Git 对象读取不完整；扫描未完成")
+                        raise ValueError("Git object read incomplete; scan incomplete")
                     for path in sorted(objects[oid]):
                         findings.extend({**item, "object": oid} for item in content_findings(path, content, "history"))
-    # 同一历史路径可出现于多个提交；不打印重复位置，也不隐藏不同对象中的命中。
+    # A historical path may occur in several commits; avoid duplicate locations without hiding matches in distinct objects.
     unique = {json.dumps(item, sort_keys=True): item for item in findings}
     return {
         "status": "blocked" if unique else "passed",
@@ -141,14 +141,14 @@ def check(root: Path, *, history: bool = False) -> dict:
         "history_commits": len(commits),
         "history_blobs": len(objects),
         "findings": list(unique.values()),
-        "limits": ["仅检查列出的密钥形态和私有路径，不是完整秘密检测或许可审计", "不扫描 ignored 本机文件，不执行源码，不联网，不提交或上传内容"],
+        "limits": ["Checks listed key patterns/private paths only, not exhaustive secret detection or license review", "Does not scan ignored local files, execute source, access networks, commit or upload content"],
     }
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--history", action="store_true", help="检查本地全部 refs 可达历史；浅克隆会拒绝")
+    parser.add_argument("--history", action="store_true", help="Check all history reachable from local refs; shallow clones are rejected")
     args = parser.parse_args(argv)
     try:
         result = check(args.root, history=args.history)

@@ -1,24 +1,24 @@
 import { test, expect } from '@playwright/test';
 
 const permissions=['network','process.execute','workspace.read','workspace.write'];
-const entry={id:'orchestra',repository:'zhouguuyuan/orchestra',version:'0.1.2',revision:'9b55804e516250d04e5851959c6a42f9bb42f817',description:'可选独立项目',deployment_permissions:permissions};
+const entry={id:'orchestra',repository:'zhouguuyuan/orchestra',version:'0.1.2',revision:'9b55804e516250d04e5851959c6a42f9bb42f817',description:'Optional independent project',deployment_permissions:permissions};
 
 async function openMarketplace(page:import('@playwright/test').Page) {
   await page.goto('/?page=settings');
-  await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
-  await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
-  await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'扩展',exact:true}).click();
-  return page.getByRole('region',{name:'插件市场'});
+  await page.getByLabel(/local platform access token/).fill('browser-integration-test-only');
+  await page.getByRole('button',{name:'Apply connection to this page',exact:true}).click();
+  await expect(page.getByText('Local platform connected',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Extensions',exact:true}).click();
+  return page.getByRole('region',{name:'Plugin marketplace'});
 }
 
 function installedPlugin(version:string,previous?:string) {
   return {id:'orchestra',version,enabled:true,compatible:true,execution_supported:true,
-    granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+    granted_permissions:permissions,manifest:{name:'Orchestra',description:'Optional independent project',permissions},extensions:[],
     source:{deployment:{previous_version:previous,service_state:{status:'ready',running:true,url:version==='0.1.2'?'http://127.0.0.1:18081':'http://127.0.0.1:18080'}}}};
 }
 
-test('市场固定来源、明确授权、一键部署和常驻开关的手机布局',async({page},testInfo)=>{
+test('mobile layout for pinned marketplace sources, explicit authorization, one-click deployment and the resident toggle',async({page},testInfo)=>{
   let deployed=false;
   let running=true;
   let runtimeReads=0;
@@ -27,7 +27,7 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await page.route('**/api/plugins',async route=>{
     await route.fulfill({json:{profile:'minimal',plugins:deployed?[{
       id:'orchestra',version:'0.1.2',enabled:true,compatible:true,execution_supported:true,
-      granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+      granted_permissions:permissions,manifest:{name:'Orchestra',description:'Optional independent project',permissions},extensions:[],
       source:{deployment:{service_state:{status:running?'ready':'off',running,url:'http://127.0.0.1:18080'}}},
     }]:[]}});
   });
@@ -45,34 +45,34 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
     await route.fulfill({json:{status:running?'ready':'off',running,url:'http://127.0.0.1:18080'}});
   });
   await page.goto('/?page=settings');
-  await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
-  await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
-  await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'扩展',exact:true}).click();
-  const market=page.getByRole('region',{name:'插件市场'});
+  await page.getByLabel(/local platform access token/).fill('browser-integration-test-only');
+  await page.getByRole('button',{name:'Apply connection to this page',exact:true}).click();
+  await expect(page.getByText('Local platform connected',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Extensions',exact:true}).click();
+  const market=page.getByRole('region',{name:'Plugin marketplace'});
   await expect(market.getByRole('heading',{name:'Orchestra',exact:true})).toBeVisible();
-  await expect(market.getByRole('heading',{name:'插件市场',exact:true})).toBeInViewport();
-  await expect(market.getByRole('link',{name:'查看独立源码与许可'})).toHaveAttribute('href','https://github.com/zhouguuyuan/orchestra');
-  await market.getByRole('button',{name:'部署并启用',exact:true}).click();
+  await expect(market.getByRole('heading',{name:'Plugin marketplace',exact:true})).toBeInViewport();
+  await expect(market.getByRole('link',{name:'View independent source and license'})).toHaveAttribute('href','https://github.com/zhouguuyuan/orchestra');
+  await market.getByRole('button',{name:'Deploy and enable',exact:true}).click();
   const dialog=page.getByRole('dialog');
-  await expect(dialog.getByRole('button',{name:'部署并启用',exact:true})).toBeDisabled();
+  await expect(dialog.getByRole('button',{name:'Deploy and enable',exact:true})).toBeDisabled();
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
-  await dialog.getByRole('button',{name:'部署并启用',exact:true}).click();
+  await dialog.getByRole('button',{name:'Deploy and enable',exact:true}).click();
   await expect(dialog).toBeHidden();
-  await expect(market).toContainText('Provider 与模型任务尚未验收');
+  await expect(market).toContainText('Provider and model tasks have not been accepted');
   await expect.poll(()=>runtimeReads).toBeGreaterThanOrEqual(2);
-  await market.getByRole('button',{name:'停用服务',exact:true}).click();
-  await expect(market).toContainText('服务已停止');
-  await market.getByRole('button',{name:'启用服务',exact:true}).click();
-  await expect(market).toContainText('本机服务已就绪');
-  await market.getByRole('button',{name:'刷新状态',exact:true}).click();
+  await market.getByRole('button',{name:'Disable service',exact:true}).click();
+  await expect(market).toContainText('Service stopped');
+  await market.getByRole('button',{name:'Enable service',exact:true}).click();
+  await expect(market).toContainText('Local service ready');
+  await market.getByRole('button',{name:'Refresh status',exact:true}).click();
   await expect.poll(()=>calls).toEqual(['deploy','off','on','status']);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('orchestra-marketplace-phone.png'),fullPage:true});
 });
 
-test('升级与切回均明确授权，等待时禁用开关，切换后不保留旧端点',async({page},testInfo)=>{
+test('upgrade and switch-back each require explicit authorization; toggles are disabled while waiting and old endpoints are not kept after switching',async({page},testInfo)=>{
   let version='0.1.1';
   let previous:string|undefined;
   const calls:unknown[]=[];
@@ -92,53 +92,53 @@ test('升级与切回均明确授权，等待时禁用开关，切换后不保�
     await route.fulfill({json:{changed:true,status:'installed_unconfigured'}});
   });
   const market=await openMarketplace(page);
-  await expect(market).toContainText('已部署版本 0.1.1');
-  await market.getByRole('button',{name:'刷新状态',exact:true}).click();
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18080');
-  await market.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
+  await expect(market).toContainText('Deployed version 0.1.1');
+  await market.getByRole('button',{name:'Refresh status',exact:true}).click();
+  await expect(market.getByRole('link',{name:'Open Orchestra console'})).toHaveAttribute('href','http://127.0.0.1:18080');
+  await market.getByRole('button',{name:'Upgrade to 0.1.2',exact:true}).click();
   const dialog=page.getByRole('dialog');
-  await expect(dialog).toContainText('不迁移旧账本');
-  await expect(dialog.getByRole('button',{name:'升级到 0.1.2',exact:true})).toBeDisabled();
+  await expect(dialog).toContainText('the old ledger is not migrated');
+  await expect(dialog.getByRole('button',{name:'Upgrade to 0.1.2',exact:true})).toBeDisabled();
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
-  await dialog.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
+  await dialog.getByRole('button',{name:'Upgrade to 0.1.2',exact:true}).click();
   await expect.poll(()=>calls.length).toBe(1);
-  await expect(page.locator('section[aria-label="插件市场"] button').filter({hasText:'停用服务'})).toBeDisabled();
-  await expect(dialog.getByRole('button',{name:'取消',exact:true})).toBeDisabled();
+  await expect(page.locator('section[aria-label="Plugin marketplace"] button').filter({hasText:'Disable service'})).toBeDisabled();
+  await expect(dialog.getByRole('button',{name:'Cancel',exact:true})).toBeDisabled();
   release();
   await expect(dialog).toBeHidden();
-  await expect(market).toContainText('已部署版本 0.1.2');
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18081');
+  await expect(market).toContainText('Deployed version 0.1.2');
+  await expect(market.getByRole('link',{name:'Open Orchestra console'})).toHaveAttribute('href','http://127.0.0.1:18081');
   expect(calls[0]).toEqual({granted_permissions:permissions,version:entry.version,revision:entry.revision});
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await market.screenshot({path:testInfo.outputPath('orchestra-upgrade-phone.png')});
-  await market.getByRole('button',{name:'切回 0.1.1',exact:true}).click();
-  await expect(dialog.getByRole('button',{name:'切回 0.1.1',exact:true})).toBeDisabled();
+  await market.getByRole('button',{name:'Switch back to 0.1.1',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'Switch back to 0.1.1',exact:true})).toBeDisabled();
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
-  await dialog.getByRole('button',{name:'切回 0.1.1',exact:true}).click();
+  await dialog.getByRole('button',{name:'Switch back to 0.1.1',exact:true}).click();
   await expect(dialog).toBeHidden();
-  await expect(market).toContainText('已部署版本 0.1.1');
+  await expect(market).toContainText('Deployed version 0.1.1');
   expect(calls[1]).toEqual({version:'0.1.1',granted_permissions:permissions});
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18080');
+  await expect(market.getByRole('link',{name:'Open Orchestra console'})).toHaveAttribute('href','http://127.0.0.1:18080');
 });
 
-test('升级失败保留确认框并刷新实际版本，不虚报恢复成功',async({page})=>{
+test('a failed upgrade keeps the confirmation dialog and refreshes the actual version without falsely reporting recovery',async({page})=>{
   await page.route('**/api/plugins/marketplace',route=>route.fulfill({json:{plugins:[entry]}}));
   await page.route('**/api/plugins',route=>route.fulfill({json:{profile:'minimal',plugins:[installedPlugin('0.1.1')]}}));
-  await page.route('**/api/plugins/orchestra/upgrade',route=>route.fulfill({status:409,json:{detail:'候选服务停止未确认，恢复失败'}}));
+  await page.route('**/api/plugins/orchestra/upgrade',route=>route.fulfill({status:409,json:{detail:'Candidate service stop unconfirmed; restore failed'}}));
   const market=await openMarketplace(page);
-  await market.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
+  await market.getByRole('button',{name:'Upgrade to 0.1.2',exact:true}).click();
   const dialog=page.getByRole('dialog');
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
-  await dialog.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toContainText('恢复失败');
+  await dialog.getByRole('button',{name:'Upgrade to 0.1.2',exact:true}).click();
+  await expect(dialog.getByRole('alert')).toContainText('restore failed');
   await expect(dialog).toBeVisible();
-  await expect(page.locator('section[aria-label="插件市场"]')).toContainText('已部署版本 0.1.1');
-  await expect(page.getByText('所选版本操作已完成。',{exact:false})).toHaveCount(0);
+  await expect(page.locator('section[aria-label="Plugin marketplace"]')).toContainText('Deployed version 0.1.1');
+  await expect(page.getByText('Selected version operation completed.',{exact:false})).toHaveCount(0);
 });
 
 
-test('仅安装执行器不启动服务时deploy传start_service:false且如实提示native可用',async({page})=>{
+test('install-only executor deploy sends start_service:false and truthfully reports native availability',async({page})=>{
   let deployed=false;
   let runtimeReads=0;
   const bodies:unknown[]=[];
@@ -146,7 +146,7 @@ test('仅安装执行器不启动服务时deploy传start_service:false且如实�
   await page.route('**/api/runtimes',route=>{runtimeReads++;return route.fulfill({json:{runtimes:deployed?[{id:'orchestra',available:true,capabilities:{native_tasks:true}}]:[]}});});
   await page.route('**/api/plugins',route=>route.fulfill({json:{profile:'minimal',plugins:deployed?[{
     id:'orchestra',version:'0.1.2',enabled:true,compatible:true,execution_supported:true,
-    granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+    granted_permissions:permissions,manifest:{name:'Orchestra',description:'Optional independent project',permissions},extensions:[],
     source:{deployment:{service_state:{status:'not_started',running:false},runtime:{native:{channels:['claude-native','claude-official']}}}},
   }]:[]}}));
   await page.route('**/api/plugins/orchestra/deploy',async route=>{
@@ -155,16 +155,16 @@ test('仅安装执行器不启动服务时deploy传start_service:false且如实�
     await route.fulfill({status:201,json:{status:'installed_unconfigured',changed:true,service:{status:'off',running:false}}});
   });
   const market=await openMarketplace(page);
-  await market.getByRole('button',{name:'部署并启用',exact:true}).click();
+  await market.getByRole('button',{name:'Deploy and enable',exact:true}).click();
   const dialog=page.getByRole('dialog');
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
-  await dialog.getByLabel('仅安装执行器，不启动服务',{exact:true}).check();
-  await expect(dialog).toContainText('不启动或创建常驻服务');
-  await expect(dialog).not.toContainText('用户级常驻服务');
-  await dialog.getByRole('button',{name:'仅安装执行器',exact:true}).click();
+  await dialog.getByLabel('Install executor only, without starting a service',{exact:true}).check();
+  await expect(dialog).toContainText('without creating or starting a resident service');
+  await expect(dialog).not.toContainText('user-level resident service');
+  await dialog.getByRole('button',{name:'Install executor only',exact:true}).click();
   await expect(dialog).toBeHidden();
   expect(bodies).toEqual([{granted_permissions:permissions,start_service:false}]);
-  await expect(market).toContainText('仅安装执行器，服务未启动');
-  await expect(market).toContainText('此版本声明免网关原生任务');
+  await expect(market).toContainText('Executor installed only; service not started');
+  await expect(market).toContainText('this version declares gateway-free native tasks');
   await expect.poll(()=>runtimeReads).toBeGreaterThanOrEqual(2);
 });

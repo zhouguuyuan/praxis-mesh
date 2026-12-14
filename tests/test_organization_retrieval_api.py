@@ -1,4 +1,4 @@
-"""可信宿主显式组织索引到真实 HTTP 消费；无模型、下载或外部服务。"""
+"""Trusted-host explicit organization indexing reaches actual HTTP consumers, without models/downloads/external services."""
 from fastapi.testclient import TestClient
 
 from praxismesh.sdk import Platform
@@ -14,11 +14,11 @@ def test_host_organization_index_reaches_http_memories_and_question_without_scop
     with Platform(home, organization_index=backend) as platform:
         workspace = platform.workspaces.attach(project)
         service = platform.organization
-        org = service.create('组织向量 HTTP 消费', workspace_id=workspace.id)
-        role = service.create_role(org.id, '当前职责')
-        other_role = service.create_role(org.id, '另一职责')
-        foreign_org = service.create('外部组织', workspace_id=workspace.id)
-        foreign_role = service.create_role(foreign_org.id, '外部职责')
+        org = service.create('Organization vector HTTP consumption', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Current responsibility')
+        other_role = service.create_role(org.id, 'Another responsibility')
+        foreign_org = service.create('External organization', workspace_id=workspace.id)
+        foreign_role = service.create_role(foreign_org.id, 'External responsibility')
         memory = service.remember(org.id, 'role', role.id, '成交滑点来自订单簿深度', 'fixture:observed')
         other_memory = service.remember(org.id, 'role', other_role.id, '另一角色滑点秘密', 'fixture:private-role')
         foreign_memory = service.remember(foreign_org.id, 'role', foreign_role.id, '外部组织滑点秘密', 'fixture:private-org')
@@ -33,12 +33,12 @@ def test_host_organization_index_reaches_http_memories_and_question_without_scop
     options = {'base_url': 'http://127.0.0.1:8765', 'headers': {'Authorization': 'Bearer ' + token}}
     path = f'/api/organizations/{org.id}/memories'
     query = {'scope': 'role', 'owner_id': role.id, 'q': 'execution friction'}
-    # 同一 SQLite 和索引内容：未由可信宿主选择索引时，默认仍只走 FTS5。
+    # Same SQLite/index contents still default to FTS5 without trusted-host index selection.
     with TestClient(create_app(home, token=token), **options) as client:
         lexical = client.get(path, params=query)
         assert lexical.status_code == 200 and lexical.json()['memories'] == []
 
-    # 即使向量客户端忽略过滤并伪造组织/归属标签，也不能越过当前 SQLite 真源。
+    # Even forged vector ownership/organization tags cannot bypass current SQLite truth.
     backend.client.ignore_filters = True
     for record in (other_memory, foreign_memory):
         backend.client.points[backend._point_id(record.id)].payload.update(

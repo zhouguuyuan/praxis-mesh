@@ -1,4 +1,4 @@
-"""安全回收真实消费持久自动化，不删除用户源、草稿、记忆或运行历史。"""
+"""Safe reclamation consumes persistent automation without deleting user source, drafts, memories or run history."""
 import json
 
 import pytest
@@ -106,9 +106,9 @@ def test_only_current_exact_maintenance_run_is_exempted(scope):
     task = api.tasks.create(workspace.id, "real user work", acceptance=["pass"])
     run = api.tasks.create_run(task.id, "deterministic:other_operation")
     api.tasks.start_run(run.id)
-    with pytest.raises(ValueError, match="确定性维护"):
+    with pytest.raises(ValueError, match="deterministic maintenance"):
         api.workspaces.maintain(workspace_id=workspace.id, maintenance_run_id=run.id)
-    with pytest.raises(ValueError, match="跨空间"):
+    with pytest.raises(ValueError, match="cross-workspace"):
         api.workspaces.maintain(maintenance_run_id=run.id)
     assert api.workspaces.maintain(now=workspace.touched_at + 3e6) == []
 
@@ -163,7 +163,7 @@ def test_real_clock_cleanup_does_not_refresh_its_own_last_used(scope):
     with api.store.transaction() as db:
         db.execute("UPDATE workspaces SET touched_at=? WHERE id=?", (old, workspace.id))
         db.execute("UPDATE automation_jobs SET next_due_at=? WHERE id=?", (now - 1, job["id"]))
-    # 不把执行时钟推到未来；Task/Run 创建必须不把维护本身算作用户使用。
+    # Do not advance execution clocks into the future; maintenance Task/Run creation must not count as user activity.
     assert api.automation().tick()
     current = api.workspaces.get(workspace.id)
     assert current.status == "recycled" and current.touched_at == old
@@ -220,4 +220,4 @@ def test_cli_schedule_status_and_preview(scope, capsys):
     assert main(base + ["maintain", "--workspace-id", workspace.id, "--dry-run"]) == 0
     assert json.loads(capsys.readouterr().out) == []
     assert main(base + ["cleanup-schedule", workspace.id, "--idle-after", "nan"]) == 2
-    assert "清理阈值" in capsys.readouterr().err
+    assert "cleanup thresholds" in capsys.readouterr().err

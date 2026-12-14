@@ -1,4 +1,4 @@
-"""真实 ASGI 与临时平台库测试；不调用模型或生产状态。"""
+"""Actual ASGI/temporary platform database, without models or production state."""
 import json
 
 import pytest
@@ -49,9 +49,9 @@ def test_same_origin_and_explicit_local_dev_origin(tmp_path, client):
     app = create_app(tmp_path / "state", token=TOKEN, allowed_origins=("http://localhost:5173",))
     with TestClient(app, base_url="http://127.0.0.1:8765", headers=AUTH) as dev:
         assert dev.get("/api/capabilities", headers={"Origin": "http://localhost:5173"}).status_code == 200
-    with pytest.raises(ValueError, match="本机"):
+    with pytest.raises(ValueError, match="local"):
         create_app(allowed_origins=("https://external.invalid",))
-    with pytest.raises(ValueError, match="不能为空"):
+    with pytest.raises(ValueError, match="must be nonempty"):
         create_app(token="")
 
 
@@ -82,7 +82,7 @@ def test_unsupported_pty_returns_actionable_501_without_starting_process(client,
     root = tmp_path / "non-pty-project"
     root.mkdir()
     workspace = client.post("/api/workspaces", json={"path": str(root)}).json()
-    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "明确不支持的终端", "acceptance": ["不创建进程"]}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "Explicitly unsupported terminal", "acceptance": ["Do not create processes"]}).json()
     register_runtime("fixture-no-pty", factory)
     try:
         response = client.post(f"/api/tasks/{task['id']}/runs", json={"runtime": "fixture-no-pty", "terminal": True})
@@ -116,7 +116,7 @@ def test_workspace_task_scan_and_map_use_real_platform(client, tmp_path):
     assert attached.status_code == 201, attached.text
     workspace_id = attached.json()["id"]
     assert client.get("/api/workspaces").json()["workspaces"][0]["id"] == workspace_id
-    created = client.post("/api/tasks", json={"workspace_id": workspace_id, "goal": "验证临时项目", "acceptance": ["结构扫描包含 main.py"]})
+    created = client.post("/api/tasks", json={"workspace_id": workspace_id, "goal": "Verify temporary project", "acceptance": ["Structural scan includes main.py"]})
     assert created.status_code == 201, created.text
     task = created.json()
     assert task["status"] != "succeeded"
@@ -144,19 +144,19 @@ def test_completion_requires_waiting_task_and_exact_evidence(client, tmp_path):
     root = tmp_path / "completion-project"
     root.mkdir()
     workspace = client.post("/api/workspaces", json={"path": str(root)}).json()
-    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "合成验收测试",
-                                          "acceptance": ["指定结果已核验"]}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "Synthetic acceptance test",
+                                          "acceptance": ["Selected result verified"]}).json()
     route = f"/api/tasks/{task['id']}/complete"
-    assert client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}}).status_code == 400
+    assert client.post(route, json={"evidence": {"Selected result verified": "fixture:test"}}).status_code == 400
     register_runtime(CompletionFixture.name, lambda home, **options: CompletionFixture(home, executable=sys.executable))
     try:
-        # 走真实合成子进程及自动 Agent→Appointment→Execution，不伪造租约或清理状态。
+        # Actual synthetic process and automatic Agent→Appointment→Execution, not fabricated leases/cleanup.
         ran = client.post(f"/api/tasks/{task['id']}/runs", json={"runtime": CompletionFixture.name})
         assert ran.status_code == 200 and ran.json()["status"] == "succeeded", ran.text
         history = client.get(f"/api/tasks/{task['id']}/executions").json()["executions"]
         assert history[0]["cleanup"] == "confirmed" and history[0]["run_id"] == ran.json()["id"]
-        assert client.post(route, json={"evidence": {"其他条件": "fixture:test"}}).status_code == 400
-        accepted = client.post(route, json={"evidence": {"指定结果已核验": "fixture:test"}})
+        assert client.post(route, json={"evidence": {"Other criterion": "fixture:test"}}).status_code == 400
+        accepted = client.post(route, json={"evidence": {"Selected result verified": "fixture:test"}})
         assert accepted.status_code == 200, accepted.text
         assert accepted.json()["status"] == "done"
     finally:
@@ -170,7 +170,7 @@ def test_public_events_sse_and_memory_preserve_task_privacy(client, tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     workspace = client.post("/api/workspaces", json={"path": str(project)}).json()
-    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "检查隔离", "acceptance": ["任务私有事件不公开"]}).json()
+    task = client.post("/api/tasks", json={"workspace_id": workspace["id"], "goal": "Check isolation", "acceptance": ["Private Task events stay private"]}).json()
     with Store(tmp_path / "state") as store:
         memory = ContextEngine(store)
         scope = memory.workspace_scope(workspace["id"])

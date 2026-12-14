@@ -1,4 +1,4 @@
-"""官方 CLI 的进程生命周期；保留真实输出，不判断用户任务是否成功。"""
+"""Official CLI process lifecycle; preserve actual output without deciding user-task success."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -41,7 +41,7 @@ class RuntimeEvent:
 
 @dataclass(frozen=True)
 class ProcessResult:
-    """进程事实；exit_code=0 和原生 result 都不是 Task succeeded。"""
+    """Process facts; exit_code=0 and native result are not Task succeeded."""
     run_id: str
     process_exit_code: int | None
     session_id: str | None
@@ -71,7 +71,7 @@ class RunHandle:
 
 
 class ProcessRuntime:
-    """按 run_id 管理本进程启动的子进程；不根据持久化 PID 杀进程。"""
+    """Manage only children started here by run_id; never kill from persisted PIDs."""
     name = "process"
     executable = ""
     supports_resume = False
@@ -102,7 +102,7 @@ class ProcessRuntime:
             )),
             "read_only": self.supports_read_only or bool(getattr(self.environment, "supports_read_only", False)),
             "permission_requests": False,
-            "detail": "原生权限保持；本适配器不批准交互权限请求，也不提供 OS 沙箱",
+            "detail": "Native permissions remain authoritative; this adapter neither approves interactive requests nor provides OS isolation",
         }
 
     def command(self, request: RuntimeRequest) -> list[str]:
@@ -131,55 +131,55 @@ class ProcessRuntime:
         return os.read(stream.fileno(), 65536)
 
     def _output_events(self, chunk):
-        """None 表示沿用 JSONL；可选终端适配器返回真实字节事件。"""
+        """None retains JSONL; optional terminal adapters return real byte events."""
         return None
 
     def start(self, request: RuntimeRequest) -> RunHandle:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request.run_id):
-            raise ValueError("run_id 只能包含字母、数字、下划线和连字符，长度不超过 128")
+            raise ValueError("run_id may contain letters, digits, underscores and hyphens only, at most 128 characters")
         if not request.prompt.strip():
-            raise ValueError("任务输入不能为空")
+            raise ValueError("Task input must not be empty")
         if request.session_id is not None and (
             not isinstance(request.session_id, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}", request.session_id)
         ):
-            raise ValueError("session_id 必须是明确的原生会话标识，不能是 CLI 选项")
+            raise ValueError("session_id must be an explicit native session identifier, not a CLI option")
         if request.model is not None and (
             not isinstance(request.model, str) or not request.model.strip()
             or request.model.startswith("-") or any(ord(char) < 32 for char in request.model)
         ):
-            raise ValueError("model 必须是有效名称，不能包含 CLI 选项或控制字符")
+            raise ValueError("model must be a valid name without CLI options or control characters")
         if not math.isfinite(request.timeout) or request.timeout <= 0:
-            raise ValueError("timeout 必须是有限正数")
+            raise ValueError("timeout must be finite and positive")
         if type(request.max_stdout_bytes) is not int or request.max_stdout_bytes < MAX_RECORD_BYTES:
-            raise ValueError("stdout 预算必须是整数且不得低于单条记录上限 1 MiB")
+            raise ValueError("stdout budget must be an integer at least the 1 MiB single-record limit")
         if type(request.max_stderr_bytes) is not int or request.max_stderr_bytes <= 0:
-            raise ValueError("stderr 预算必须是正整数")
+            raise ValueError("stderr budget must be a positive integer")
         if request.access not in {"read-only", "read-write"}:
-            raise ValueError("未知工作空间访问策略")
+            raise ValueError("Unknown workspace access policy")
         if request.access == "read-only" and not (
             self.supports_read_only or getattr(self.environment, "supports_read_only", False)
         ):
-            raise ValueError(f"{self.name} 适配器无法保证只读执行；请选择具备原生只读沙箱的 Runtime")
+            raise ValueError(f"{self.name} Adapter cannot guarantee read-only execution; select a Runtime with a native read-only sandbox")
         if request.session_id and not self.supports_resume:
-            raise NotImplementedError(f"{self.name} 不支持恢复")
+            raise NotImplementedError(f"{self.name} Resume unsupported")
         cwd = Path(request.cwd).expanduser().resolve(strict=True)
         if not cwd.is_dir():
-            raise ValueError("工作目录必须是现存目录")
+            raise ValueError("Working directory must exist")
         command = self.command(request)
         if not command or (self.environment is None and not shutil.which(command[0])):
-            raise FileNotFoundError(f"未安装 Runtime 可执行程序：{self.executable}")
+            raise FileNotFoundError(f"Runtime executable not installed:{self.executable}")
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         root = self.home / "runs"
         if root.is_symlink():
-            raise ValueError("运行日志目录不能是符号链接")
+            raise ValueError("Run log directory must not be a symbolic link")
         root.mkdir(exist_ok=True, mode=0o700)
         directory = root / request.run_id
         with self._lock:
             if request.run_id in self._runs:
-                raise ValueError("run_id 已启动，不能重复执行")
+                raise ValueError("run_id already started; duplicate execution forbidden")
             directory.mkdir(mode=0o700)
-            # 所有日志文件创建时即私有，不依赖用户 umask。
+            # Create every log file privately regardless of user umask.
             for name in (self.stdout_filename, "stderr.log", "events.jsonl"):
                 fd = os.open(directory / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                 os.close(fd)
@@ -189,7 +189,7 @@ class ProcessRuntime:
                     plan = self.environment.prepare(command, cwd, request.access)
                     command, cwd = plan.argv, plan.cwd
                     if not command or not shutil.which(command[0]):
-                        raise FileNotFoundError("未安装执行环境入口")
+                        raise FileNotFoundError("Execution environment entry point not installed")
                 process = self._spawn(command, cwd, request)
                 if plan is not None:
                     plan.started = True
@@ -213,19 +213,19 @@ class ProcessRuntime:
 
     def resume(self, request: RuntimeRequest) -> RunHandle:
         if not request.session_id:
-            raise ValueError("恢复需要明确 session_id；不能隐式恢复最近一次会话")
+            raise ValueError("Resume requires explicit session_id; implicit most-recent-session resume forbidden")
         return self.start(request)
 
     def send(self, run_id: str, message: str):
         self._get(run_id)
-        raise NotImplementedError("单轮 CLI 适配器不支持运行中 send；结束后以明确 session_id 恢复")
+        raise NotImplementedError("One-shot CLI adapters do not support live send; resume after exit with explicit session_id")
 
     def _get(self, run_id: str) -> RunHandle:
         with self._lock:
             try:
                 return self._runs[run_id]
             except KeyError as exc:
-                raise ValueError(f"当前 Runtime 未启动 Run {run_id}") from exc
+                raise ValueError(f"Current Runtime has not started the Run {run_id}") from exc
 
     def cancel(self, run_id: str) -> bool:
         handle = self._get(run_id)
@@ -235,7 +235,7 @@ class ProcessRuntime:
         return True
 
     def events(self, run_id: str) -> Iterator[RuntimeEvent]:
-        """从持久日志消费事件；慢消费者不会使内存队列无限增长。"""
+        """Consume persisted events; slow readers do not grow an unbounded memory queue."""
         handle = self._get(run_id)
         with (handle.directory / "events.jsonl").open("rb") as events:
             while True:
@@ -245,10 +245,10 @@ class ProcessRuntime:
                     data = json.loads(line)
                     yield RuntimeEvent(**data)
                     continue
-                # 写入尚未完成的一行不能当作完整 JSON，也不能永久跳过。
+                # An incomplete trailing line is neither complete JSON nor permanently skippable.
                 events.seek(position)
                 if handle.done.is_set():
-                    # 完成标志可能恰好出现在刚才的 EOF 与本次检查之间，再读一次。
+                    # Completion may arrive between the last EOF and this check; read once more.
                     final = events.readline()
                     if final:
                         data = json.loads(final)
@@ -260,12 +260,12 @@ class ProcessRuntime:
     def wait(self, run_id: str, timeout: float | None = None) -> ProcessResult:
         handle = self._get(run_id)
         if not handle.done.wait(timeout):
-            raise TimeoutError(f"Run {run_id} 尚未结束；未自动取消")
+            raise TimeoutError(f"Run {run_id} Still running; not automatically cancelled")
         assert handle.result is not None
         return handle.result
 
     def _request_cancel(self, handle: RunHandle) -> float:
-        """可选协议取消；返回硬终止前的宽限秒数，默认直接终止私有进程组。"""
+        """Optional protocol cancellation returns grace seconds before hard termination; default terminates the private process group."""
         return 0.0
 
     def close(self):
@@ -299,7 +299,7 @@ class ProcessRuntime:
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
             pass
-        # 即使直接子进程已退出，也清理持有 pipe 的后代；只针对本次新建的进程组。
+        # Clean pipe-holding descendants even after direct-child exit; affect only this newly created process group.
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -354,12 +354,12 @@ class ProcessRuntime:
                         record = json.loads(line)
                     except (json.JSONDecodeError, UnicodeDecodeError):
                         self._emit(events, RuntimeEvent("runtime.protocol_warning", {
-                            "reason": "原生输出不是有效 JSON；原始字节保留在 stdout.jsonl",
+                            "reason": "Native output is not valid JSON; original bytes retained in stdout.jsonl",
                         }))
                         return
                     if not isinstance(record, dict):
                         self._emit(events, RuntimeEvent("runtime.protocol_warning", {
-                            "reason": "原生 JSON 事件不是对象",
+                            "reason": "Native JSON event is not an object",
                         }))
                         return
                     self._emit(events, RuntimeEvent("runtime.native_event", record))
@@ -375,7 +375,7 @@ class ProcessRuntime:
                     ready = selector.select(timeout=0.05)
                     if not ready:
                         if process.poll() is not None:
-                            # 直接进程退出后，后代不能无限保持输出管道。
+                            # Descendants must not hold output pipes forever after direct-process exit.
                             self._terminate_group(process)
                         continue
                     stream = ready[0][0].fileobj
@@ -398,7 +398,7 @@ class ProcessRuntime:
                     output.flush()
                     total += len(chunk)
                     if total > request.max_stdout_bytes:
-                        # 终端事件也保留本次落盘的预算内前缀，不丢最后一段可重放输出。
+                        # Terminal events retain the persisted in-budget prefix, including the final replayable output.
                         output_events = self._output_events(chunk[:remaining])
                         if output_events is not None:
                             for event in output_events:
@@ -418,18 +418,18 @@ class ProcessRuntime:
                             consume(line)
                         elif not discarding:
                             self._emit(events, RuntimeEvent("runtime.protocol_warning", {
-                                "reason": "原生事件超过 1 MiB；仅保留原始日志",
+                                "reason": "Native event exceeds 1 MiB; raw log retained only",
                             }))
                         discarding = False
                     if len(buffer) > MAX_RECORD_BYTES:
                         buffer = b""
                         discarding = True
                         self._emit(events, RuntimeEvent("runtime.protocol_warning", {
-                            "reason": "原生事件超过 1 MiB；仅保留原始日志",
+                            "reason": "Native event exceeds 1 MiB; raw log retained only",
                         }))
                 if buffer and not discarding and not (cancelled or timed_out or error):
                     consume(buffer)
-                # 退出 stdout 不一定退出进程，仍尊重超时和取消。
+                # Closed stdout does not necessarily mean process exit; keep respecting timeout/cancellation.
                 while process.poll() is None:
                     if stop_if_requested():
                         break

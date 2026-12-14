@@ -1,4 +1,4 @@
-"""固定来源单仓子目录实际安装/消费与全归档安全边界。"""
+"""Actual pinned-source monorepo subdirectory installation/consumption and whole-archive boundaries."""
 import asyncio
 import io
 from pathlib import Path
@@ -12,7 +12,7 @@ from praxismesh.plugins.sources import extract_github, package_subdirectory, sel
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = "a" * 40  # 仅用于合成 downloader fixture，不是已发布版本。
+REVISION = "a" * 40  # Synthetic downloader fixture only, not a published version.
 MANIFEST = (ROOT / "examples/plugin/praxismesh-plugin.toml").read_bytes()
 
 
@@ -47,7 +47,7 @@ def install(service, data=None, **kwargs):
 def index(**extra):
     return {"schema": "agentos.plugin-index/1", "plugins": [{
         "id": "example.context", "repository": "example/repository", "revision": REVISION,
-        "version": "1.0.0", "description": "合成来源 fixture，不是官方发布条目",
+        "version": "1.0.0", "description": "Synthetic source fixture, not an official release entry",
         "subdirectory": "examples/plugin", **extra}]}
 
 
@@ -62,9 +62,9 @@ def test_selected_package_installs_disabled_then_consumes_real_template(tmp_path
     assert list(service.staging.iterdir()) == []
     service.enable("example.context")
     result = asyncio.run(service.invoke("example.context", "summary", {
-        "workspace_name": "子目录工程", "task_goal": "真实消费测试"}))
-    assert "子目录工程" in result["result"]["content"]
-    assert "真实消费测试" in result["result"]["content"]
+        "workspace_name": "Subdirectory project", "task_goal": "Actual consumption test"}))
+    assert "Subdirectory project" in result["result"]["content"]
+    assert "Actual consumption test" in result["result"]["content"]
     assert result["instruction_priority"] == "data_only"
 
 
@@ -95,7 +95,7 @@ def test_bad_subdirectory_is_rejected_before_download(tmp_path, path):
 
 
 def test_canonical_unicode_relative_subdirectory_is_valid():
-    assert package_subdirectory("扩展/上下文") == "扩展/上下文"
+    assert package_subdirectory("Extension/context") == "Extension/context"
     assert package_subdirectory(None) is None
 
 
@@ -156,7 +156,7 @@ def test_monorepo_more_than_512_unrelated_headers_can_install_small_selected_pac
     row = install(service, raw)
     assert row["id"] == "example.context"
     assert not (service.packages / "example.context/1.0.0/unrelated").exists()
-    # 同一归档根安装仍沿用512预算，不能借新字段放宽旧契约。
+    # Root installation retains the512-member budget; the new field must not relax existing contracts.
     other = PluginManager(tmp_path / "other", platform_version="2.0.0a1")
     with pytest.raises(PluginError) as error:
         other.install_github("example/repository", REVISION, downloader=lambda *args: raw)
@@ -212,7 +212,7 @@ def test_unsafe_unrelated_headers_are_rejected_even_after_selected_package(tmp_p
 
 
 def test_whole_current_tracked_repository_is_a_legal_local_archive_producer(tmp_path):
-    # 真实本地 Git HEAD 源码归档，不访问GitHub，不冒充公开版本或真实网络下载。
+    # Archive actual local Git HEAD without accessing GitHub or implying a public release/network download.
     result = subprocess.run(["git", "archive", "--format=tar.gz", "--prefix=repo/", "HEAD"],
                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15, check=True)
     service = manager(tmp_path)

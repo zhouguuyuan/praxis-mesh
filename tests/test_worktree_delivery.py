@@ -1,4 +1,4 @@
-"""临时 Git 工作树的已提交成果保护；不提交或清理用户源码仓库。"""
+"""Temporary Git worktree commit protection, without committing/cleaning user repositories."""
 from __future__ import annotations
 
 import subprocess
@@ -20,7 +20,7 @@ def git(root, *arguments):
 
 
 def commit(root):
-    # 仅本测试新建的仓库与文件，不提交当前 checkout 的任何内容。
+    # Only newly created test repositories/files, never current-checkout commits.
     git(root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
         "commit", "--allow-empty", "-qm", "synthetic task output")
 
@@ -39,7 +39,7 @@ def test_clean_status_does_not_authorize_deleting_new_commits(tmp_path, git_proj
     assert head != initial_head
     assert git(plan.cwd, "status", "--porcelain=v1") == ""
     result = plan.close()
-    assert result["cleanup"]["status"] == "retained", "干净索引不代表新提交已交付"
+    assert result["cleanup"]["status"] == "retained", "Clean index does not mean new commits delivered"
     assert git(plan.cwd, "rev-parse", "HEAD") == head
     assert result["initial_head"] == initial_head
     assert result["cleanup"]["head"] == head
@@ -59,7 +59,7 @@ def test_runtime_keeps_clean_committed_artifact_after_process_exit(tmp_path, git
     )
     environment = WorktreeEnvironment(tmp_path / "isolated", remove_clean=True)
     with FixtureRuntime(tmp_path / "state", script, environment=environment) as runtime:
-        request = RuntimeRequest("committed_output", "本次合成提交", git_project, timeout=8)
+        request = RuntimeRequest("committed_output", "Synthetic commit for this test", git_project, timeout=8)
         runtime.start(request)
         result = runtime.wait(request.run_id, 10)
     assert result.process_exit_code == 0 and result.error is None

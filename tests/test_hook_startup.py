@@ -1,4 +1,4 @@
-"""自动 SessionStart 跳过不可登记的目录，但不绕过工作区边界或隐藏真实错误。"""
+"""SessionStart skips unregistrable directories without bypassing Workspace boundaries/hiding errors."""
 import io
 import json
 from pathlib import Path
@@ -43,7 +43,7 @@ def test_startup_skips_workspace_boundaries(paths, monkeypatch, capsys, client, 
     if client == "claude-code":
         specific = result["hookSpecificOutput"]
         assert specific["hookEventName"] == "SessionStart"
-        assert "跳过" in specific["additionalContext"]
+        assert "skipped" in specific["additionalContext"]
         assert "decision" not in result
     else:
         assert result["skipped"] is True

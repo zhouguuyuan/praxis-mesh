@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""有界的确定性 Core 冷生命周期开销；不调用 Runtime、模型或网络。"""
+"""Bounded deterministic cold Core lifecycle overhead, without runtimes, models or networks."""
 from __future__ import annotations
 
 import argparse
@@ -27,18 +27,18 @@ def _produce(project):
     value = (project / "input.txt").read_text(encoding="utf-8").upper()
     (project / "answer.txt").write_text(value, encoding="utf-8")
     if (project / "answer.txt").read_bytes() != b"HELLO\n":
-        raise ValueError("实际产物未通过逐字节验收")
+        raise ValueError("Actual deliverable failed byte-for-byte acceptance")
     return {"artifact": "answer.txt", "read_back_verified": True}
 
 
 def run_core_overhead(output, *, batches=3, pairs=3, execute=False):
-    """每组最多九次；失败保留已完成行和当前工件，不续跑、不重放。"""
+    """At most nine runs per group; failures retain completed rows/current artifacts without continuation or replay."""
     for name, value in (("batches", batches), ("pairs", pairs)):
         if type(value) is not int or not 1 <= value <= 3:
-            raise ValueError(f"{name} 须为 1–3 的整数")
+            raise ValueError(f"{name} must be an integer from 1 to 3")
     output = Path(output).expanduser().absolute()
     if output.exists() or output.is_symlink():
-        raise ValueError("输出路径必须全新，不覆盖或续跑既有实验")
+        raise ValueError("Output path must be new; existing experiments cannot be overwritten or resumed")
     plan = {"execute": bool(execute), "batches": batches, "pairs_per_batch": pairs,
             "planned_trials": 2 * batches * pairs, "model_calls": 0,
             "scope": "direct vs cold role-owned deterministic Core lifecycle",
@@ -50,7 +50,7 @@ def run_core_overhead(output, *, batches=3, pairs=3, execute=False):
     if not execute:
         return plan
 
-    # 只有显式执行才加载平台；不从配置或 fixture 导入任何实现。
+    # Load the platform only on explicit execution; configuration/fixtures never import implementations.
     from praxismesh.sdk import Platform
 
     output.mkdir(mode=0o700)
@@ -84,21 +84,21 @@ def run_core_overhead(output, *, batches=3, pairs=3, execute=False):
                             appointment = service.acquire(agent.id, role.id)
                             execution = service.claim(appointment.id, appointment.token, task_id=task.id)
                             if execution is None:
-                                raise RuntimeError("没有合法 Execution，不启动 program")
+                                raise RuntimeError("No valid Execution; program will not start")
                             run = api.program(task.id, "uppercase", lambda: _produce(project),
                                               execution_id=execution.id, token=appointment.token)
                             if run.status != "succeeded" or api.tasks.get(task.id).status != "awaiting_acceptance":
-                                raise RuntimeError("程序未成功或 Task 未进入待验收状态")
-                            # 原生/程序成功不是任务成功；先核验真实文件，再走角色感知入口。
+                                raise RuntimeError("Program failed or Task did not reach awaiting acceptance")
+                            # Native/program success is not Task success; verify actual files before role-aware acceptance.
                             if (project / "answer.txt").read_bytes() != b"HELLO\n":
-                                raise ValueError("拒绝验收不匹配的实际产物")
+                                raise ValueError("Refuse acceptance of mismatched actual deliverables")
                             api.complete_task(task.id, {"exact artifact": "Host read back exact HELLO newline"})
                             state = api.tasks.get(task.id).status
                             if state != "done":
-                                raise RuntimeError("角色 Task 尚未完成验收")
+                                raise RuntimeError("Role Task acceptance is incomplete")
                     elapsed = (time.perf_counter_ns() - started) / 1e9
                     if (project / "answer.txt").read_bytes() != b"HELLO\n":
-                        raise ValueError("计时后工件再次核验失败")
+                        raise ValueError("Posttiming artifact verification failed")
                     row = {**current, "elapsed_seconds": elapsed, "artifact_verified": True, "task_state": state}
                     _save(trial / "result.json", row)
                     rows.append(row)
@@ -130,7 +130,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--batches", type=int, default=3)
     parser.add_argument("--pairs", type=int, default=3)
-    parser.add_argument("--execute", action="store_true", help="仅执行离线确定性 fixture；不授予其他权限")
+    parser.add_argument("--execute", action="store_true", help="Execute offline deterministic fixtures only; no other permissions granted")
     args = parser.parse_args()
     report = run_core_overhead(args.output, batches=args.batches, pairs=args.pairs, execute=args.execute)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2))

@@ -1,4 +1,4 @@
-"""官方 ACP v1 SDK 的模型配置协商；合成 Agent，不连接真实模型。"""
+"""Official ACP v1 SDK model negotiation with synthetic Agents, not actual models."""
 from dataclasses import replace
 import importlib.util
 import json
@@ -21,7 +21,7 @@ def sdk_python():
         return selected
     if importlib.util.find_spec("acp"):
         return sys.executable
-    pytest.skip("需官方 ACP SDK；可用 ACP_TEST_PYTHON 指定隔离解释器")
+    pytest.skip("Requires official ACP SDK; select an isolated interpreter with ACP_TEST_PYTHON")
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def test_model_selected_from_advertised_native_options(tmp_path, sdk_python, mod
     configured = [event.payload for event in events if event.kind == "runtime.configured"]
     assert configured == [{"requested_model":"model-b", "config_id":"engine", "session_id":"config-session"}]
     assert not any(event.kind == "usage.updated" for event in events)
-    assert "served_model" not in configured[0]  # 配置确认不是实际模型执行证据。
+    assert "served_model" not in configured[0]  # Configuration confirmation is not actual model execution evidence.
     raw = next(event.payload for event in events if event.kind == "runtime.native_event" and event.payload["type"] == "acp.model_selected")
     mode = next(option for option in raw["response"]["configOptions"] if option["category"] == "mode")
     assert mode["currentValue"] == "ask"

@@ -1,4 +1,4 @@
-"""复用 OpenSSH 配置与自有 loopback sshd；合成程序不代表真实模型或远端生产验收。"""
+"""Reuse OpenSSH config/owned loopback sshd; synthetic programs are not real model/remote production acceptance."""
 from contextlib import contextmanager
 import json
 import os
@@ -31,14 +31,14 @@ def test_ssh_explicit_config_is_one_argument_and_never_copied(tmp_path):
 
 @pytest.mark.parametrize("value", ["", " ", "host\nconfig", "host\x00config", "host\x7fconfig", 7])
 def test_ssh_invalid_config_path_rejected(value):
-    with pytest.raises(ValueError, match="本机文件路径"):
+    with pytest.raises(ValueError, match="local file path"):
         SSHEnvironment("fixture", "/remote/project", config_file=value)
 
 
 def test_ssh_missing_config_and_directory_fail_before_transport(tmp_path):
     with pytest.raises(FileNotFoundError):
         SSHEnvironment("fixture", "/remote/project", config_file=tmp_path / "missing")
-    with pytest.raises(ValueError, match="普通文件"):
+    with pytest.raises(ValueError, match="regular"):
         SSHEnvironment("fixture", "/remote/project", config_file=tmp_path)
     plan = SSHEnvironment("fixture", "/remote/project").prepare(["true"], tmp_path)
     assert "-F" not in plan.argv
@@ -47,7 +47,7 @@ def test_ssh_missing_config_and_directory_fail_before_transport(tmp_path):
 def test_ssh_native_config_precedence_preserves_security(tmp_path):
     ssh = shutil.which("ssh")
     if ssh is None:
-        pytest.skip("未安装 OpenSSH；没有执行配置解析")
+        pytest.skip("OpenSSH absent; configuration parsing unexecuted")
     config = tmp_path / "client config"
     config.write_text("Host fixture\n  HostName 127.0.0.1\n  Port 12345\n"
                       "  BatchMode no\n  StrictHostKeyChecking no\n"
@@ -71,8 +71,8 @@ def standalone(tmp_path):
     subprocess.run(["git", "init", "-q", str(project)], check=True, timeout=10)
     with Platform(tmp_path / "state", runtime_factory=lambda runtime, home, **options: SyntheticSSHRuntime(home, **options)) as app:
         workspace = app.workspaces.attach(project)
-        task = app.tasks.create(workspace.id, "验证合成 SSH 工件与输入传输，不调用模型",
-                                acceptance=("可信主机收到真实上下文并产生合成工件；密钥不匹配时不执行",))
+        task = app.tasks.create(workspace.id, "Verify synthetic SSH artifacts/input transport, without models",
+                                acceptance=("Trusted host receives actual context/synthetic artifacts; mismatched keys prevent execution",))
         yield app, task
 
 
@@ -97,10 +97,10 @@ def test_ssh_cli_passes_host_file_without_touching_contents(tmp_path, standalone
 def test_ssh_cli_rejects_config_on_local_environment(tmp_path, standalone, monkeypatch):
     app, task = standalone
     def forbidden(*args, **kwargs):
-        raise AssertionError("参数无效时不得启动 Runtime")
+        raise AssertionError("Invalid arguments must not launch Runtime")
     monkeypatch.setattr(app, "run", forbidden)
     args = parser().parse_args(["run", task.id, "--runtime", "claude-code", "--ssh-config", str(tmp_path / "unused")])
-    with pytest.raises(ValueError, match="只适用于"):
+    with pytest.raises(ValueError, match="applies only to"):
         dispatch(args, app)
     assert app.tasks.runs(task.id) == []
 
@@ -118,10 +118,10 @@ class SyntheticSSHRuntime(ClaudeCodeRuntime):
 
 @contextmanager
 def loopback_server(directory):
-    """只启动本测试拥有的服务；不使用 sudo、不改用户或系统 ssh 配置。"""
+    """Start only test-owned services, without sudo or user/system SSH config changes."""
     sshd, keygen = shutil.which("sshd"), shutil.which("ssh-keygen")
     if not sshd or not keygen:
-        pytest.fail("已显式启用 loopback 测试，但缺少 sshd/ssh-keygen")
+        pytest.fail("Loopback explicitly enabled but sshd/ssh-keygen missing")
     directory.mkdir(mode=0o700)
     host_key, identity, other_key = (directory / name for name in ("host-key", "identity", "other-host-key"))
     for key in (host_key, identity, other_key):
@@ -150,13 +150,13 @@ def loopback_server(directory):
             deadline = time.monotonic() + 5
             while True:
                 if server.poll() is not None:
-                    pytest.fail("自有 sshd 启动失败：" + log_path.read_text())
+                    pytest.fail("Owned sshd startup failed:" + log_path.read_text())
                 with socket.socket() as probe:
                     probe.settimeout(0.1)
                     if probe.connect_ex(("127.0.0.1", port)) == 0:
                         break
                 if time.monotonic() >= deadline:
-                    pytest.fail("自有 sshd 就绪超时：" + log_path.read_text())
+                    pytest.fail("Owned sshd readiness timed out:" + log_path.read_text())
                 time.sleep(0.03)
             configs = []
             for name, public in (("trusted", host_key), ("mismatch", other_key)):
@@ -182,7 +182,7 @@ def loopback_server(directory):
                     server.wait(timeout=5)
 
 
-@pytest.mark.skipif(os.environ.get("PRAXISMESH_TEST_SSHD") != "1", reason="需显式 PRAXISMESH_TEST_SSHD=1，才启动自有 loopback SSH 服务")
+@pytest.mark.skipif(os.environ.get("PRAXISMESH_TEST_SSHD") != "1", reason="Explicit PRAXISMESH_TEST_SSHD=1 required to start owned loopback SSH")
 @pytest.mark.parametrize("trusted", [True, False])
 def test_ssh_actual_loopback_platform_run_and_host_rejection(tmp_path, standalone, trusted):
     app, task = standalone

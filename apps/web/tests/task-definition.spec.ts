@@ -4,8 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const source={id:'source-task',workspace_id:'ws-a',slice_id:'old-slice',goal:'修复原任务',status:'failed',created_at:1,
-  context:'问题背景\n<script>window.taskDataExecuted=true</script>',constraints:['保留修改\n包括未跟踪文件','不改生产'],acceptance:['回归通过\n附上命令结果'],owner_role_id:'original-role'};
+const source={id:'source-task',workspace_id:'ws-a',slice_id:'old-slice',goal:'Repair original task',status:'failed',created_at:1,
+  context:'Problem background\n<script>window.taskDataExecuted=true</script>',constraints:['Preserve changes\nincluding untracked files','Leave production unchanged'],acceptance:['Regression passes\ninclude command results'],owner_role_id:'original-role'};
 
 async function fixture(page:Page) {
   const state={posts:[] as Record<string,unknown>[],tasks:[source] as Array<Record<string,unknown>>,fail:false};
@@ -16,7 +16,7 @@ async function fixture(page:Page) {
     else if(url.pathname==='/api/tasks') {
       if(route.request().method()==='POST') {
         const input=route.request().postDataJSON();state.posts.push(input);
-        if(state.fail)return route.fulfill({status:422,json:{detail:'合成失败：请检查任务定义'}});
+        if(state.fail)return route.fulfill({status:422,json:{detail:'Synthetic failure: check task definition'}});
         const created={...input,id:`task-new-${state.posts.length}`,slice_id:'new-slice',status:'ready',created_at:2};
         state.tasks.push(created);return route.fulfill({status:201,json:created});
       }
@@ -35,24 +35,24 @@ async function fixture(page:Page) {
 }
 
 async function openNew(page:Page) {
-  await page.getByRole('button',{name:'新任务',exact:true}).click();
-  return page.getByRole('dialog',{name:'创建任务',exact:true});
+  await page.getByRole('button',{name:'New task',exact:true}).click();
+  return page.getByRole('dialog',{name:'Create task',exact:true});
 }
 
-test('定义安全展示，复用多行条目保持原样且只创建独立任务',async({page})=>{
+test('definitions display safely; reusing multi-line items keeps them intact and creates only a separate task',async({page})=>{
   const state=await fixture(page);
-  const definition=page.getByRole('region',{name:'任务定义',exact:true});
-  await definition.getByText('查看背景、约束和验收条件',{exact:true}).click();
+  const definition=page.getByRole('region',{name:'Task definition',exact:true});
+  await definition.getByText('View background, constraints and acceptance criteria',{exact:true}).click();
   await expect(definition).toContainText(source.context);
   expect(await page.evaluate(()=>Object.hasOwn(window,'taskDataExecuted'))).toBe(false);
-  await definition.getByRole('button',{name:'用作新任务草稿'}).click();
-  const dialog=page.getByRole('dialog',{name:'创建任务',exact:true});
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue(source.goal);
-  await expect(dialog.getByLabel('背景资料（可选）')).toHaveValue(source.context);
-  await expect(dialog).toContainText('不复制角色、依赖、Session');
-  await expect(dialog).toContainText('未编辑的列表保持原样');
+  await definition.getByRole('button',{name:'Use as new task draft'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create task',exact:true});
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue(source.goal);
+  await expect(dialog.getByLabel('Background (optional)')).toHaveValue(source.context);
+  await expect(dialog).toContainText('Roles, dependencies, Sessions, receipts, memory and acceptance claims are not copied');
+  await expect(dialog).toContainText('unedited lists stay as they are');
   expect(state.posts).toHaveLength(0);
-  await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+  await dialog.getByRole('button',{name:'Create task',exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect(state.posts).toEqual([{workspace_id:'ws-a',goal:source.goal,context:source.context,constraints:source.constraints,acceptance:source.acceptance}]);
   await expect(page).toHaveURL(/task=task-new-1/);
@@ -60,107 +60,107 @@ test('定义安全展示，复用多行条目保持原样且只创建独立任�
   expect(source.status).toBe('failed');
 });
 
-test('背景、逐行约束和验收精确提交，失败保留所有输入且手动修正后重试',async({page})=>{
+test('context, per-line constraints and acceptance submit exactly; failures keep all input and retry after manual correction',async({page})=>{
   const state=await fixture(page);state.fail=true;
   const dialog=await openNew(page);
-  await dialog.getByLabel('任务目标',{exact:true}).fill('  明确新目标  ');
-  await dialog.getByLabel('背景资料（可选）').fill(' 背景原文\n第二行 ');
-  await dialog.getByLabel('执行约束（每行一项，可选）').fill(' 保留文件 \n\n 不改权限 ');
-  await dialog.getByLabel('验收条件（每行一项）').fill(' 实际回归通过 \n\n 手工检查 ');
-  await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
-  await expect(dialog.getByRole('alert')).toContainText('合成失败');
-  await expect(dialog.getByLabel('背景资料（可选）')).toHaveValue(' 背景原文\n第二行 ');
+  await dialog.getByLabel('Task goal',{exact:true}).fill('  Explicit new goal  ');
+  await dialog.getByLabel('Background (optional)').fill(' Original background\nsecond line ');
+  await dialog.getByLabel('Constraints (one per line, optional)').fill(' Preserve files \n\n Keep permissions unchanged ');
+  await dialog.getByLabel('Acceptance criteria (one per line)').fill(' Actual regression passes \n\n Manual inspection ');
+  await dialog.getByRole('button',{name:'Create task',exact:true}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Synthetic failure');
+  await expect(dialog.getByLabel('Background (optional)')).toHaveValue(' Original background\nsecond line ');
   expect(state.posts).toHaveLength(1);
-  expect(state.posts[0]).toEqual({workspace_id:'ws-a',goal:'明确新目标',context:' 背景原文\n第二行 ',constraints:['保留文件','不改权限'],acceptance:['实际回归通过','手工检查']});
+  expect(state.posts[0]).toEqual({workspace_id:'ws-a',goal:'Explicit new goal',context:' Original background\nsecond line ',constraints:['Preserve files','Keep permissions unchanged'],acceptance:['Actual regression passes','Manual inspection']});
   state.fail=false;
-  await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+  await dialog.getByRole('button',{name:'Create task',exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect(state.posts[1]).toEqual(state.posts[0]);
 });
 
-test('草稿按工作空间隔离，关闭重开保留但不静默搬到另一项目',async({page})=>{
+test('drafts are isolated per workspace, kept when closed and reopened, and never silently moved to another project',async({page})=>{
   await fixture(page);
   let dialog=await openNew(page);
-  await dialog.getByLabel('任务目标',{exact:true}).fill('A 的未提交草稿');
-  await dialog.getByLabel('背景资料（可选）').fill('A 的背景');
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.getByLabel('选择工作空间').selectOption('ws-b');
+  await dialog.getByLabel('Task goal',{exact:true}).fill('Unsaved draft for A');
+  await dialog.getByLabel('Background (optional)').fill('Background for A');
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByLabel('Select workspace').selectOption('ws-b');
   dialog=await openNew(page);
   await expect(dialog).toContainText('/fixture/b');
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue('');
-  await dialog.getByLabel('任务目标',{exact:true}).fill('B 的未提交草稿');
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.getByLabel('选择工作空间').selectOption('ws-a');
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue('');
+  await dialog.getByLabel('Task goal',{exact:true}).fill('Unsaved draft for B');
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByLabel('Select workspace').selectOption('ws-a');
   dialog=await openNew(page);
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue('A 的未提交草稿');
-  await expect(dialog.getByLabel('背景资料（可选）')).toHaveValue('A 的背景');
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue('Unsaved draft for A');
+  await expect(dialog.getByLabel('Background (optional)')).toHaveValue('Background for A');
 });
 
-test('覆盖未提交草稿需要确认，取消不丢原输入',async({page})=>{
+test('replacing an unsaved draft requires confirmation; cancellation retains original input',async({page})=>{
   await fixture(page);
   let dialog=await openNew(page);
-  await dialog.getByLabel('任务目标',{exact:true}).fill('不能丢失的草稿');
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.getByLabel('Task goal',{exact:true}).fill('Draft that must not be lost');
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
   page.once('dialog',prompt=>prompt.dismiss());
-  await page.getByRole('button',{name:'用作新任务草稿'}).click();
-  await expect(page.getByRole('dialog',{name:'创建任务'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Use as new task draft'}).click();
+  await expect(page.getByRole('dialog',{name:'Create task'})).toHaveCount(0);
   dialog=await openNew(page);
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue('不能丢失的草稿');
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue('Draft that must not be lost');
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
   page.once('dialog',prompt=>prompt.accept());
-  await page.getByRole('button',{name:'用作新任务草稿'}).click();
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue(source.goal);
+  await page.getByRole('button',{name:'Use as new task draft'}).click();
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue(source.goal);
 });
 
-test('超过100项不提交，编辑复用列表后明确按行解析且手机无溢出',async({page},testInfo)=>{
+test('more than 100 items is not submitted; edited reused lists are parsed by line and mobile does not overflow',async({page},testInfo)=>{
   const state=await fixture(page);
-  await page.getByRole('button',{name:'用作新任务草稿'}).click();
-  const dialog=page.getByRole('dialog',{name:'创建任务'});
-  await dialog.getByLabel('执行约束（每行一项，可选）').fill(Array.from({length:101},(_,index)=>`约束${index}`).join('\n'));
-  await expect(dialog.getByRole('alert')).toContainText('最多 100 项');
-  await expect(dialog.getByRole('button',{name:'创建任务',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Use as new task draft'}).click();
+  const dialog=page.getByRole('dialog',{name:'Create task'});
+  await dialog.getByLabel('Constraints (one per line, optional)').fill(Array.from({length:101},(_,index)=>`Constraints${index}`).join('\n'));
+  await expect(dialog.getByRole('alert')).toContainText('each limited to 100 items');
+  await expect(dialog.getByRole('button',{name:'Create task',exact:true})).toBeDisabled();
   expect(state.posts).toHaveLength(0);
-  await dialog.getByLabel('执行约束（每行一项，可选）').fill('明确新约束\n第二条');
-  await dialog.getByLabel('验收条件（每行一项）').fill('明确新验收\n第二项');
+  await dialog.getByLabel('Constraints (one per line, optional)').fill('Explicit new constraint\nsecond constraint');
+  await dialog.getByLabel('Acceptance criteria (one per line)').fill('Explicit new criterion\nsecond criterion');
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await dialog.screenshot({path:testInfo.outputPath('task-definition-phone.png')});
-  await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+  await dialog.getByRole('button',{name:'Create task',exact:true}).click();
   await expect(dialog).toHaveCount(0);
-  expect(state.posts[0].constraints).toEqual(['明确新约束','第二条']);
-  expect(state.posts[0].acceptance).toEqual(['明确新验收','第二项']);
+  expect(state.posts[0].constraints).toEqual(['Explicit new constraint','second constraint']);
+  expect(state.posts[0].acceptance).toEqual(['Explicit new criterion','second criterion']);
 });
 
-test('表单绑定打开时工作空间，浏览器后退不改投其他项目',async({page})=>{
+test('the form binds the workspace at open time and browser back does not redirect it to another project',async({page})=>{
   const state=await fixture(page);
-  await page.getByLabel('选择工作空间').selectOption('ws-b');
+  await page.getByLabel('Select workspace').selectOption('ws-b');
   const dialog=await openNew(page);
-  await dialog.getByLabel('任务目标',{exact:true}).fill('归属 B 的任务');
-  await dialog.getByLabel('验收条件（每行一项）').fill('检查归属 B');
+  await dialog.getByLabel('Task goal',{exact:true}).fill('Task belonging to B');
+  await dialog.getByLabel('Acceptance criteria (one per line)').fill('Check ownership B');
   await page.goBack();
   await expect(page).toHaveURL(/workspace=ws-a/);
   await expect(dialog).toContainText('/fixture/b');
-  await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+  await dialog.getByRole('button',{name:'Create task',exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect(state.posts[0].workspace_id).toBe('ws-b');
 });
 
-test('退出登录清空敏感草稿，不写入浏览器持久存储',async({page})=>{
+test('sign-out clears sensitive drafts without persistent browser storage',async({page})=>{
   await fixture(page);
   let dialog=await openNew(page);
-  await dialog.getByLabel('任务目标',{exact:true}).fill('只应留在本页的草稿');
-  await dialog.getByLabel('背景资料（可选）').fill('敏感背景标记');
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
-  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain('敏感背景标记');
-  await page.getByRole('button',{name:'设置',exact:true}).click();
-  await page.getByRole('button',{name:'退出本页登录',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'继续工作'})).toBeVisible();
+  await dialog.getByLabel('Task goal',{exact:true}).fill('Draft restricted to this page');
+  await dialog.getByLabel('Background (optional)').fill('Sensitive background marker');
+  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain('Sensitive background marker');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'Sign out of this page',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Continue working'})).toBeVisible();
   dialog=await openNew(page);
-  await expect(dialog.getByLabel('任务目标',{exact:true})).toHaveValue('');
-  await expect(dialog.getByLabel('背景资料（可选）')).toHaveValue('');
+  await expect(dialog.getByLabel('Task goal',{exact:true})).toHaveValue('');
+  await expect(dialog.getByLabel('Background (optional)')).toHaveValue('');
 });
 
-test('真实任务定义从表单持久化并由合成Runtime实际消费，复用不自动执行',async({page})=>{
+test('real task definitions persist from the form and are actually consumed by the synthetic Runtime; reuse never executes automatically',async({page})=>{
   const root=await mkdtemp(join(tmpdir(),'praxismesh-task-definition-'));
   const headers={Authorization:'Bearer browser-integration-test-only'};
   try {
@@ -169,30 +169,31 @@ test('真实任务定义从表单持久化并由合成Runtime实际消费，复�
     const workspace=await response.json();
     const launch=await page.request.post('/api/auth/launch',{headers});
     await page.goto((await launch.json()).path);
-    await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
-    await page.getByLabel('选择工作空间').selectOption(workspace.id);
+    await expect(page.getByText('Local platform connected',{exact:true})).toBeVisible();
+    await page.getByLabel('Select workspace').selectOption(workspace.id);
     const dialog=await openNew(page);
-    await dialog.getByLabel('任务目标',{exact:true}).fill('检查完整任务定义');
-    await dialog.getByLabel('背景资料（可选）').fill('背景证据\n保留 Unicode 中文');
-    await dialog.getByLabel('执行约束（每行一项，可选）').fill('不改生产\n保留原文件');
-    await dialog.getByLabel('验收条件（每行一项）').fill('检查消费结果\n单独人工验收');
-    await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    await dialog.getByLabel('Task goal',{exact:true}).fill('Inspect complete task definition');
+    // User-provided Unicode background must survive the complete task flow.
+    await dialog.getByLabel('Background (optional)').fill('Background evidence\nretain Unicode 中文');
+    await dialog.getByLabel('Constraints (one per line, optional)').fill('Leave production unchanged\nPreserve original files');
+    await dialog.getByLabel('Acceptance criteria (one per line)').fill('Check consumption results\nIndependent manual acceptance');
+    await dialog.getByRole('button',{name:'Create task',exact:true}).click();
     await expect(dialog).toHaveCount(0);
     const originalId=new URL(page.url()).searchParams.get('task');
-    await page.getByLabel('选择 Runtime').selectOption('browser-definition-fixture');
-    await page.getByRole('button',{name:'开始执行',exact:true}).click();
-    await expect(page.locator('.run-row .badge')).toContainText('已完成');
+    await page.getByLabel('Select Runtime').selectOption('browser-definition-fixture');
+    await page.getByRole('button',{name:'Start execution',exact:true}).click();
+    await expect(page.locator('.run-row .badge')).toContainText('Completed');
     const runs=await (await page.request.get(`/api/tasks/${originalId}/runs`,{headers})).json();
     const chunk=await (await page.request.get(`/api/tasks/${originalId}/runs/${runs.runs[0].id}/logs`,{headers})).json();
     const native=JSON.parse(Buffer.from(chunk.data,'base64').toString('utf8'));
     const received=JSON.parse(native.result).received_task;
-    expect(received.goal).toBe('检查完整任务定义');
-    expect(received.context).toBe('背景证据\n保留 Unicode 中文');
-    expect(received.constraints).toEqual(['不改生产','保留原文件']);
-    expect(received.acceptance).toEqual(['检查消费结果','单独人工验收']);
-    await page.getByRole('button',{name:'用作新任务草稿'}).click();
-    await dialog.getByLabel('任务目标',{exact:true}).fill('复用后的新目标');
-    await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    expect(received.goal).toBe('Inspect complete task definition');
+    expect(received.context).toBe('Background evidence\nretain Unicode 中文');
+    expect(received.constraints).toEqual(['Leave production unchanged','Preserve original files']);
+    expect(received.acceptance).toEqual(['Check consumption results','Independent manual acceptance']);
+    await page.getByRole('button',{name:'Use as new task draft'}).click();
+    await dialog.getByLabel('Task goal',{exact:true}).fill('New goal after reuse');
+    await dialog.getByRole('button',{name:'Create task',exact:true}).click();
     await expect(dialog).toHaveCount(0);
     const newId=new URL(page.url()).searchParams.get('task');
     expect(newId).not.toBe(originalId);

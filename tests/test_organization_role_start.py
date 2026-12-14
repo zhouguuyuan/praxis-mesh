@@ -1,4 +1,4 @@
-"""OrganizationLifecycle.start 显式 human_role_id 选择与 CLI/API 真实消费测试。"""
+"""OrganizationLifecycle.start explicit human_role_id and actual CLI/API consumption."""
 import json
 
 import pytest
@@ -20,20 +20,20 @@ def setup(tmp_path):
     (project / "pyproject.toml").write_text('[project]\nname="fixture"\n', encoding="utf-8")
     with Platform(tmp_path / "data") as platform:
         workspace = platform.workspaces.attach(project, kind="persistent")
-        organization = platform.organization.create("研发组织", workspace_id=workspace.id)
+        organization = platform.organization.create("Development organization", workspace_id=workspace.id)
         role_a = platform.organization.create_role(organization.id, "Backend", requirements=("python",))
         role_b = platform.organization.create_role(organization.id, "Frontend")
         yield platform, workspace, organization, role_a, role_b, project, tmp_path
 
 
-def _task(platform, workspace, role, goal="交付明确成果", **options):
-    return platform.organization.create_task(role.id, workspace.id, goal, ("成果已验证",), **options)
+def _task(platform, workspace, role, goal="Deliver explicit artifact", **options):
+    return platform.organization.create_task(role.id, workspace.id, goal, ("Artifact verified",), **options)
 
 
 def test_explicit_role_with_empty_queue_acquires_appointment_and_stays_on_role(setup):
     platform, workspace, organization, role_a, role_b, project, _ = setup
-    # 另一职责有就绪任务，但显式指定空队列 role_a 时不悄悄转岗。
-    _task(platform, workspace, role_b, "其他职责任务")
+    # Another Role has ready work; explicitly selecting empty role_a must not silently switch.
+    _task(platform, workspace, role_b, "Other Role task")
     lifecycle = OrganizationLifecycle(platform)
 
     result = lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
@@ -51,10 +51,10 @@ def test_explicit_role_with_empty_queue_acquires_appointment_and_stays_on_role(s
 
 def test_explicit_role_claims_by_priority_only_within_selected_role(setup):
     platform, workspace, organization, role_a, role_b, project, _ = setup
-    _task(platform, workspace, role_b, "更高优先级但属于其他职责", human=True, priority=999)
-    low = _task(platform, workspace, role_a, "低优先级", priority=1)
-    high = _task(platform, workspace, role_a, "高优先级", priority=50)
-    human_marked = _task(platform, workspace, role_a, "人类标记", human=True, priority=-10)
+    _task(platform, workspace, role_b, "Higher priority in another Role", human=True, priority=999)
+    low = _task(platform, workspace, role_a, "Low priority", priority=1)
+    high = _task(platform, workspace, role_a, "High priority", priority=50)
+    human_marked = _task(platform, workspace, role_a, "Human marked", human=True, priority=-10)
     lifecycle = OrganizationLifecycle(platform)
 
     result = lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
@@ -70,7 +70,7 @@ def test_explicit_role_claims_by_priority_only_within_selected_role(setup):
 
 def test_occupied_explicit_role_does_not_switch_to_other_role(setup):
     platform, workspace, organization, role_a, role_b, project, _ = setup
-    _task(platform, workspace, role_b, "其他职责有空位且有任务")
+    _task(platform, workspace, role_b, "Other Role has available seats/work")
     lifecycle = OrganizationLifecycle(platform)
 
     first = lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
@@ -86,12 +86,12 @@ def test_occupied_explicit_role_does_not_switch_to_other_role(setup):
 
 def test_mismatched_task_and_role_rejected_before_register_and_matching_pair_claims(setup):
     platform, workspace, organization, role_a, role_b, project, _ = setup
-    task_a_low = _task(platform, workspace, role_a, "指定任务", priority=-5)
-    task_a_high = _task(platform, workspace, role_a, "更高优先级任务", priority=100)
-    task_b = _task(platform, workspace, role_b, "属于角色B的任务")
+    task_a_low = _task(platform, workspace, role_a, "Specified task", priority=-5)
+    task_a_high = _task(platform, workspace, role_a, "Higher-priority task", priority=100)
+    task_b = _task(platform, workspace, role_b, "Role B’s task")
     lifecycle = OrganizationLifecycle(platform)
 
-    with pytest.raises(ValueError, match="不属于指定职责"):
+    with pytest.raises(ValueError, match="outside the selected responsibility"):
         lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
                         human_role_id=role_a.id, human_task_id=task_b.id)
     assert platform.organization.agents(organization.id) == []
@@ -105,22 +105,22 @@ def test_mismatched_task_and_role_rejected_before_register_and_matching_pair_cla
 
 def test_insufficient_capabilities_cross_org_and_archived_role_rejected_before_register(setup):
     platform, workspace, organization, role_a, _role_b, project, _ = setup
-    other_org = platform.organization.create("其他组织", workspace_id=workspace.id)
+    other_org = platform.organization.create("Other organization", workspace_id=workspace.id)
     other_role = platform.organization.create_role(other_org.id, "OtherRole")
     archived_role = platform.organization.create_role(organization.id, "ArchivedRole")
     platform.organization.archive_role(archived_role.id)
     lifecycle = OrganizationLifecycle(platform)
 
-    with pytest.raises(ValueError, match="能力不足"):
+    with pytest.raises(ValueError, match="lacks capabilities"):
         lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("shell",),
                         human_role_id=role_a.id)
-    with pytest.raises(ValueError, match="不属于当前组织"):
+    with pytest.raises(ValueError, match="outside the current organization"):
         lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
                         human_role_id=other_role.id)
-    with pytest.raises(ValueError, match="归档"):
+    with pytest.raises(ValueError, match="archived"):
         lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
                         human_role_id=archived_role.id)
-    with pytest.raises(ValueError, match="不存在"):
+    with pytest.raises(ValueError, match="does not exist"):
         lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
                         human_role_id="role-missing")
 
@@ -132,7 +132,7 @@ def test_start_reaps_expired_running_lease_for_takeover(setup):
     platform, workspace, organization, role_a, _, project, _ = setup
     now = [1000.0]
     platform.organization.clock = lambda: now[0]
-    work = _task(platform, workspace, role_a, "需要租约过期后接管的任务")
+    work = _task(platform, workspace, role_a, "Task requiring takeover after lease expiry")
     lifecycle = OrganizationLifecycle(platform)
 
     first = lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
@@ -140,7 +140,7 @@ def test_start_reaps_expired_running_lease_for_takeover(setup):
     assert first.execution.task_id == work.id
     assert platform.tasks.get(work.id).status == "running"
 
-    # 推进时间超过租约与心跳过期阈值，但不手工调用 reap/tick。
+    # Advance beyond lease/heartbeat expiry without manual reap/tick.
     now[0] = first.appointment.expires_at + 1.0
     second = lifecycle.start(project, "fixture", org_id=organization.id, capabilities=("python",),
                              human_role_id=role_a.id)
@@ -166,10 +166,10 @@ def test_cli_lifecycle_start_with_role_id(tmp_path, capsys):
         return json.loads(captured.out) if expected == 0 else json.loads(captured.err)
 
     workspace = invoke("workspace", "attach", project, "--kind", "persistent")
-    org = invoke("org", "create", "CLI组织", "--workspace-id", workspace["id"])
+    org = invoke("org", "create", "CLI organization", "--workspace-id", workspace["id"])
     role_a = invoke("org", "role", "create", org["id"], "RoleA", "--requirement", "python")
     role_b = invoke("org", "role", "create", org["id"], "RoleB")
-    invoke("org", "task", "create", role_b["id"], workspace["id"], "RoleB任务", "--accept", "ok")
+    invoke("org", "task", "create", role_b["id"], workspace["id"], "Role B task", "--accept", "ok")
 
     empty_start = invoke("org", "lifecycle", "start", str(project), "fixture",
                          "--organization-id", org["id"], "--role-id", role_a["id"], "--capability", "python")
@@ -177,9 +177,9 @@ def test_cli_lifecycle_start_with_role_id(tmp_path, capsys):
     assert empty_start["execution"] is None
     assert empty_start["reason"] == "no_ready_work"
 
-    # 释放该任职后为 RoleA 创建任务，验证可按 --role-id 认领。
+    # Release this appointment, create Role A work and verify --role-id claiming.
     invoke("org", "appointment", "release", empty_start["appointment"]["id"], empty_start["appointment"]["token"])
-    task_a = invoke("org", "task", "create", role_a["id"], workspace["id"], "RoleA任务", "--accept", "ok")
+    task_a = invoke("org", "task", "create", role_a["id"], workspace["id"], "Role A task", "--accept", "ok")
     claimed = invoke("org", "lifecycle", "start", str(project), "fixture",
                      "--organization-id", org["id"], "--role-id", role_a["id"], "--capability", "python")
     assert claimed["appointment"]["role_id"] == role_a["id"]
@@ -195,14 +195,14 @@ def test_api_lifecycle_start_with_human_role_id(tmp_path):
     with TestClient(create_app(tmp_path / "state", token=TOKEN), base_url="http://127.0.0.1:8765",
                     headers=HEADERS) as client:
         workspace = client.post("/api/workspaces", json={"path": str(project), "kind": "persistent"}).json()
-        org = client.post("/api/organizations", json={"name": "API组织", "workspace_id": workspace["id"]}).json()
+        org = client.post("/api/organizations", json={"name": "API organization", "workspace_id": workspace["id"]}).json()
         role_a = client.post(f"/api/organizations/{org['id']}/roles",
                              json={"name": "RoleA", "requirements": ["python"]}).json()
         role_b = client.post(f"/api/organizations/{org['id']}/roles", json={"name": "RoleB"}).json()
         client.post(f"/api/roles/{role_b['id']}/tasks",
-                    json={"workspace_id": workspace["id"], "goal": "RoleB任务", "acceptance": ["ok"]})
+                    json={"workspace_id": workspace["id"], "goal": "Role B task", "acceptance": ["ok"]})
 
-        # 能力不足应在注册 Agent 前被拒绝。
+        # Insufficient capabilities reject before Agent registration.
         bad = client.post("/api/organization-lifecycle/start", json={
             "cwd": str(project), "runtime": "fixture", "org_id": org["id"],
             "human_role_id": role_a["id"], "capabilities": [],
@@ -220,11 +220,11 @@ def test_api_lifecycle_start_with_human_role_id(tmp_path):
         assert empty_data["execution"] is None
         assert empty_data["reason"] == "no_ready_work"
 
-        # 释放后创建 RoleA 任务并通过同一 API 路由认领。
+        # Release, create Role A task and claim through the same API route.
         client.post(f"/api/appointments/{empty_data['appointment']['id']}/release",
                     json={"token": empty_data["appointment"]["token"]})
         task_a = client.post(f"/api/roles/{role_a['id']}/tasks",
-                             json={"workspace_id": workspace["id"], "goal": "RoleA任务", "acceptance": ["ok"]}).json()
+                             json={"workspace_id": workspace["id"], "goal": "Role A task", "acceptance": ["ok"]}).json()
         claimed_resp = client.post("/api/organization-lifecycle/start", json={
             "cwd": str(project), "runtime": "fixture", "org_id": org["id"],
             "human_role_id": role_a["id"], "capabilities": ["python"],

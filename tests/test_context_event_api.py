@@ -1,4 +1,4 @@
-"""真实记忆变更经认证 API／SSE 消费，临时状态夹具不启动模型。"""
+"""Actual memory mutations through authenticated API/SSE, temporary state without models."""
 import json
 
 import pytest
@@ -15,8 +15,8 @@ def test_context_mutations_reach_only_their_http_and_sse_event_stream(tmp_path, 
     home = tmp_path / "state"
     with Platform(home) as service:
         workspace = service.workspaces.attach(source)
-        task = service.tasks.create(workspace.id, "验证事件消费", acceptance=["私有事件隔离"])
-        other = service.tasks.create(workspace.id, "其他任务片", acceptance=["不读取另一片事件"])
+        task = service.tasks.create(workspace.id, "Verify event consumption", acceptance=["Private event isolation"])
+        other = service.tasks.create(workspace.id, "Other task slice", acceptance=["Never read another slice’s events"])
         run = service.tasks.create_run(task.id, "fixture-no-execution")
         engine = service.context(run_id=run.id)
         scope = engine.scope_for_run(run.id)

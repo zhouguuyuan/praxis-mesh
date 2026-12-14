@@ -1,4 +1,4 @@
-"""共享 Task 读取保持领域视图一致，列表不能逐项往返数据库。"""
+"""Shared Task reads retain domain views without per-item database round trips."""
 from dataclasses import asdict
 
 import pytest
@@ -23,8 +23,8 @@ def tasks(tmp_path):
 @pytest.mark.parametrize("count", [0, 1, 25])
 def test_list_uses_one_query_independent_of_task_count(tasks, count):
     manager, workspace, other = tasks
-    expected = [manager.create(workspace.id, f"目标 {index}", acceptance=["验收"]) for index in range(count)]
-    manager.create(other.id, "其他工作空间", acceptance=["验收"])
+    expected = [manager.create(workspace.id, f"Target {index}", acceptance=["acceptance"]) for index in range(count)]
+    manager.create(other.id, "Other Workspace", acceptance=["acceptance"])
     statements = []
     manager.store.connection.set_trace_callback(statements.append)
     try:
@@ -39,17 +39,17 @@ def test_list_uses_one_query_independent_of_task_count(tasks, count):
 def test_list_preserves_order_and_task_data(tasks):
     manager, workspace, _ = tasks
     for index in range(4):
-        manager.create(workspace.id, f"目标 {index}", context="私有上下文",
-                       constraints=["约束一", "约束二"], acceptance=["验收一", "验收二"], slice_id="shared")
-    # 相同创建时间仍须按 ID 稳定排序，而非依赖插入顺序。
+        manager.create(workspace.id, f"Target {index}", context="Private context",
+                       constraints=["Constraint one", "Constraint two"], acceptance=["Acceptance one", "Acceptance two"], slice_id="shared")
+    # Equal creation times still sort stably by ID, not insertion order.
     manager.store.connection.execute("UPDATE tasks SET created_at=1")
     result = manager.list(workspace.id)
     assert [item.id for item in result] == sorted(item.id for item in result)
     for item in result:
         assert asdict(item) == asdict(manager.get(item.id))
-        assert item.constraints == ("约束一", "约束二")
-        assert item.acceptance == ("验收一", "验收二")
-        assert item.context == "私有上下文"
+        assert item.constraints == ("Constraint one", "Constraint two")
+        assert item.acceptance == ("Acceptance one", "Acceptance two")
+        assert item.context == "Private context"
         assert item.slice_id == "shared"
         assert item.owner_role_id is None
         assert item.progress == {}
@@ -59,17 +59,17 @@ def test_list_preserves_order_and_task_data(tasks):
 def test_owned_tasks_keep_latest_checkpoint_and_single_query(tasks, checkpoint):
     manager, workspace, _ = tasks
     service = OrganizationService(manager.store)
-    organization = service.create("查询测试", workspace_id=workspace.id)
-    role = service.create_role(organization.id, "工程")
+    organization = service.create("Query test", workspace_id=workspace.id)
+    role = service.create_role(organization.id, "Project")
     agent = service.register(organization.id, workspace.id, "codex")
     lease = service.acquire(agent.id, role.id)
-    plain = manager.create(workspace.id, "未归属", acceptance=["验收"])
-    idle = service.create_task(role.id, workspace.id, "无执行记录", ["验收"], priority=-3)
-    active = service.create_task(role.id, workspace.id, "有执行历史", ["验收"], priority=7)
+    plain = manager.create(workspace.id, "Unassigned", acceptance=["acceptance"])
+    idle = service.create_task(role.id, workspace.id, "No execution record", ["acceptance"], priority=-3)
+    active = service.create_task(role.id, workspace.id, "Execution history exists", ["acceptance"], priority=7)
 
     def execution(identifier, task_id, created_at, progress):
         with manager.store.transaction() as db:
-            # 合成历史收据，不启动 runtime；较大 rowid 不一定有较大 created_at。
+            # Synthetic historical receipts without Runtime; larger rowid need not mean later created_at.
             db.execute(
                 "INSERT INTO executions(id,task_id,agent_id,appointment_id,token,status,checkpoint_json,created_at,updated_at) "
                 "VALUES(?,?,?,?,?,'yielded',?,?,?)",
@@ -80,7 +80,7 @@ def test_owned_tasks_keep_latest_checkpoint_and_single_query(tasks, checkpoint):
     execution("older-time-larger-rowid", active.id, 100, {"stage": "old"})
     assert manager.get(active.id).progress == {"stage": "newest time"}
     execution("tie-larger-rowid", active.id, 200, checkpoint)
-    # 未归属任务即使有历史执行记录，也不能被推断为角色任务或泄露进度。
+    # Historical Runs cannot imply Role ownership or leak unassigned-task progress.
     execution("unowned-history", plain.id, 300, {"must": "not surface"})
 
     expected = [manager.get(item.id) for item in (plain, idle, active)]
@@ -116,5 +116,5 @@ def test_owned_tasks_keep_latest_checkpoint_and_single_query(tasks, checkpoint):
 def test_unknown_workspace_list_and_missing_task_keep_existing_contract(tasks):
     manager, _, _ = tasks
     assert manager.list("missing-workspace") == []
-    with pytest.raises(ValueError, match="任务不存在"):
+    with pytest.raises(ValueError, match="Task does not exist"):
         manager.get("missing-task")

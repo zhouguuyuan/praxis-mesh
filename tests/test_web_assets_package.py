@@ -1,4 +1,4 @@
-"""实际 setuptools wheel／sdist 携带预构建资产；合成夹具不是可交付运行包。"""
+"""Actual setuptools wheel/sdist with prebuilt assets; synthetic fixtures are not deliverable runtimes."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,7 +16,7 @@ def test_real_build_metadata_includes_nested_assets_and_license_text(tmp_path):
     package = project / "praxismesh"
     assets = package / "_web" / "assets" / "nested"
     assets.mkdir(parents=True)
-    (package / "__init__.py").write_text('"""打包数据测试夹具，不是运行实现。"""\n')
+    (package / "__init__.py").write_text('"""Packaging-data fixture, not runtime implementation."""\n')
     (package / "_client").mkdir()
     skill = (source / "praxismesh" / "_client" / "SKILL.md").read_bytes()
     (package / "_client" / "SKILL.md").write_bytes(skill)

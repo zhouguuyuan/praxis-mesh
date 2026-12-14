@@ -7,7 +7,7 @@ A local-first framework for human-directed agent organizations: keep responsibil
 [![CI](https://github.com/zhouguuyuan/praxis-mesh/actions/workflows/ci.yml/badge.svg)](https://github.com/zhouguuyuan/praxis-mesh/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Quick start](#quick-start) · [Python example](#a-task-that-outlives-a-session) · [Architecture](#how-it-fits-together) · [Contributing](CONTRIBUTING.md) · [简体中文](README.zh-CN.md)
+[Quick start](#quick-start) · [Python example](#a-task-that-outlives-a-session) · [Architecture](#how-it-fits-together) · [Usage guide](docs/usage.zh-CN.md) · [Contributing](CONTRIBUTING.md)
 
 An agent can finish a turn while a project still needs an owner. PraxisMesh separates the executing **Agent** from the enduring **Role**, so tasks, checkpoints, and shared knowledge can stay with the work rather than a single conversation. Humans retain decisions and authorization.
 
@@ -34,7 +34,7 @@ python3 -m praxismesh --help
 python3 -m praxismesh workspace list
 ```
 
-The first command shows the CLI; the second lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](docs/usage.zh-CN.md#快速开始).
+The first command shows the CLI; the second lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](docs/usage.zh-CN.md#quick-start).
 
 ### Open the workbench
 

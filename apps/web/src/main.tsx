@@ -9,7 +9,7 @@ const client = new QueryClient({defaultOptions:{queries:{staleTime:10_000,retry:
 async function start() {
   await initializeAuthentication();
   const container = document.getElementById('root');
-  if (!container) throw new Error('缺少工作台挂载节点');
+  if (!container) throw new Error('Workbench mount node missing');
   createRoot(container).render(<QueryClientProvider client={client}><App/></QueryClientProvider>);
 }
 void start();

@@ -1,4 +1,4 @@
-"""组织核心的本机 HTTP 适配；复用 Platform、认证中间件与同一持久状态。"""
+"""Local HTTP adapter for organization Core; reuse Platform, authentication middleware and the same persistent state."""
 from __future__ import annotations
 
 import sqlite3
@@ -242,7 +242,7 @@ class LifecycleInput(Input):
 
 
 def install_organization_api(app, platform, *, resolver=None, services=None):
-    """platform factory 在请求线程内打开和关闭 SQLite，不共享连接或复制状态。"""
+    """Platform factory opens/closes SQLite in the request thread without sharing connections or copying state."""
     router = APIRouter(prefix="/api", tags=["organization"])
 
     def call(method, *args, **kwargs):
@@ -250,8 +250,8 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             with platform() as service:
                 return jsonable_encoder(getattr(service.organization, method)(*args, **kwargs))
         except sqlite3.IntegrityError as exc:
-            # 不把原始 SQL、数据库路径或内容返回给浏览器。
-            raise HTTPException(409, "组织对象或并发状态冲突；请刷新后核对当前任职与任务") from exc
+            # Never return raw SQL, database paths or content to browsers.
+            raise HTTPException(409, "Organization object/concurrent state conflict; refresh and inspect current appointments/tasks") from exc
 
     def evolve(method, *args, **kwargs):
         from .organization_evolution import OrganizationEvolution
@@ -259,7 +259,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             with platform() as service:
                 return jsonable_encoder(getattr(OrganizationEvolution(service.organization), method)(*args, **kwargs))
         except sqlite3.IntegrityError as exc:
-            raise HTTPException(409, "组织演化与当前职责状态冲突；请核对名称和归属，不自动重试") from exc
+            raise HTTPException(409, "Organization evolution conflicts with current responsibilities; inspect names/ownership without automatic retry") from exc
 
     @router.get("/organizations")
     def organizations(workspace_id: str | None = None):
@@ -412,7 +412,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             try:
                 service.run_execution(execution_id, **body.model_dump())
             except Exception as exc:
-                # 运行收据仍由 SDK 保存。额外保留启动前/失联错误，不能把 HTTP 202 当成功。
+                # SDK retains runtime receipts; separately preserve prelaunch/disconnection failures. HTTP202 is not success.
                 execution = service.organization.get_execution(execution_id)
                 with service.store.transaction() as db:
                     Store.emit(db, "execution.dispatch_failed", task_id=execution.task_id,
@@ -427,7 +427,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             context = service.organization.build_context(execution_id, body.token)
             execution = service.organization.get_execution(execution_id)
             if execution.run_id is not None:
-                raise HTTPException(409, "此执行已绑定 Runtime；请查询真实状态，不能重复启动")
+                raise HTTPException(409, "This execution already binds a Runtime; query actual status rather than launching again")
             with service.store.transaction() as db:
                 Store.emit(db, "execution.dispatch_requested", workspace_id=context["task"]["workspace_id"],
                            task_id=execution.task_id, payload={"execution_id": execution_id,
@@ -435,7 +435,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
         background.add_task(run_background, execution_id, body)
         return {"execution_id": execution_id, "dispatch_requested": True,
                 "status": "pending", "task_succeeded": False,
-                "detail": "仅已请求后台运行；实际启动、权限、进程结果与用户验收分别记录"}
+                "detail": "Background execution requested only; actual launch, permissions, process results and user acceptance are recorded separately"}
 
     @router.post("/executions/{execution_id}/checkpoint")
     def checkpoint(execution_id: str, body: CheckpointInput):
@@ -484,7 +484,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
     def intake(organization_id: str, body: IntakeInput):
         with platform() as service:
             result = service.organization_router(resolver=resolver, services=services).receive(organization_id, **body.model_dump())
-            # 保留早期 HTTP 的顶层指令字段，同时完整返回回答、路由错误和原始输入。
+            # Retain early HTTP top-level directive fields while returning full answers, routing errors and original input.
             return jsonable_encoder({**result["input"], "input": result["input"], "response": result["response"],
                                      "routing_error": result["error"], "runtime": result.get("runtime"),
                                      "native_permissions_changed": False})
@@ -495,9 +495,9 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             try:
                 record = service.organization.get_directive(input_id)
             except ValueError as exc:
-                raise HTTPException(404, "目标组织中不存在此输入") from exc
+                raise HTTPException(404, "Input does not exist in the target organization") from exc
             if record["organization_id"] != organization_id:
-                raise HTTPException(404, "目标组织中不存在此输入")
+                raise HTTPException(404, "Input does not exist in the target organization")
             result = service.organization_router(resolver=resolver, services=services).response(input_id)
             return jsonable_encoder({**result["input"], "input": result["input"], "response": result["response"],
                                      "routing_error": result["error"], "runtime": result.get("runtime"),
@@ -510,7 +510,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
             selected_resolver = resolver
             if body.execute:
                 if body.runtime is None or body.workspace_id is None:
-                    raise HTTPException(422, "语义解析须明确选择 Runtime、Workspace 和执行授权")
+                    raise HTTPException(422, "Semantic resolution requires explicit Runtime, Workspace and execution authorization")
                 selected_resolver = RuntimeResolver(service, body.workspace_id, body.runtime, execute=True,
                                                     model=body.model, timeout=body.timeout)
             result = service.organization_router(resolver=selected_resolver, services=services).receive(
@@ -589,7 +589,7 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
 
     @router.post("/organization-maintenance/reap")
     def reap():
-        # 仅显式维护；读取快照本身不会更新租期或启动 Runtime。
+        # Explicit maintenance only; reading snapshots neither renews leases nor starts runtimes.
         return call("reap")
 
     app.include_router(router)

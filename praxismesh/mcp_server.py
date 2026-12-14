@@ -1,4 +1,4 @@
-"""官方 MCP SDK 的 stdio 薄适配；固定 Workspace/Task，默认只读。"""
+"""Thin official MCP SDK stdio adapter; fixed Workspace/Task and read-only by default."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ from .sdk import Platform
 
 @contextmanager
 def _task_execution_lock(home, task_id):
-    # 只提供跨 MCP 实例互斥，不记录任务状态；不能删除锁文件以免分裂 inode。
+    # Cross-instance MCP exclusion only, not task storage; never delete lock files and split inode ownership.
     directory = home / "mcp-execution-locks"
     directory.mkdir(mode=0o700, exist_ok=True)
     directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -32,11 +32,11 @@ def _task_execution_lock(home, task_id):
                              0o600, dir_fd=directory_fd)
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                raise ValueError("MCP 执行锁必须是普通文件")
+                raise ValueError("MCP execution lock must be a regular file")
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise ValueError("当前 Task 已有另一 MCP 执行调用；不排队或跨服务重放") from exc
+                raise ValueError("Another MCP execution call owns this Task; no queue or cross-service replay") from exc
             try:
                 yield
             finally:
@@ -48,51 +48,51 @@ def _task_execution_lock(home, task_id):
 
 
 def _features(values):
-    # 模型提供需求，不提供执行历史、升级批准或宿主绑定。
+    # Models supply requirements, not execution history, upgrade approval or host bindings.
     if not isinstance(values, dict) or "history" in values:
-        raise ValueError("features 必须是需求对象，不能提交 history；执行事实以当前 Task 的 Run 为准")
+        raise ValueError("features must be a requirements object without history; current Task Runs define execution facts")
     try:
         return TaskFeatures(**values)
     except (TypeError, ValueError) as exc:
-        raise ValueError("features 不符合 TaskFeatures 需求契约") from exc
+        raise ValueError("features violate the TaskFeatures requirements contract") from exc
 
 
 def _read_json(path):
     with Path(path).open("rb") as stream:
         content = stream.read(1024 * 1024 + 1)
     if len(content) > 1024 * 1024:
-        raise ValueError("宿主路由 JSON 不能超过 1 MiB")
+        raise ValueError("Host routing JSON must not exceed 1 MiB")
     return json.loads(content)
 
 
 def _routing_files(bindings_path=None, profiles_path=None):
-    """只读显式宿主快照，不导入代码、可执行文件或生产配置。"""
+    """Read explicit host snapshots only; import no code, executables or production configuration."""
     bindings = None
     if bindings_path is not None:
         raw = _read_json(bindings_path)
         if not isinstance(raw, dict) or set(raw) - {"sub", "super"}:
-            raise ValueError("bindings 必须是 sub/super 到 RuntimeBinding 的对象")
+            raise ValueError("bindings must map sub/super to RuntimeBinding objects")
         bindings = {}
         allowed_options = {"timeout", "access", "config", "gateway_url", "agent", "account"}
         for tier, item in raw.items():
             if not isinstance(item, dict):
-                raise ValueError("binding 必须是对象")
+                raise ValueError("binding must be an object")
             options = item.get("options", {})
             if not isinstance(options, dict) or set(options) - allowed_options:
-                raise ValueError("MCP bindings 不接受 executable/callable/任意 Runtime 参数")
+                raise ValueError("MCP bindings reject executable/callable/arbitrary Runtime parameters")
             try:
                 bindings[tier] = RuntimeBinding(**item)
             except TypeError as exc:
-                raise ValueError("binding 不符合 RuntimeBinding 契约") from exc
+                raise ValueError("binding violates the RuntimeBinding contract") from exc
     profiles = ()
     if profiles_path is not None:
         raw = _read_json(profiles_path)
         if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
-            raise ValueError("profiles 必须是公开 ModelProfile 对象数组")
+            raise ValueError("profiles must be an array of public ModelProfile objects")
         try:
             profiles = tuple(ModelProfile(**item) for item in raw)
         except TypeError as exc:
-            raise ValueError("profile 不符合 ModelProfile 契约") from exc
+            raise ValueError("profile violates the ModelProfile contract") from exc
     return bindings, profiles
 
 
@@ -100,52 +100,52 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
                   enable_execution=False, runtime_factory=None,
                   routing_bindings: Mapping[str, RuntimeBinding] | None = None,
                   routing_profiles: Sequence[ModelProfile] = (), context_index=None):
-    """可选 SDK 在此按需加载，不成为 Core 导入前提。"""
+    """Load optional SDKs on demand without making them Core import prerequisites."""
     if type(enable_execution) is not bool:
-        raise ValueError("enable_execution 必须是明确 bool，默认 False")
+        raise ValueError("enable_execution must be an explicit bool, default False")
     if enable_execution and not task_id:
-        raise ValueError("执行模式必须明确选择 Task，不能成为任意工作空间的执行入口")
+        raise ValueError("Execution mode requires an explicit Task, not arbitrary Workspace execution")
     if routing_bindings is not None and (
         not isinstance(routing_bindings, Mapping)
         or set(routing_bindings) - {"sub", "super"}
         or any(not isinstance(item, RuntimeBinding) for item in routing_bindings.values())
     ):
-        raise ValueError("routing_bindings 只能是宿主的 sub/super RuntimeBinding 映射")
-    # 固定启动快照；工具参数不能覆写绑定或公开目录。
+        raise ValueError("routing_bindings must be a host-provided sub/super RuntimeBinding mapping")
+    # Fixed startup snapshot; tool arguments cannot overwrite bindings or public catalogs.
     bindings = {tier: RuntimeBinding(item.runtime, item.model, item.profile_id, item.options)
                 for tier, item in (routing_bindings or {}).items()}
     profiles = tuple(routing_profiles)
     if any(not isinstance(item, ModelProfile) for item in profiles):
-        raise ValueError("routing_profiles 只能包含公开 ModelProfile")
+        raise ValueError("routing_profiles may contain public ModelProfile objects only")
     profiles = tuple(ModelProfile(**item.to_dict()) for item in profiles)
     propose(TaskFeatures(), profiles=profiles, transport="native")
     execution_lock = threading.Lock()
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
-        raise RuntimeError("MCP 需要官方可选依赖：安装项目的 mcp extra；不会自动安装或联网") from exc
+        raise RuntimeError("MCP requires the optional official mcp extra; no automatic installation or network access") from exc
     with Platform(home) as platform:
         platform.workspaces.get(workspace_id)
         if task_id is not None:
             task = platform.tasks.get(task_id)
             if task.workspace_id != workspace_id:
-                raise PermissionError("选定 Task 不属于选定 Workspace")
+                raise PermissionError("Selected Task does not belong to selected Workspace")
         resolved_home = platform.store.home
 
     server = FastMCP("PraxisMesh Workspace")
 
     def platform():
-        # 每次调用拥有自己的 SQLite connection，执行线程不复用主线程连接。
+        # Each call owns its SQLite connection; execution threads never reuse the main thread’s connection.
         return Platform(resolved_home, runtime_factory=runtime_factory, context_index=context_index)
 
     def execute_run(operation, *, fresh=False):
-        # 不排队：否则普通 task_run 的并发重复请求可能在前次结束后才启动。
+        # Do not queue: duplicate task_run calls could otherwise start after the first finishes.
         if not execution_lock.acquire(blocking=False):
-            raise ValueError("本服务已有执行调用；请读取现有 Run，不排队或自动重放")
+            raise ValueError("This service already has an execution call; read its Run instead of queuing or replaying")
         try:
             with _task_execution_lock(resolved_home, task_id), platform() as api:
                 if fresh and api.tasks.runs(task_id):
-                    raise ValueError("当前 Task 已有 Run；请先 runs_list/run_get 核实，由宿主显式恢复，不跨通道重放")
+                    raise ValueError("Current Task already has a Run; inspect runs_list/run_get and let the host explicitly resume, without cross-channel replay")
                 return asdict(operation(api))
         finally:
             execution_lock.release()
@@ -153,31 +153,31 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
     def scoped_run(api, run_id):
         run = api.tasks.get_run(run_id)
         if task_id is None or run.task_id != task_id:
-            raise PermissionError("Run 不属于本 MCP 服务预先选定的 Task")
+            raise PermissionError("Run does not belong to this MCP service’s preselected Task")
         return run
 
     @server.tool()
     async def workspace_get() -> dict[str, Any]:
-        """读取预先选定的 Workspace；不枚举其他工作空间。"""
+        """Read the preselected Workspace without enumerating other workspaces."""
         with platform() as api:
             return asdict(api.workspaces.get(workspace_id))
 
     @server.tool()
     async def events_read(after: int = 0, limit: int = 100) -> dict[str, Any]:
-        """读取当前作用域事件；未选 Task 时仅返回 Workspace 公共事件。"""
+        """Read scoped events; without a selected Task, return public Workspace events only."""
         with platform() as api:
             return {"events": api.events(workspace_id, task_id=task_id, after=after, limit=limit)}
 
     @server.tool()
     async def project_map_get() -> dict[str, Any]:
-        """读取已有地图；缺失或过时保持原状态，不触发扫描或模型。"""
+        """Read existing maps, retaining missing/stale state without scans or models."""
         with platform() as api:
             document = api.project_map(workspace_id)
             return {"map": document, "status": "missing" if document is None else document.get("status", "unknown")}
 
     @server.tool()
     async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
-        """只检索当前 Workspace 和全局共享知识，不开放 Task/Session 私有记忆。"""
+        """Search current Workspace and globally shared knowledge only, not Task/Session-private memory."""
         with platform() as api:
             engine = api.context(workspace_id=workspace_id)
             return {"records": engine.search(engine.workspace_scope(workspace_id), query, limit=limit),
@@ -186,7 +186,7 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
 
     @server.tool()
     async def capabilities_get() -> dict[str, Any]:
-        """报告本服务实际边界，不把已安装命令冒充实机验收。"""
+        """Report actual service boundaries without presenting installed commands as runtime acceptance."""
         return {"workspace_id": workspace_id, "task_id": task_id,
                 "execution_enabled": enable_execution,
                 "adaptive_execution_enabled": enable_execution and bool(bindings),
@@ -198,12 +198,12 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
     if task_id is not None:
         @server.tool()
         async def route_propose(features: dict[str, Any]) -> dict[str, Any]:
-            """只建议当前 Task，不执行、授权、写事件或查询网关。
+            """Recommend for the current Task only; no execution, authorization, event writes or gateway queries.
 
-            features 可含 complexity/risk（low|medium|high）、deterministic（bool）、
-            required_capabilities（字符串数组）、context_tokens、budget_usd、
-            estimated_input_tokens、estimated_output_tokens；省略值采用 TaskFeatures 默认值。
-            不接收 history 或宿主配置；未知价格和 served_model 保持未知。
+            features may contain complexity/risk (low|medium|high), deterministic (bool),
+            required_capabilities (string array), context_tokens, budget_usd,
+            estimated_input_tokens and estimated_output_tokens; omitted values use TaskFeatures defaults.
+            Reject history and host configuration; unknown prices and served_model remain unknown.
             """
             with platform() as api:
                 api.tasks.get(task_id)
@@ -211,19 +211,19 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
 
         @server.tool()
         async def task_get() -> dict[str, Any]:
-            """读取预先选定的 Task；不接受其他 Task ID。"""
+            """Read the preselected Task, never other Task IDs."""
             with platform() as api:
                 return asdict(api.tasks.get(task_id))
 
         @server.tool()
         async def runs_list() -> dict[str, Any]:
-            """只列出当前 Task 的 Run，不列出其他任务运行。"""
+            """List Runs for the current Task only."""
             with platform() as api:
                 return {"runs": [asdict(run) for run in api.tasks.runs(task_id)]}
 
         @server.tool()
         async def run_get(run_id: str) -> dict[str, Any]:
-            """读取当前 Task 内的指定 Run，拒绝跨任务读取。"""
+            """Read a selected Run within the current Task; reject cross-task reads."""
             with platform() as api:
                 return asdict(scoped_run(api, run_id))
 
@@ -231,17 +231,17 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
         @server.tool()
         async def task_run(runtime: str = "claude-code", model: str | None = None,
                            timeout: float = 600, session_id: str | None = None) -> dict[str, Any]:
-            """明确执行当前 Task；仍走 Platform.run 和原生审批，不重试、不自动验收。"""
+            """Explicitly execute the current Task through Platform.run and native approvals, without retries or automatic acceptance."""
             if not math.isfinite(timeout) or timeout <= 0:
-                raise ValueError("timeout 必须是有限正数")
-            # 不阻塞 stdio 事件循环，其他读取／明确 run_cancel 请求仍可处理。
+                raise ValueError("timeout must be finite and positive")
+            # Keep stdio responsive to reads and explicit run_cancel requests while execution runs.
             return await asyncio.to_thread(execute_run, lambda api: api.run(
                 task_id, runtime, model=model, timeout=timeout, session_id=session_id))
 
         if bindings:
             @server.tool()
             async def task_run_adaptive(features: dict[str, Any]) -> dict[str, Any]:
-                """对尚无 Run 的固定 Task 一次派工；只消费宿主绑定，不接受历史或升级批准。"""
+                """Dispatch once for the fixed Task with no prior Run; consume host bindings, never history or upgrade approval."""
                 requirements = _features(features)
                 return await asyncio.to_thread(execute_run, lambda api: api.run_adaptive(
                     task_id, requirements, bindings=bindings, profiles=profiles,
@@ -249,7 +249,7 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
 
         @server.tool()
         async def run_cancel(run_id: str) -> dict[str, Any]:
-            """明确取消当前 Task 的 Run；不根据历史 PID 杀进程。"""
+            """Explicitly cancel the current Task’s Run; never kill from historical PIDs."""
             with platform() as api:
                 scoped_run(api, run_id)
                 return {"result": api.cancel(run_id)}
@@ -258,15 +258,15 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PraxisMesh MCP stdio；默认只读、固定作用域")
+    parser = argparse.ArgumentParser(description="PraxisMesh MCP stdio; fixed scope and read-only by default")
     parser.add_argument("--data-home")
     parser.add_argument("--workspace-id", required=True)
     parser.add_argument("--task-id")
     parser.add_argument("--enable-execution", action="store_true")
     parser.add_argument("--routing-bindings", type=Path)
     parser.add_argument("--routing-profiles", type=Path)
-    parser.add_argument("--context-model", type=Path, help="可信本地 BGE-M3 ONNX 目录；不下载，须同时指定 --context-index")
-    parser.add_argument("--context-index", type=Path, help="已有本地 Qdrant 索引目录；不自动索引记忆")
+    parser.add_argument("--context-model", type=Path, help="Trusted local BGE-M3 ONNX directory; no downloads, requires --context-index")
+    parser.add_argument("--context-index", type=Path, help="Existing local Qdrant index directory; no automatic memory indexing")
     args = parser.parse_args(argv)
     try:
         bindings, profiles = _routing_files(args.routing_bindings, args.routing_profiles)

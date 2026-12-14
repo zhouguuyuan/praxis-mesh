@@ -34,12 +34,12 @@ export function Marketplace() {
     operation.reset();setGrants([]);setInstallOnly(false);setSelected({entry,action,version});
   };
   const error=entries.error??installed.error??operation.error??service.error;
-  const actionLabel=selected?.action==='upgrade'?`升级到 ${selected.version}`:selected?.action==='activate'?`切回 ${selected.version}`:installOnly?'仅安装执行器':'部署并启用';
-  return <section aria-label="插件市场">
-    <h2>插件市场</h2>
-    <p className="muted">独立项目，按需接入。部署会安装专有环境（可选仅安装不启动常驻服务，免网关原生模式在服务停止时仍可用），不接管已有配置。</p>
+  const actionLabel=selected?.action==='upgrade'?`Upgrade to ${selected.version}`:selected?.action==='activate'?`Switch back to ${selected.version}`:installOnly?'Install executor only':'Deploy and enable';
+  return <section aria-label="Plugin marketplace">
+    <h2>Plugin marketplace</h2>
+    <p className="muted">An independent project, integrated on demand. Deployment installs a dedicated environment (optionally install-only without starting the resident service; gateway-free native mode still works while the service is stopped) and does not take over existing configuration.</p>
     {error&&<p role="alert" className="error-box">{error instanceof Error?error.message:String(error)}</p>}
-    {entries.isPending&&<p className="notice">正在读取固定版本市场索引…</p>}
+    {entries.isPending&&<p className="notice">Reading pinned marketplace index…</p>}
     {entries.data?.plugins.map(entry=>{
       const current=installed.data?.plugins.find(plugin=>plugin.id===entry.id);
       const deployed=current?.source?.deployment;
@@ -47,35 +47,35 @@ export function Marketplace() {
       const previous=deployed?.previous_version;
       return <article className="marketplace-entry" key={entry.id}>
         <div><h3>{entry.id==='orchestra'?'Orchestra':entry.id}</h3><p>{entry.description}</p>
-          <p className="hint">独立 MIT 项目 · 版本 {entry.version} · 固定提交 {entry.revision.slice(0,12)}</p>
-          <a href={`https://github.com/${entry.repository}`} target="_blank" rel="noreferrer">查看独立源码与许可</a>
-          {deployed&&<p className="hint">已部署版本 {current.version}</p>}
-          {deployed&&<p role="status">{observed?.status==='ready'?'本机服务已就绪':observed?.status==='off'?'服务已停止':observed?.status==='not_started'?'仅安装执行器，服务未启动':'软件已部署，服务状态待确认'}{!!deployed.runtime?.native&&'；此版本声明免网关原生任务，仍须检查本机 CLI 与原生权限'}；Provider 与模型任务尚未验收。</p>}
-          {observed?.url&&<p className="hint">本机地址：{observed.url} {observed.status==='ready'&&<a href={observed.url} target="_blank" rel="noreferrer">打开 Orchestra 控制台</a>}</p>}
+          <p className="hint">Independent MIT project · Version {entry.version} · Pinned commit {entry.revision.slice(0,12)}</p>
+          <a href={`https://github.com/${entry.repository}`} target="_blank" rel="noreferrer">View independent source and license</a>
+          {deployed&&<p className="hint">Deployed version {current.version}</p>}
+          {deployed&&<p role="status">{observed?.status==='ready'?'Local service ready':observed?.status==='off'?'Service stopped':observed?.status==='not_started'?'Executor installed only; service not started':'Software deployed; service status unconfirmed'}{!!deployed.runtime?.native&&'; this version declares gateway-free native tasks, but the local CLI and native permissions still need checking'}; Provider and model tasks have not been accepted.</p>}
+          {observed?.url&&<p className="hint">Local address:{observed.url} {observed.status==='ready'&&<a href={observed.url} target="_blank" rel="noreferrer">Open Orchestra console</a>}</p>}
         </div>
         <div className="actions">
-          {!deployed&&<button className="primary-button" disabled={busy||installed.isPending||!!installed.error} onClick={()=>choose(entry,'deploy')}>部署并启用</button>}
+          {!deployed&&<button className="primary-button" disabled={busy||installed.isPending||!!installed.error} onClick={()=>choose(entry,'deploy')}>Deploy and enable</button>}
           {deployed&&<>
-            {current.version!==entry.version&&<button className="primary-button" disabled={busy} onClick={()=>choose(entry,'upgrade')}>升级到 {entry.version}</button>}
-            {previous&&previous!==current.version&&<button className="secondary-button" disabled={busy} onClick={()=>choose(entry,'activate',previous)}>切回 {previous}</button>}
-            <button className="primary-button" disabled={busy||!current.enabled} onClick={()=>service.mutate({id:entry.id,action:'on'})}>启用服务</button>
-            <button className="secondary-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'off'})}>停用服务</button>
-            <button className="quiet-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'status'})}>刷新状态</button>
+            {current.version!==entry.version&&<button className="primary-button" disabled={busy} onClick={()=>choose(entry,'upgrade')}>Upgrade to {entry.version}</button>}
+            {previous&&previous!==current.version&&<button className="secondary-button" disabled={busy} onClick={()=>choose(entry,'activate',previous)}>Switch back to {previous}</button>}
+            <button className="primary-button" disabled={busy||!current.enabled} onClick={()=>service.mutate({id:entry.id,action:'on'})}>Enable service</button>
+            <button className="secondary-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'off'})}>Disable service</button>
+            <button className="quiet-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'status'})}>Refresh status</button>
           </>}
         </div>
       </article>;
     })}
-    {operation.isPending&&<p role="status" className="notice">正在准备所选版本并检查自有服务，请勿重复提交。失败会保留私有日志；恢复结果以实际收据为准。</p>}
-    {operation.isSuccess&&<p role="status" className="notice">所选版本操作已完成。软件就绪不等于账号认证或模型任务已验收；不会自动导入生产配置。</p>}
+    {operation.isPending&&<p role="status" className="notice">Preparing the selected version and checking owned services; do not submit again. Failures keep a private log; the actual receipt is authoritative for recovery results.</p>}
+    {operation.isSuccess&&<p role="status" className="notice">The selected version operation is complete. Software readiness does not mean account authentication or model tasks are accepted; production configuration is not imported automatically.</p>}
     <Dialog.Root open={!!selected} onOpenChange={open=>{if(!open&&!busy)setSelected(undefined);}}><Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><Dialog.Content className="dialog-content">
-      <Dialog.Title>{selected?.action==='deploy'?'部署 ':''}{selected?.action==='deploy'?(selected.entry.id==='orchestra'?'Orchestra':selected.entry.id):actionLabel}</Dialog.Title>
-      <Dialog.Description>{selected?.action==='deploy'?(installOnly?'此操作将联网安装所选固定版本的软件及依赖，创建独立 Python 环境，不启动或创建常驻服务；免网关原生任务仍可在本机服务停止时使用。不会覆盖已有客户端设置、生产配置或认证。':'此操作将联网安装所选固定版本的软件及依赖，创建独立 Python 环境和用户级常驻服务。不会覆盖已有客户端设置、生产配置或认证。'):'升级先联网安装并校验固定版本；切回只使用已部署环境。切换会停止插件旧服务，沿用现有插件配置，新版本服务使用独立账本，不迁移旧账本。旧环境与数据保留；原来停止的服务不会自动启动。切换失败时尝试恢复旧版，恢复失败会明确报告。'}请明确授予所需权限。</Dialog.Description>
+      <Dialog.Title>{selected?.action==='deploy'?'Deploy ':''}{selected?.action==='deploy'?(selected.entry.id==='orchestra'?'Orchestra':selected.entry.id):actionLabel}</Dialog.Title>
+      <Dialog.Description>{selected?.action==='deploy'?(installOnly?'This installs the selected pinned version and its dependencies over the network into a separate Python environment, without creating or starting a resident service; gateway-free native tasks remain usable while the local service is stopped. Existing client settings, production configuration and authentication are not overwritten.':'This installs the selected pinned version and its dependencies over the network, creating a separate Python environment and a user-level resident service. Existing client settings, production configuration and authentication are not overwritten.'):'Upgrading first installs and verifies the pinned version over the network; switching back uses only the deployed environment. Switching stops the old plugin service and keeps the existing plugin configuration; the new version’s service uses a separate ledger and the old ledger is not migrated. The old environment and data are kept; services that were stopped are not started automatically. If switching fails, the old version is restored where possible, and a failed restore is reported explicitly.'}Explicitly grant the required permissions.</Dialog.Description>
       {selected?.entry.deployment_permissions.map(permission=><label className="permission-choice" key={permission}><input type="checkbox" checked={grants.includes(permission)} disabled={busy} onChange={event=>setGrants(current=>event.target.checked?[...current,permission]:current.filter(value=>value!==permission))}/>{permission}</label>)}
-      {selected?.action==='deploy'&&<label className="permission-choice"><input type="checkbox" checked={installOnly} disabled={busy} onChange={event=>setInstallOnly(event.target.checked)}/>仅安装执行器，不启动服务</label>}
-      <p className="hint">软件部署成功不等于 Provider 登录或模型执行成功。后续任务仍遵守原生 Harness 权限。</p>
+      {selected?.action==='deploy'&&<label className="permission-choice"><input type="checkbox" checked={installOnly} disabled={busy} onChange={event=>setInstallOnly(event.target.checked)}/>Install executor only, without starting a service</label>}
+      <p className="hint">A successful software deployment does not mean Provider login or model execution succeeded. Later tasks still follow native Harness permissions.</p>
       {operation.error&&<p role="alert">{operation.error instanceof Error?operation.error.message:String(operation.error)}</p>}
-      <button className="primary-button" disabled={busy||!selected||selected.entry.deployment_permissions.some(permission=>!grants.includes(permission))} onClick={()=>selected&&operation.mutate(selected)}>{operation.isPending?'正在处理…':actionLabel}</button>
-      <Dialog.Close className="quiet-button" disabled={busy}>取消</Dialog.Close>
+      <button className="primary-button" disabled={busy||!selected||selected.entry.deployment_permissions.some(permission=>!grants.includes(permission))} onClick={()=>selected&&operation.mutate(selected)}>{operation.isPending?'Processing…':actionLabel}</button>
+      <Dialog.Close className="quiet-button" disabled={busy}>Cancel</Dialog.Close>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
   </section>;
 }

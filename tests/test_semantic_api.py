@@ -1,4 +1,4 @@
-"""HTTP → 真实 semantic_service/SDK/SQLite；Runtime 明确为合成 fixture，不调用模型。"""
+"""HTTP → actual semantic_service/SDK/SQLite with explicitly synthetic Runtime, without models."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -30,7 +30,7 @@ def test_no_execution_or_disclosure_without_explicit_confirmation(connected):
     client, factory, home, _, workspace = connected
     response = client.post(f"/api/workspaces/{workspace}/map/understand", json=body())
     assert response.status_code == 403
-    assert "外部模型" in response.json()["detail"]
+    assert "external model" in response.json()["detail"]
     assert factory.constructed == []
     with Platform(home) as api:
         assert api.project_map(workspace) is None and api.tasks.list(workspace) == []

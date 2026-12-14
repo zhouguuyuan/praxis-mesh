@@ -1,3 +1,3 @@
-"""PraxisMesh 组织平台的 Python 包；不包含模型推理循环。"""
+"""PraxisMesh organization-platform Python package without a model inference loop."""
 
 __version__ = "2.0.0a1"

@@ -1,37 +1,37 @@
-# 工作台专业请求
+# Workbench specialist requests
 
-在工作台的角色任务队列中，有效任职者可以从当前 Execution 显式请求其他职责提供 Assistance 或 Collaboration，并读取该请求关联的真实回复。它复用[组织协作请求](COLLABORATION.md)的 Task、Message 和事件，不另建任务清单，不启动模型。
+Valid appointees can explicitly request another Role's Assistance/Collaboration from current Execution and read actual linked replies. The UI reuses [organization collaboration](COLLABORATION.md) Tasks/Messages/events, without another task list or model launch.
 
-## 使用
+## Usage
 
-1. 选择组织及来源 Role，在持久任务队列中使用当前有效 Appointment 认领任务。
-2. 在该执行下展开“跨职责请求与实际回复”。选择同组织的其他有效 Role、请求模式，并填写明确共享的内容。
-3. 点击“保存专业请求，不启动模型”。目标即使没有在线 Agent，也会获得自己的持久 Task 和独立 Task Slice。来源任务的职责归属不变。
-4. 在“本任务已保存的请求”中展开对应记录，点击“读取此请求最新回复”获取新状态。界面不自动轮询催问，也不从目标 Task Done 推断已有答案。
+1. Select organization/source Role and claim a persisted queued task with the current valid Appointment.
+2. Expand cross-role requests/replies for that Execution; select another active same-organization Role, mode and explicitly shareable content.
+3. Save the specialist request without launching models. Offline targets still receive persisted Tasks/separate Task Slices; source ownership remains unchanged.
+4. Expand saved requests and explicitly read latest replies. UI neither polls to chase answers nor infers answers from target Task Done.
 
-只发送明确填写的正文。来源任务的目标、约束、检查点、记忆及私有消息不会作为隐藏附件传给目标。稳定服务应使用已有确定性工具，不通过反复专业请求代替工具调用。
+Only explicitly entered content is sent. Source goals, constraints, checkpoints, memories and private messages are never hidden attachments. Stable services should use deterministic tools, not repeated specialist requests replacing calls.
 
-## 重载、接管与失败
+## Reload, takeover and failure
 
-请求 ID 自动生成，并从来源任务的持久事件中找回，不要求人类复制 ID 或把记录存入浏览器。页面重载后重新连接本机 API 并选择原工作空间、组织、角色与任务；来源任务的继任者认领后也能查看原请求，不会重新创建目标工作。
+Request IDs generate automatically and recover from persisted source-task events, without human copying/browser record storage. After reload, reconnect local API/select original Workspace, organization, Role and Task. Successors can claim/read original requests without recreating target work.
 
-一次最多读取 1000 条来源任务事件；还有下一页时明确显示列表尚不完整，并提供继续加载入口。不因当前页没有请求就宣布整个任务没有历史请求。
+Read at most 1000 source-task events per page. Additional pages explicitly mark incomplete lists and offer further loading; no request on one page does not mean no historical requests.
 
-若请求已提交但响应丢失，失败表单锁定原目标、正文、模式与请求 ID，重试沿用相同载荷。放弃表单不会撤销已经可能保存的请求；刷新持久列表可检查实际记录。创建请求本身不调用目标模型，目标后续执行仍使用其实际任职与原生工具许可。
+If submission succeeds but response is lost, the failed form locks original target/content/mode/request ID, retrying the same payload. Abandoning the form does not revoke possibly persisted work; refresh persisted lists to inspect actual state. Request creation calls no target model; later target execution retains actual appointment/native permissions.
 
-来源 Execution 结束或任职失效后，工作台不再提供有效执行的专业请求控件，服务端继续拒绝旧 token。读取失败时显示实际错误，不把旧缓存回复显示为本次成功结果。回复正文、发送者、消息 ID 与原请求消息引用分别保留，仅作为参考资料，不自动成为正式指令。
+Ended Executions/revoked appointments lose request controls; servers reject old tokens. Failed reads show actual errors rather than stale cached replies as fresh success. Reply content, sender, Message ID and request reference remain distinct data-only material, never automatically instructions.
 
-## 验证
+## Verification
 
-使用已有前端依赖和包含 `api` 可选依赖的 Python 环境：
+Use existing frontend dependencies and Python with the optional `api` dependencies:
 
 ```bash
 node apps/web/node_modules/typescript/bin/tsc --noEmit --project apps/web/tsconfig.json
 PRAXISMESH_TEST_PYTHON="$PYTHON" npm --prefix apps/web run test:browser -- --config organization-requests.playwright.config.ts
 ```
 
-浏览器测试使用临时数据库和测试程序明确提交的回复，不调用真实模型、读取生产配置或执行外部业务动作。覆盖离线职责请求、来源私有内容不复制、任务状态与回复分离、重载和继任读取、撤任 fencing，以及已提交但响应丢失时幂等重试。
+Browser tests use temporary databases/program-supplied replies, without real models, production configuration or external business actions. Coverage includes offline targets, private-source noncopying, Task/reply separation, reload/succession, revocation fencing and idempotent retry after lost responses.
 
-2026-12-10 实测：TypeScript `--noEmit` 通过，以上两个浏览器场景全部通过（9.2 秒），`npm --prefix apps/web run build` 成功。Vite 仅保留 `react-compiler-runtime` 的 `use no memo` 模块指令警告，不将警告隐藏或当成运行失败。缺失工作台入口已先实际复现，再接入既有 API；中间测试的错误 HTTP 状态期望与不存在的 Task 读取路由已按公开契约修正，不将测试错误算作产品缺陷。专业结果采用有名称的 `section`，浏览器按可访问 region 读取实际回复，而不是只断言原始 JSON。
+Historical **2026-12-10** verification: TypeScript `--noEmit`, both browser scenarios (9.2 seconds) and `npm --prefix apps/web run build` passed. Vite retained `react-compiler-runtime`'s `use no memo` warning without hiding it or treating warnings as failures. The missing UI path was reproduced before connection to existing API. Intermediate test status expectations/nonexistent Task-read routes were corrected against public contracts, not reported as product defects. Named `section` regions let browsers read actual accessible replies, not merely assert raw JSON.
 
-公开参考为 [A2A Life of a Task](https://github.com/a2aproject/A2A/blob/main/docs/topics/life-of-a-task.md) 对状态任务与消息关联的区分；仅参考显示语义，未引入 A2A 依赖、服务或复制上游实现。
+[A2A Life of a Task](https://github.com/a2aproject/A2A/blob/main/docs/topics/life-of-a-task.md) informs Task state/message correlation display only, without A2A dependency, server or copied source.

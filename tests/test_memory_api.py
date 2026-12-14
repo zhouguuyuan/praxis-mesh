@@ -1,4 +1,4 @@
-"""记忆管理经真实 SQLite/ContextEngine 消费；不启动 Runtime 或模型。"""
+"""Memory management through actual SQLite/ContextEngine, without Runtime/models."""
 import pytest
 from fastapi.testclient import TestClient
 

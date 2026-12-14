@@ -1,4 +1,4 @@
-"""与 Provider、Runtime 实现和交互入口无关的核心数据。"""
+"""Core data independent of Provider/Runtime implementations and interaction entry points."""
 from dataclasses import dataclass, field
 from typing import Any, Literal
 

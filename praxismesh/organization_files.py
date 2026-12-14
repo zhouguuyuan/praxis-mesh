@@ -1,4 +1,4 @@
-"""组织目录声明的显式事务导入；复用 RoleFiles 和现有对象/来源事件。"""
+"""Explicit transactional organization-directory import reusing RoleFiles and existing object/provenance events."""
 from __future__ import annotations
 
 import json
@@ -16,40 +16,40 @@ _SCHEMA = 'agentos.organization/1'
 def _manifest(directory):
     root = Path(directory).expanduser().absolute()
     if root.is_symlink() or not root.is_dir():
-        raise ValueError('组织目录必须是实际目录，不能是符号链接')
+        raise ValueError('Organization directory must be an actual directory, not a symbolic link')
     root = root.resolve()
     try:
         document = tomllib.loads(_read(root / 'organization.toml', required=True))
     except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f'organization.toml 格式错误：{exc}') from exc
+        raise ValueError(f'Invalid organization.toml: {exc}') from exc
     if set(document) != {'schema', 'organization', 'roles'} or document['schema'] != _SCHEMA:
-        raise ValueError(f'组织声明须仅含 schema={_SCHEMA!r}、[organization] 和 [[roles]]')
+        raise ValueError(f'Organization declaration must contain only schema={_SCHEMA!r}, [organization] and [[roles]]')
     organization = document['organization']
     if not isinstance(organization, dict) or set(organization) - {'name', 'kind'} or 'name' not in organization:
-        raise ValueError('organization 只接受 name/kind，不导入模型、命令、权限或 Workspace 路径')
-    name = text(organization['name'], '组织名称')
+        raise ValueError('organization accepts name/kind only, not models, commands, permissions or workspace paths')
+    name = text(organization['name'], 'Organization name')
     kind = organization.get('kind', 'persistent')
     if len(name) > 200 or kind not in ('temporary', 'persistent'):
-        raise ValueError('组织名称最多200字符，kind 须为 temporary 或 persistent')
+        raise ValueError('Organization name is limited to 200 characters; kind must be temporary or persistent')
     entries = document['roles']
     if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
-        raise ValueError('组织声明须列出1至100个明确角色目录，不扫描项目代码目录')
+        raise ValueError('Organization declaration requires 1–100 explicit role directories; project code directories are not scanned')
     if (root / 'roles').is_symlink():
-        raise ValueError('roles 不能是符号链接')
+        raise ValueError('roles must not be a symbolic link')
     roles, paths, names = [], set(), set()
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) - {'directory', 'role_id'} or 'directory' not in entry:
-            raise ValueError('每个 roles 条目只接受 directory 和可选 role_id')
-        relative = text(entry['directory'], '角色目录')
+            raise ValueError('Each roles entry accepts directory and optional role_id only')
+        relative = text(entry['directory'], 'Role directory')
         parts = PurePosixPath(relative).parts
         if len(parts) != 2 or parts[0] != 'roles' or parts[1] in ('.', '..') or relative != '/'.join(parts):
-            raise ValueError('角色目录须为 roles/名称，不能是绝对路径或跨目录引用')
+            raise ValueError('Role directory must be roles/name, not an absolute path or cross-directory reference')
         role_root = root / relative
         if not role_root.resolve().is_relative_to(root):
-            raise ValueError('角色目录不能离开组织目录')
+            raise ValueError('Role directory must remain within the organization directory')
         definition = _definition(role_root)
         if definition[0] in paths or definition[1]['name'] in names:
-            raise ValueError('组织声明中角色目录和职责名称不能重复')
+            raise ValueError('Organization role directories and responsibility names must be unique')
         paths.add(definition[0])
         names.add(definition[1]['name'])
         role_id = text(entry['role_id'], 'role_id') if 'role_id' in entry else None
@@ -63,9 +63,9 @@ class OrganizationFiles:
 
     @staticmethod
     def template(directory, *, name='Organization', kind='persistent'):
-        name = text(name, '组织名称')
+        name = text(name, 'Organization name')
         if len(name) > 200 or kind not in ('temporary', 'persistent'):
-            raise ValueError('组织名称最多200字符，kind 须为 temporary 或 persistent')
+            raise ValueError('Organization name is limited to 200 characters; kind must be temporary or persistent')
         root = Path(directory).expanduser().absolute()
         root.mkdir(mode=0o700)
         (root / 'roles').mkdir(mode=0o700)
@@ -87,7 +87,7 @@ class OrganizationFiles:
                     "WHERE kind='organization.files_applied' AND json_extract(payload_json,'$.directory')=? LIMIT 2",
                     (str(root),)).fetchall()
                 if len(origins) > 1:
-                    raise ValueError('此目录已用于多个组织，请明确指定 organization_id')
+                    raise ValueError('This directory serves multiple organizations; specify organization_id explicitly')
                 organization_id = origins[0][0] if origins else None
             changed = organization_id is None
             if organization_id is None:
@@ -115,10 +115,10 @@ class OrganizationFiles:
             for relative, explicit_id, _ in roles:
                 recorded = bindings.get(relative)
                 if recorded is not None and explicit_id is not None and recorded != explicit_id:
-                    raise ValueError('同一角色目录已绑定其他 Role；职责迁移须使用显式组织演化入口')
+                    raise ValueError('The same role directory already binds another Role; migrate responsibilities through explicit organization evolution')
                 identity = explicit_id or recorded
                 if identity is not None and identity in selected:
-                    raise ValueError('多个目录不能同时覆盖同一个 Role')
+                    raise ValueError('Multiple directories cannot overwrite one Role')
                 if identity is not None:
                     selected.add(identity)
             imported = []
@@ -131,7 +131,7 @@ class OrganizationFiles:
                 changed = changed or result['changed']
             active_ids = {item['role']['id'] for item in imported}
             retained = sorted(set(bindings.values()) - active_ids)
-            # 省略角色只保留其来源关联与职责；不把编辑文件当作撤任、迁移或删除授权。
+            # Omitted roles retain provenance/responsibilities; file edits do not authorize revocation, migration or deletion.
             Store.emit(db, 'organization.files_applied', workspace_id=workspace_id,
                        payload={'organization_id': organization_id, 'directory': str(root),
                                 'role_bindings': bindings, 'applied_directories': [item[0] for item in roles],

@@ -1,4 +1,4 @@
-"""复用外部 Gateway/SeatMux 公共 CLI；不内置模型池、认证或重试。"""
+"""Reuse public external Gateway/SeatMux CLIs without built-in model pools, authentication or retries."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,7 +11,7 @@ SEATMUX_AGENTS = ("antigravity", "agy", "claude", "cc", "claude-code", "codex")
 
 def _argument(value: str, label: str) -> str:
     if not isinstance(value, str) or not value or value.startswith("-") or any(ord(c) < 32 for c in value):
-        raise ValueError(f"{label} 必须是明确值，不能包含命令选项或控制字符")
+        raise ValueError(f"{label} must be explicit, without command options or control characters")
     return value
 
 
@@ -31,7 +31,7 @@ class _ReceiptRuntime(ProcessRuntime):
     def capabilities(self):
         return {**super().capabilities(), "accounts": "external_owner", "model_selection": "external_owner",
                 "automatic_replay": False, "permission_requests": False,
-                "detail": "外部执行器拥有选号/认证/限额；平台不提升权限、不换池重放；不支持 Session 恢复或只读保证"}
+                "detail": "External executors own account/auth/quota selection; no permission escalation, pool replay, Session resume or read-only guarantee"}
 
 
 class SeatMuxRuntime(_ReceiptRuntime):
@@ -41,17 +41,17 @@ class SeatMuxRuntime(_ReceiptRuntime):
     def __init__(self, home, *, agent: str, account: str = "auto", executable=None):
         super().__init__(home, executable=executable)
         if not isinstance(agent, str) or agent not in SEATMUX_AGENTS:
-            raise ValueError("SeatMux agent 必须是公开 schema 中的官方 harness 名称或别名")
+            raise ValueError("SeatMux agent must be an official harness name/alias from the public schema")
         self.agent = agent
         self.account = _argument(account, "account")
 
     def command(self, request: RuntimeRequest):
-        # 只核对公开 CLI 的必需输入；不查账号、刷新配额、猜模型或授予原生工具权限。
+        # Check public CLI required inputs only; no account scans, quota refreshes, model guesses or native tool grants.
         if self.agent in {"agy", "antigravity"}:
             if self.account == "auto" and not request.model:
-                raise ValueError("SeatMux agy auto 需要明确模型；请显式提供 model，不猜测可用模型")
+                raise ValueError("SeatMux agy auto requires an explicit model; supply model without guessing availability")
         elif self.account == "auto":
-            raise ValueError("SeatMux 原生 CC/Codex run 需要显式账号 ID；请由宿主传入 account")
+            raise ValueError("SeatMux native CC/Codex run requires an explicit host-provided account ID")
         command = [self.executable, "run", "--agent", self.agent, "--account", self.account,
                    "--cwd", str(Path(request.cwd).resolve()), "--timeout", str(request.timeout)]
         if request.model:

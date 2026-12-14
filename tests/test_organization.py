@@ -1,4 +1,4 @@
-"""组织核心的真实 SQLite/文件系统验收，不调用模型。"""
+"""Organization core acceptance with real SQLite/filesystem operations and no model calls."""
 import sqlite3
 
 import pytest
@@ -14,8 +14,8 @@ def organization(tmp_path):
     with Platform(tmp_path / 'state') as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(root)
-        org = service.create('组织', workspace_id=workspace.id)
-        role = service.create_role(org.id, '工程')
+        org = service.create('Organization', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Engineering')
         agent = service.register(org.id, workspace.id, 'codex')
         appointment = service.acquire(agent.id, role.id)
         yield platform, service, workspace, org, role, agent, appointment
@@ -23,85 +23,85 @@ def organization(tmp_path):
 
 def test_dependencies_human_priority_and_evidenced_completion(organization):
     p, s, w, o, r, a, lease = organization
-    dependency = s.create_task(r.id, w.id, '依赖', ('交付',))
-    child = s.create_task(r.id, w.id, '依赖之后', ('交付',), dependencies=(dependency.id,), priority=100)
-    human = s.create_task(r.id, w.id, '人类指定', ('交付',), human=True, priority=-10)
+    dependency = s.create_task(r.id, w.id, 'Dependency', ('Delivery',))
+    child = s.create_task(r.id, w.id, 'After dependency', ('Delivery',), dependencies=(dependency.id,), priority=100)
+    human = s.create_task(r.id, w.id, 'Human selected', ('Delivery',), human=True, priority=-10)
     execution = s.claim(lease.id, lease.token)
     assert execution.task_id == human.id
     with pytest.raises(ValueError):
         s.finish(execution.id, lease.token, 'done', {})
-    s.finish(execution.id, lease.token, 'done', {'交付': '实际产物'})
+    s.finish(execution.id, lease.token, 'done', {'Delivery': 'Actual deliverable'})
     execution = s.claim(lease.id, lease.token)
     assert execution.task_id == dependency.id
-    s.finish(execution.id, lease.token, 'done', {'交付': '实际产物'})
+    s.finish(execution.id, lease.token, 'done', {'Delivery': 'Actual deliverable'})
     assert s.claim(lease.id, lease.token).task_id == child.id
     with pytest.raises(PermissionError):
         p.tasks.create_run(child.id, 'codex')
     with pytest.raises(PermissionError):
-        p.tasks.complete(child.id, {'交付': '绕过token'})
+        p.tasks.complete(child.id, {'Delivery': 'Bypass token'})
 
 
 def test_file_writes_are_separate_from_appointment_and_task_claim(organization):
     p, s, w, o, r, a, lease = organization
-    task = s.create_task(r.id, w.id, '写文件', ('交付',))
+    task = s.create_task(r.id, w.id, 'Write file', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
-    second_role = s.create_role(o.id, '文档')
+    second_role = s.create_role(o.id, 'Documentation')
     second_agent = s.register(o.id, w.id, 'codex')
     second_lease = s.acquire(second_agent.id, second_role.id)
-    s.create_task(second_role.id, w.id, '并发写', ('交付',))
+    s.create_task(second_role.id, w.id, 'Concurrent write', ('Delivery',))
     second = s.claim(second_lease.id, second_lease.token)
     assert s.write_file(execution.id, lease.token, 'result.txt', 'first')['version'] == 1
-    with pytest.raises(ValueError, match='版本冲突'):
+    with pytest.raises(ValueError, match='version conflict'):
         s.write_file(second.id, second_lease.token, 'result.txt', 'lost', expected_content='first')
     assert s.write_file(second.id, second_lease.token, 'result.txt', 'merged', expected_content='first', expected_version=1)['version'] == 2
     from pathlib import Path
     path = Path(w.root) / 'result.txt'
-    path.write_text('用户未提交内容')
-    with pytest.raises(ValueError, match='实际文件内容'):
+    path.write_text('User uncommitted content')
+    with pytest.raises(ValueError, match='Actual file content'):
         s.write_file(execution.id, lease.token, 'result.txt', 'overwrite', expected_content='merged', expected_version=2)
     with pytest.raises(PermissionError):
         s.write_file(execution.id, lease.token, '../escape', 'bad')
     s.release(lease.id, lease.token)
     with pytest.raises(PermissionError):
         s.write_resource(execution.id, lease.token, 'record', 'stale')
-    assert path.read_text() == '用户未提交内容'
+    assert path.read_text() == 'User uncommitted content'
     assert p.tasks.get(task.id).owner_role_id == r.id
 
 
 def test_external_effects_recovered_without_blind_replay(organization):
     p, s, w, o, r, a, lease = organization
-    task = s.create_task(r.id, w.id, '外部动作', ('交付',))
+    task = s.create_task(r.id, w.id, 'External action', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
-    s.checkpoint(execution.id, lease.token, {'artifact': '已有成果'})
-    s.prepare_effect(execution.id, lease.token, 'publish-1', '已授权但结果待核实的外部发布')
+    s.checkpoint(execution.id, lease.token, {'artifact': 'Existing deliverable'})
+    s.prepare_effect(execution.id, lease.token, 'publish-1', 'Authorized external publication with an unverified result')
     s.release(lease.id, lease.token)
     new_lease = s.acquire(a.id, r.id)
     resumed = s.claim(new_lease.id, new_lease.token, task.id)
-    assert resumed.checkpoint == {'artifact': '已有成果'}
-    with pytest.raises(ValueError, match='状态未知'):
-        s.prepare_effect(resumed.id, new_lease.token, 'publish-1', '禁止盲重放')
-    with pytest.raises(ValueError, match='状态未知'):
-        s.finish(resumed.id, new_lease.token, 'done', {'交付': '尚未核实'})
-    s.resolve_effect(resumed.id, new_lease.token, 'publish-1', 'applied', {'remote_receipt': '已查实际状态'})
-    assert s.prepare_effect(resumed.id, new_lease.token, 'publish-1', '去重')['status'] == 'applied'
-    s.finish(resumed.id, new_lease.token, 'done', {'交付': '外部真实查询收据'})
+    assert resumed.checkpoint == {'artifact': 'Existing deliverable'}
+    with pytest.raises(ValueError, match='state unknown'):
+        s.prepare_effect(resumed.id, new_lease.token, 'publish-1', 'Blind replay prohibited')
+    with pytest.raises(ValueError, match='state unknown'):
+        s.finish(resumed.id, new_lease.token, 'done', {'Delivery': 'Not yet verified'})
+    s.resolve_effect(resumed.id, new_lease.token, 'publish-1', 'applied', {'remote_receipt': 'Actual state queried'})
+    assert s.prepare_effect(resumed.id, new_lease.token, 'publish-1', 'Deduplicate')['status'] == 'applied'
+    s.finish(resumed.id, new_lease.token, 'done', {'Delivery': 'Actual external query receipt'})
 
 
 def test_internal_executors_cannot_acquire_organization_identity(organization):
     p, s, w, o, r, a, lease = organization
-    task = s.create_task(r.id, w.id, '内部工作', ('交付',))
+    task = s.create_task(r.id, w.id, 'Internal work', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
     internal = s.internal(execution.id, lease.token, 'native-child-1')
     assert [agent.id for agent in s.agents(o.id)] == [a.id]
     with pytest.raises(ValueError):
         s.acquire(internal['id'], r.id)
-    with pytest.raises(ValueError, match='内部执行者'):
-        s.finish(execution.id, lease.token, 'done', {'交付': '还有子进程'})
+    with pytest.raises(ValueError, match='internal workers'):
+        s.finish(execution.id, lease.token, 'done', {'Delivery': 'Child process remains'})
     s.release(lease.id, lease.token)
     assert s.get_execution(execution.id).cleanup == 'unknown'
-    with pytest.raises(ValueError, match='资源'):
+    with pytest.raises(ValueError, match='resources'):
         s.acquire(a.id, r.id)
-    s.confirm_cleanup(execution.id, owner_stopped=True, evidence={'native_session': '宿主已核实子资源停止'})
+    s.confirm_cleanup(execution.id, owner_stopped=True, evidence={'native_session': 'Host verified child resources stopped'})
     new_lease = s.acquire(a.id, r.id)
     assert s.claim(new_lease.id, new_lease.token).task_id == task.id
     with pytest.raises(PermissionError):
@@ -110,10 +110,10 @@ def test_internal_executors_cannot_acquire_organization_identity(organization):
 
 def test_five_layer_constraints_and_memory_provenance(organization):
     p, s, w, o, r, a, lease = organization
-    task = s.create_task(r.id, w.id, '长期工作', ('交付',))
+    task = s.create_task(r.id, w.id, 'Ongoing work', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
     for scope, owner in [('organization', o.id), ('workspace', w.id), ('role', r.id), ('task', task.id), ('agent', a.id)]:
-        s.remember(o.id, scope, owner, '必须保留-' + scope, 'human', kind='constraint')
+        s.remember(o.id, scope, owner, 'Must retain-' + scope, 'human', kind='constraint')
     knowledge = s.remember(o.id, 'role', r.id, 'SQLite concurrency reference', 'test:source')
     replacement = s.remember(o.id, 'role', r.id, 'SQLite lease reference', 'test:new', supersedes=knowledge.id)
     assert [m.id for m in s.memories(o.id, 'role', r.id, 'SQLite')] == [replacement.id]
@@ -126,16 +126,16 @@ def test_five_layer_constraints_and_memory_provenance(organization):
 
 def test_intake_deduplicates_routes_and_does_not_promote_questions(organization):
     p, s, w, o, r, a, lease = organization
-    raw = s.intake(o.id, '请保留全部源码', 'req-1', received_by=a.id)
+    raw = s.intake(o.id, 'Preserve all source files', 'req-1', received_by=a.id)
     assert raw['status'] == 'unresolved'
     resolved = s.resolve_intake(raw['id'], 'directive', r.id)
-    assert s.intake(o.id, '请保留全部源码', 'req-1', received_by=a.id)['id'] == resolved['id']
+    assert s.intake(o.id, 'Preserve all source files', 'req-1', received_by=a.id)['id'] == resolved['id']
     assert s.resolve_intake(raw['id'], 'directive', r.id)['id'] == resolved['id']
     assert len(s.inbox(r.id)) == 1
     with pytest.raises(ValueError):
-        s.intake(o.id, '不同内容', 'req-1', received_by=a.id)
-    question = s.intake(o.id, '现在是什么状态？', 'req-2', intent='question', role_id=r.id)
-    task = s.create_task(r.id, w.id, '核对状态', ('交付',))
+        s.intake(o.id, 'Different content', 'req-1', received_by=a.id)
+    question = s.intake(o.id, 'What is the current status?', 'req-2', intent='question', role_id=r.id)
+    task = s.create_task(r.id, w.id, 'Check status', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
     context = s.build_context(execution.id, lease.token)
     assert [record['id'] for record in context['directives']] == [resolved['id']]
@@ -147,33 +147,33 @@ def test_intake_deduplicates_routes_and_does_not_promote_questions(organization)
 
 def test_evolution_preserves_original_request_idempotency(organization):
     p, s, w, o, r, a, lease = organization
-    record = s.intake(o.id, '保留正式原文', 'move-req', intent='directive', role_id=r.id)
-    target = s.create_role(o.id, '继任职责')
+    record = s.intake(o.id, 'Preserve original formal text', 'move-req', intent='directive', role_id=r.id)
+    target = s.create_role(o.id, 'Successor responsibility')
     p.organization_evolution.transfer(r.id, target.id)
-    replay = s.intake(o.id, '保留正式原文', 'move-req', intent='directive', role_id=r.id)
+    replay = s.intake(o.id, 'Preserve original formal text', 'move-req', intent='directive', role_id=r.id)
     assert replay['id'] == record['id'] and replay['role_id'] == target.id
     with pytest.raises(ValueError):
-        s.intake(o.id, '保留正式原文', 'move-req', intent='directive', role_id=target.id)
+        s.intake(o.id, 'Preserve original formal text', 'move-req', intent='directive', role_id=target.id)
     assert len(s.inbox(target.id)) == 1
 
 
 def test_switch_reserves_target_until_cleanup_is_verified(organization):
     p, s, w, o, r, a, lease = organization
-    task = s.create_task(r.id, w.id, '旧职责的内部资源', ('交付',))
+    task = s.create_task(r.id, w.id, 'Internal resources of old responsibility', ('Delivery',))
     execution = s.claim(lease.id, lease.token)
     s.internal(execution.id, lease.token, 'internal-session')
-    target = s.create_role(o.id, '切换目标')
+    target = s.create_role(o.id, 'Switch target')
     pending = s.switch(a.id, target.id)
     assert pending.status == 'switching'
     assert s.get_appointment(lease.id).status == 'released'
     with pytest.raises(PermissionError):
         s.claim(pending.id, pending.token)
     competitor = s.register(o.id, w.id, 'codex')
-    with pytest.raises(ValueError, match='席位'):
+    with pytest.raises(ValueError, match='seats'):
         s.acquire(competitor.id, target.id)
-    with pytest.raises(ValueError, match='两个有效'):
+    with pytest.raises(ValueError, match='two active'):
         s.acquire(a.id, r.id)
-    s.confirm_cleanup(execution.id, owner_stopped=True, evidence={'host_check': '已核实内部会话关闭'})
+    s.confirm_cleanup(execution.id, owner_stopped=True, evidence={'host_check': 'Internal session closure verified'})
     active = s.switch(a.id, target.id)
     assert active.id == pending.id and active.status == 'active'
     assert p.tasks.get(task.id).status == 'interrupted'
@@ -181,24 +181,24 @@ def test_switch_reserves_target_until_cleanup_is_verified(organization):
 
 def test_canonical_task_creation_has_persistent_role_not_a_sidecar(organization):
     p, s, w, o, r, a, lease = organization
-    task = p.create_task(w.id, '普通SDK入口也属于组织', acceptance=('交付',))
+    task = p.create_task(w.id, 'Ordinary SDK entry also belongs to an organization', acceptance=('Delivery',))
     owner = s.get_role(task.owner_role_id)
     assert owner.name == 'Generalist' and owner.organization_id == o.id
     assert task.status == 'ready'
-    assert p.create_task(w.id, '显式专业职责', acceptance=('交付',), role_id=r.id).owner_role_id == r.id
-    second = s.create('另一个组织', workspace_id=w.id)
-    with pytest.raises(ValueError, match='多个组织'):
-        p.create_task(w.id, '不得猜组织', acceptance=('交付',))
+    assert p.create_task(w.id, 'Explicit specialist responsibility', acceptance=('Delivery',), role_id=r.id).owner_role_id == r.id
+    second = s.create('Another organization', workspace_id=w.id)
+    with pytest.raises(ValueError, match='multiple organizations'):
+        p.create_task(w.id, 'Do not guess organization', acceptance=('Delivery',))
     assert second.id != o.id
 
 
 def test_explicit_legacy_adoption_preserves_run_ids_and_actual_unknowns(organization):
     p, s, w, o, r, a, lease = organization
-    task = p.tasks.create(w.id, '既有工作', acceptance=('交付',))
+    task = p.tasks.create(w.id, 'Existing work', acceptance=('Delivery',))
     run = p.tasks.create_run(task.id, 'codex')
-    with pytest.raises(ValueError, match='孤儿'):
+    with pytest.raises(ValueError, match='orphan'):
         s.adopt_task(task.id, r.id)
-    p.tasks.finish_run(run.id, 'unknown', {'native_started': None, 'artifact': '已有成果未核实'})
+    p.tasks.finish_run(run.id, 'unknown', {'native_started': None, 'artifact': 'Existing deliverable unverified'})
     assert s.adopt_task(task.id, r.id).id == task.id
     assert p.tasks.get(task.id).status == 'interrupted'
     execution = s.claim(lease.id, lease.token)

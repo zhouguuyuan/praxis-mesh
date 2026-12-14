@@ -1,7 +1,7 @@
-"""显式部署独立 Python 插件；快照安装本身仍不运行包代码。
+"""Explicit deployment of standalone Python plugins; snapshot installation itself runs no package code.
 
-只在用户选择 deploy 时创建专有环境；平台进程仅解释有界部署数据，
-不会 import 下载的模块。未知/失败保留私有日志，不重试、不接管服务。
+Create a private environment only when the user selects deploy. The platform interprets bounded deployment data
+without importing downloaded modules. Preserve private logs on unknown/failure states; do not retry or take over services.
 """
 from __future__ import annotations
 
@@ -31,31 +31,31 @@ def marketplace():
 
 def descriptor(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
-        raise PluginError("unsupported_deployment", "插件没有有界的普通部署描述文件")
+        raise PluginError("unsupported_deployment", "Plugin has no bounded regular deployment descriptor")
     try:
         data = tomllib.loads(path.read_text())
     except (ValueError, UnicodeError) as exc:
-        raise PluginError("invalid_deployment", "部署描述不是有效 TOML") from exc
+        raise PluginError("invalid_deployment", "Deployment descriptor is not valid TOML") from exc
     required = {"schema_version", "distribution", "version", "runtime", "configuration"}
     if (not required <= data.keys() or data.keys() - (required | {"service"})
             or type(data["schema_version"]) is not int or data["schema_version"] != 1
             or not isinstance(data["distribution"], str)
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", data["distribution"])):
-        raise PluginError("invalid_deployment", "不支持的 Python 插件部署描述")
+        raise PluginError("invalid_deployment", "Unsupported Python plugin deployment descriptor")
     runtime, config = data["runtime"], data["configuration"]
     if (not isinstance(runtime, dict) or not {"name", "module", "arguments"} <= runtime.keys()
             or runtime.keys() - {"name", "module", "arguments", "native"}
             or not isinstance(runtime["module"], str)
             or not re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", runtime["module"])
             or not isinstance(runtime["arguments"], list) or not 1 <= len(runtime["arguments"]) <= 32):
-        raise PluginError("invalid_deployment", "Runtime 须声明模块和有界 argv，不接受 Shell")
+        raise PluginError("invalid_deployment", "Runtime must declare a module and bounded argv; Shell is unsupported")
     from ..runtime.api import runtime_name
     runtime_name(runtime["name"])
     placeholders = {"{config}", "{cwd}", "{timeout}", "{gateway_url}"}
     for arg in runtime["arguments"]:
         if (not isinstance(arg, str) or not arg or len(arg) > 2000 or any(ord(c) < 32 for c in arg)
                 or (("{" in arg or "}" in arg) and arg not in placeholders)):
-            raise PluginError("invalid_deployment", "Runtime 参数只允许完整的受支持占位符")
+            raise PluginError("invalid_deployment", "Runtime arguments permit only complete supported placeholders")
     if "native" in runtime:
         native = runtime["native"]
         if (not isinstance(native, dict) or native.keys() != {"module", "arguments", "discovery_arguments", "channels"}
@@ -64,7 +64,7 @@ def descriptor(path):
                 or not isinstance(native["channels"], list) or not 1 <= len(native["channels"]) <= 16
                 or any(not isinstance(item, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", item) for item in native["channels"])
                 or len(set(native["channels"])) != len(native["channels"])):
-            raise PluginError("invalid_deployment", "原生入口须声明模块、argv、只读发现命令和明确渠道")
+            raise PluginError("invalid_deployment", "Native entry must declare module, argv, read-only discovery command and explicit channel")
         for key in ("arguments", "discovery_arguments"):
             arguments = native[key]
             allowed = {"{channel}", "{cwd}", "{timeout}"} if key == "arguments" else set()
@@ -73,18 +73,18 @@ def descriptor(path):
                            or any(ord(c) < 32 for c in arg)
                            or (("{" in arg or "}" in arg) and arg not in allowed) for arg in arguments)
                     or any(arguments.count(value) != 1 for value in allowed)):
-                raise PluginError("invalid_deployment", "原生入口仅允许完整渠道/项目/超时占位符，发现命令不接受占位符")
+                raise PluginError("invalid_deployment", "Native entry permits complete channel/project/timeout placeholders only; discovery commands permit none")
     if (not isinstance(config, dict) or config.keys() != {"filename", "content"}
             or not isinstance(config["filename"], str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}", config["filename"])
             or config["filename"] in {".", ".."}
             or not isinstance(config["content"], str) or len(config["content"].encode()) > 16 * 1024):
-        raise PluginError("invalid_deployment", "初始配置须为有界文本和单个文件名")
+        raise PluginError("invalid_deployment", "Initial configuration must be bounded text with a single filename")
     if "service" in data:
         service = data["service"]
         if (not isinstance(service, dict) or service.keys() != {"module"}
                 or not isinstance(service["module"], str)
                 or not re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*", service["module"])):
-            raise PluginError("invalid_deployment", "服务描述只接受明确的 Python 模块")
+            raise PluginError("invalid_deployment", "Service descriptor accepts an explicit Python module only")
     return data
 
 
@@ -103,9 +103,9 @@ def _run(command, *, cwd, log, proxy=None):
                 from ..runtime.process import ProcessRuntime
                 ProcessRuntime._terminate_group(process)
         if returncode:
-            raise PluginError("deployment_failed", f"插件安装退出 {returncode}；检查私有日志 {log}，未自动重试")
+            raise PluginError("deployment_failed", f"Plugin installation exited {returncode}; inspect private logs {log}; no automatic retry")
     except subprocess.TimeoutExpired as exc:
-        raise PluginError("deployment_failed", f"插件安装超时；检查私有日志 {log}，未启用插件") from exc
+        raise PluginError("deployment_failed", f"Plugin installation timed out; inspect private logs {log}; plugin was not enabled") from exc
 
 
 @contextmanager
@@ -113,13 +113,13 @@ def _deployment_lock(manager):
     import fcntl
     lock = manager.root / "deployment.lock"
     if lock.is_symlink():
-        raise PluginError("unsafe_state", "部署锁不能是链接")
+        raise PluginError("unsafe_state", "Deployment lock must not be a link")
     with lock.open("a+") as stream:
         os.chmod(lock, 0o600)
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise PluginError("deployment_busy", "已有插件部署在运行；不重复安装") from exc
+            raise PluginError("deployment_busy", "Plugin deployment is already running; installation will not be duplicated") from exc
         yield
 
 
@@ -144,10 +144,10 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
     entry = registry.get(plugin_id)
     from ..runtime import runtime_names
     if plugin_id in runtime_names():
-        raise PluginError("deployment_conflict", "插件不能覆盖内置或宿主显式注册的 Runtime")
+        raise PluginError("deployment_conflict", "Plugins cannot replace built-in or explicitly host-registered runtimes")
     grants = _permissions(granted_permissions)
     if not REQUIRED_PERMISSIONS <= grants:
-        raise PluginError("permission_required", "部署须明确授予 network/process.execute/workspace.read/workspace.write")
+        raise PluginError("permission_required", "Deployment requires explicit network/process.execute/workspace.read/workspace.write grants")
     try:
         plugin = _version(manager, plugin_id, entry["version"]) if prepare_only else manager.get(plugin_id)
     except PluginError as exc:
@@ -158,27 +158,27 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
     if (plugin["version"] != entry["version"] or plugin["source"].get("revision") != entry["revision"]
             or plugin["source"].get("repository") != entry["repository"]
             or plugin["source"].get("subdirectory") != entry.get("subdirectory")):
-        raise PluginError("deployment_conflict", "已安装来源或版本与市场条目不一致；请显式选择版本后重试")
+        raise PluginError("deployment_conflict", "Installed source/version differs from the marketplace entry; explicitly select a version before retrying")
     manifest = plugin["manifest"]
     if set(manifest["permissions"]) != REQUIRED_PERMISSIONS or grants != REQUIRED_PERMISSIONS:
-        raise PluginError("invalid_permission", "此部署器只支持明确的四项执行权限；不补造权限")
+        raise PluginError("invalid_permission", "This deployer requires the four explicit execution permissions; it does not invent grants")
     snapshot = manager._slot(plugin_id, plugin["version"])
     spec = descriptor(snapshot / DEPLOYMENT_FILE)
     if spec["version"] != plugin["version"]:
-        raise PluginError("incompatible", "部署描述与市场快照版本不一致")
+        raise PluginError("incompatible", "Deployment descriptor differs from the marketplace snapshot version")
     if spec["runtime"]["name"] != plugin_id:
-        raise PluginError("invalid_deployment", "Runtime 名称必须与插件 ID 相同，不能覆盖其他适配器")
+        raise PluginError("invalid_deployment", "Runtime name must equal the plugin ID and cannot replace other adapters")
     root = manager.root / "deployments" / plugin_id / plugin["version"]
     _safe_directory(root)
     marker = root / OWNER_MARKER
     if marker.is_symlink():
-        raise PluginError("unsafe_state", "部署所有权文件不能是链接")
+        raise PluginError("unsafe_state", "Deployment ownership file must not be a link")
     if marker.exists():
         saved = json.loads(marker.read_text())
         if saved != {"revision": entry["revision"], "plugin_id": plugin_id}:
-            raise PluginError("unsafe_state", "现有部署来源不一致，不覆盖")
+            raise PluginError("unsafe_state", "Existing deployment has a different source; it will not be overwritten")
     elif any(root.iterdir()):
-        raise PluginError("unsafe_state", "部署目录存在未知内容；不会接管或删除")
+        raise PluginError("unsafe_state", "Deployment directory contains unknown content; it will not be taken over or deleted")
     else:
         marker.write_text(json.dumps({"revision": entry["revision"], "plugin_id": plugin_id}))
         marker.chmod(0o600)
@@ -194,11 +194,11 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
                 "deployment": previous, "service": service}
     log = root / "install.log"
     if log.is_symlink():
-        raise PluginError("unsafe_state", "安装日志不能是链接")
+        raise PluginError("unsafe_state", "Installation log must not be a link")
     log.touch(mode=0o600, exist_ok=True)
     python = root / "venv" / "bin" / "python"
     if python.parent.parent.is_symlink():
-        raise PluginError("unsafe_state", "插件环境不能是链接")
+        raise PluginError("unsafe_state", "Plugin environment must not be a link")
     with tempfile.TemporaryDirectory(prefix="install-", dir=root) as scratch:
         cwd = Path(scratch)
         if not python.is_file():
@@ -210,7 +210,7 @@ def _deploy(manager, registry, plugin_id, *, granted_permissions, runner, start_
                 "assert version(sys.argv[1]) == sys.argv[2]", spec["distribution"], spec["version"]], cwd=cwd, log=log)
     config = root / spec["configuration"]["filename"]
     if config.is_symlink():
-        raise PluginError("unsafe_state", "插件配置不能是链接")
+        raise PluginError("unsafe_state", "Plugin configuration must not be a link")
     if not config.exists():
         with config.open("x", encoding="utf-8") as stream:
             stream.write(spec["configuration"]["content"])
@@ -240,13 +240,13 @@ def control_service(manager, plugin_id, action):
 
 def _control_service(manager, plugin_id, action, *, selected_version=None):
     if action not in {"on", "off", "status"}:
-        raise PluginError("invalid_action", "服务仅支持 on/off/status")
+        raise PluginError("invalid_action", "Service supports on/off/status only")
     plugin = _version(manager, plugin_id, selected_version) if selected_version else manager.get(plugin_id)
     deployment = plugin["source"].get("deployment")
     if not deployment or not deployment.get("service"):
-        raise PluginError("unsupported_deployment", "插件尚未部署常驻服务")
+        raise PluginError("unsupported_deployment", "Plugin has no deployed resident service")
     if action == "on" and (not plugin["enabled"] or not REQUIRED_PERMISSIONS <= set(plugin["granted_permissions"])):
-        raise PluginError("permission_required", "启动服务前须明确启用插件并授予其权限")
+        raise PluginError("permission_required", "Explicitly enable the plugin and grant its permissions before starting the service")
     command = [deployment["python"], "-I", "-m", deployment["service"]["module"], action,
                "--home", deployment["home"]]
     if action == "on":
@@ -258,7 +258,7 @@ def _control_service(manager, plugin_id, action, *, selected_version=None):
         try:
             returncode = process.wait(timeout=40)
         except subprocess.TimeoutExpired as exc:
-            raise PluginError("service_failed", "服务操作超时；未自动重试，请检查插件私有日志") from exc
+            raise PluginError("service_failed", "Service operation timed out; no automatic retry; inspect private plugin logs") from exc
         finally:
             ProcessRuntime._terminate_group(process)
         output.seek(0)
@@ -267,28 +267,28 @@ def _control_service(manager, plugin_id, action, *, selected_version=None):
         stderr = error.read(64 * 1024)
     log = Path(deployment["home"]) / "service.log"
     if log.is_symlink():
-        raise PluginError("unsafe_state", "服务日志不能是链接")
+        raise PluginError("unsafe_state", "Service log must not be a link")
     with log.open("ab") as stream:
         os.chmod(log, 0o600)
         stream.write(f"action={action} exit={returncode}\n".encode() + raw + b"\nstderr:\n" + stderr + b"\n")
     if len(raw) > 64 * 1024:
-        raise PluginError("service_failed", "服务收据超过预算")
+        raise PluginError("service_failed", "Service receipt exceeds the budget")
     try:
         result = json.loads(raw)
     except (ValueError, UnicodeError) as exc:
-        raise PluginError("service_failed", "服务没有返回可验证的 JSON 收据") from exc
+        raise PluginError("service_failed", "Service returned no verifiable JSON receipt") from exc
     if returncode or not isinstance(result, dict) or result.get("status") == "error":
-        raise PluginError("service_failed", f"软件已安装，但服务操作失败；执行 praxismesh {plugin_id} status 并检查私有日志 {log}，不自动重试")
+        raise PluginError("service_failed", f"Software is installed, but the service operation failed; run praxismesh {plugin_id} status and inspect private logs {log}; no automatic retry")
     if action == "on" and result.get("status") != "ready":
-        raise PluginError("service_failed", "服务尚未通过实际健康检查")
+        raise PluginError("service_failed", "Service has not passed an actual health check")
     if result.get("url") is not None:
         from ..gateway_view import validate_gateway_url
         try:
             validate_gateway_url(result["url"])
         except ValueError as exc:
-            raise PluginError("service_failed", "服务返回了不受支持的本机地址") from exc
+            raise PluginError("service_failed", "Service returned an unsupported local address") from exc
     if action == "off" and result.get("running") is not False:
-        raise PluginError("service_failed", "服务停止尚未获得确认")
+        raise PluginError("service_failed", "Service stop is not confirmed")
     with manager._transaction() as conn:
         row = conn.execute("SELECT source_json FROM versions WHERE id=? AND version=?", (plugin_id, plugin["version"])).fetchone()
         source = json.loads(row[0])
@@ -302,7 +302,7 @@ def _check_grants(plugin, granted_permissions):
     from .sdk import _permissions
     grants = _permissions(granted_permissions)
     if grants != REQUIRED_PERMISSIONS or set(plugin["manifest"]["permissions"]) != REQUIRED_PERMISSIONS:
-        raise PluginError("permission_required", "升级或切回须重新明确授予四项执行权限；不自动扩大权限")
+        raise PluginError("permission_required", "Upgrade/rollback requires explicitly granting all four execution permissions again; permissions are never expanded automatically")
     return grants
 
 
@@ -311,50 +311,50 @@ def _check_deployment(manager, plugin, *, require_config=True, allow_missing_con
     item = plugin["source"].get("deployment")
     root = manager.root / "deployments" / plugin["id"] / plugin["version"]
     if not item or item.get("home") != str(root) or item.get("python") != str(root / "venv/bin/python"):
-        raise PluginError("unsupported_deployment", "目标版本尚未隔离部署；请先使用市场升级")
+        raise PluginError("unsupported_deployment", "Target version has not been deployed in isolation; use marketplace upgrade first")
     marker = root / OWNER_MARKER
     for path in (root, marker, root / "venv", *((Path(item["config"]),) if require_config else ())):
         if any(p.is_symlink() for p in (path, *path.parents)):
-            raise PluginError("unsafe_state", "部署、配置或所有权路径不能包含链接")
+            raise PluginError("unsafe_state", "Deployment, configuration and ownership paths must not contain links")
     try:
         owner = json.loads(marker.read_text())
     except (OSError, ValueError) as exc:
-        raise PluginError("unsafe_state", "部署所有权无法确认") from exc
+        raise PluginError("unsafe_state", "Deployment ownership cannot be verified") from exc
     if (owner != {"revision": plugin["source"].get("revision"), "plugin_id": plugin["id"]}
             or not Path(item["python"]).is_file()
             or (require_config and (not Path(item["config"]).resolve().is_relative_to(root.parent)
                                     or (not Path(item["config"]).is_file()
                                         and not (allow_missing_config and item["runtime"].get("native")
                                                  and not Path(item["config"]).exists()))))):
-        raise PluginError("unsafe_state", "已有环境或插件私有配置无法确认；不接管外部状态")
+        raise PluginError("unsafe_state", "Existing environment or private plugin configuration cannot be verified; external state will not be taken over")
     spec = descriptor(manager._slot(plugin["id"], plugin["version"]) / DEPLOYMENT_FILE)
     if (spec["version"] != plugin["version"] or spec["runtime"] != item["runtime"]
             or spec.get("service") != item.get("service")):
-        raise PluginError("unsafe_state", "部署描述与已登记环境不一致")
+        raise PluginError("unsafe_state", "Deployment descriptor differs from the registered environment")
     return item
 
 
 def upgrade(manager, registry, plugin_id, *, granted_permissions, version, revision, runner=None):
-    """先安装候选，再切换；索引变化要求重新确认，不覆盖同版本来源。"""
+    """Install the candidate before switching; index changes require confirmation, never overwriting same-version sources."""
     from packaging.version import Version
     with _deployment_lock(manager):
         entry = registry.get(plugin_id)
         if entry["version"] != version or entry["revision"] != revision:
-            raise PluginError("deployment_conflict", "市场版本已变化，请刷新并重新确认目标版本与提交")
+            raise PluginError("deployment_conflict", "Marketplace version changed; refresh and reconfirm target version and commit")
         current = manager.get(plugin_id)
         _check_grants(current, granted_permissions)
         _check_deployment(manager, current, allow_missing_config=True)
         if Version(version) <= Version(current["version"]):
-            raise PluginError("deployment_conflict", "升级目标必须是更新版本；已有版本请显式切回")
+            raise PluginError("deployment_conflict", "Upgrade target must be newer; explicitly activate an existing version instead")
         if any(current["source"].get(key) != entry.get(key) for key in ("repository", "subdirectory")):
-            raise PluginError("deployment_conflict", "升级不能更换已部署插件的来源")
+            raise PluginError("deployment_conflict", "Upgrade cannot change the deployed plugin’s source")
         _deploy(manager, registry, plugin_id, granted_permissions=granted_permissions,
                 runner=runner or _run, start_service=False, prepare_only=True)
         return _activate(manager, plugin_id, version, granted_permissions=granted_permissions, expected=current)
 
 
 def activate(manager, plugin_id, version, *, granted_permissions):
-    """显式切换已经部署的版本；不下载、不重新安装、不删除旧数据。"""
+    """Explicitly activate an already deployed version without downloading, reinstalling or deleting old data."""
     with _deployment_lock(manager):
         return _activate(manager, plugin_id, version, granted_permissions=granted_permissions)
 
@@ -362,30 +362,30 @@ def activate(manager, plugin_id, version, *, granted_permissions):
 def _activate(manager, plugin_id, version, *, granted_permissions, expected=None):
     current = manager.get(plugin_id)
     if expected and any(current[key] != expected[key] for key in ("version", "enabled", "granted_permissions", "source")):
-        raise PluginError("deployment_conflict", "安装期间插件状态已变化；保留候选环境，不切换服务")
+        raise PluginError("deployment_conflict", "Plugin state changed during installation; candidate environment retained without switching services")
     old = _check_deployment(manager, current, allow_missing_config=True)
     target = _version(manager, plugin_id, version)
     _check_grants(target, granted_permissions)
     new = _check_deployment(manager, target, allow_missing_config=True)
     if any(target["source"].get(key) != current["source"].get(key) for key in ("repository", "subdirectory")):
-        raise PluginError("deployment_conflict", "切回不能更换插件来源")
+        raise PluginError("deployment_conflict", "Rollback cannot change the plugin source")
     if version == current["version"]:
-        raise PluginError("deployment_conflict", "目标已经是当前版本，无需切换")
+        raise PluginError("deployment_conflict", "Target is already the active version; no switch needed")
     if bool(old.get("service")) != bool(new.get("service")):
-        raise PluginError("deployment_conflict", "目标版本改变了服务契约；不自动停止或创建不同类型的服务")
+        raise PluginError("deployment_conflict", "Target version changes the service contract; different service types are not stopped or created automatically")
     from .sdk import _permissions
     with manager._transaction() as conn:
         _, _, manifest = manager._load(conn, plugin_id, version)
         manager._can_enable(manifest, _permissions(granted_permissions))
     observed = _control_service(manager, plugin_id, "status") if old.get("service") else {"running": False}
     if type(observed.get("running")) is not bool:
-        raise PluginError("service_failed", "旧服务运行状态未知；不切换版本")
+        raise PluginError("service_failed", "Old service state is unknown; version will not be switched")
     was_running = observed["running"]
     if was_running or not (old["runtime"].get("native") and new["runtime"].get("native")):
-        # 仅两版均支持原生且旧服务实际停止时允许缺失文件；不放宽托管恢复条件。
+        # Permit missing files only when both versions support native execution and the old service actually stopped; retain managed recovery conditions.
         _check_deployment(manager, current)
     if old.get("service"):
-        # 即使 inactive，也撤销旧 unit 的开机启用，避免稍后旧版意外复活。
+        # Disable the old unit’s boot activation even when inactive, preventing later unintended revival.
         _control_service(manager, plugin_id, "off")
     switched = False
     try:
@@ -393,11 +393,11 @@ def _activate(manager, plugin_id, version, *, granted_permissions, expected=None
             row, _, manifest = manager._load(conn, plugin_id, version)
             if (row["selected_version"] != current["version"] or bool(row["enabled"]) != current["enabled"]
                     or json.loads(row["grants_json"]) != current["granted_permissions"]):
-                raise PluginError("deployment_conflict", "插件状态已变化；不覆盖并发选择或权限")
+                raise PluginError("deployment_conflict", "Plugin state changed; concurrent selection or permissions will not be overwritten")
             from .sdk import _permissions
             grants = _permissions(granted_permissions)
             manager._can_enable(manifest, grants)
-            # 配置沿用原路径；新服务拥有独立运行目录/账本，旧数据始终留在旧版。
+            # Reuse the original configuration path; the new service owns its runtime directory/ledger, while old data remains with the old version.
             new = {**new, "config": old["config"], "previous_version": current["version"]}
             source = {**target["source"], "deployment": new}
             conn.execute("UPDATE versions SET source_json=? WHERE id=? AND version=?",
@@ -413,17 +413,17 @@ def _activate(manager, plugin_id, version, *, granted_permissions, expected=None
                 "deployment": selected["source"]["deployment"], "service": service,
                 "previous_version": current["version"]}
     except Exception as exc:
-        # 不把清理失败伪称回退成功，也不并行启动两个无法确认的服务。
+        # Never report failed cleanup as successful rollback or start two services with unconfirmed state.
         if switched and new.get("service"):
             try:
                 _control_service(manager, plugin_id, "off", selected_version=version)
             except Exception as cleanup:
                 manager.disable(plugin_id)
-                raise PluginError("rollback_failed", f"切换失败且新版停止未确认；已禁用新执行，未启动旧服务。检查私有服务日志：{new['home']}") from cleanup
+                raise PluginError("rollback_failed", f"Switch failed and new service stop is unconfirmed; new execution disabled, old service not started. Inspect private service logs: {new['home']}") from cleanup
         with manager._transaction() as conn:
             row, _, _ = manager._load(conn, plugin_id)
             if row["selected_version"] not in {current["version"], version}:
-                raise PluginError("rollback_failed", "插件已有并发版本选择；未覆盖用户选择，旧服务恢复未确认") from exc
+                raise PluginError("rollback_failed", "Plugin has a concurrent version selection; user selection preserved, old service recovery unconfirmed") from exc
             retained = set(current["granted_permissions"]) & set(json.loads(row["grants_json"]))
             enabled = current["enabled"] and bool(row["enabled"])
             conn.execute("UPDATE plugins SET selected_version=?,enabled=?,grants_json=? WHERE id=?",
@@ -432,8 +432,8 @@ def _activate(manager, plugin_id, version, *, granted_permissions, expected=None
             if was_running and enabled:
                 _control_service(manager, plugin_id, "on")
         except Exception as restore:
-            raise PluginError("rollback_failed", f"已选择旧版本，但旧服务恢复未确认；检查私有日志：{old['home']}") from restore
-        raise PluginError("switch_failed", "切换失败；已恢复旧版本选择及允许恢复的原服务状态。候选环境和私有日志已保留") from exc
+            raise PluginError("rollback_failed", f"Old version selected, but service recovery is unconfirmed; inspect private logs: {old['home']}") from restore
+        raise PluginError("switch_failed", "Switch failed; restored old version selection and recoverable service state. Candidate environment and private logs retained") from exc
 
 
 def deployed(home):
@@ -454,26 +454,26 @@ def runtime_for(name, home, **options):
     manager = PluginManager(home)
     plugin = manager.get(name)
     if not plugin["enabled"] or not REQUIRED_PERMISSIONS <= set(plugin["granted_permissions"]):
-        raise PluginError("disabled", "部署插件未启用或权限不足")
+        raise PluginError("disabled", "Deployed plugin is disabled or lacks permissions")
     deployment = plugin["source"].get("deployment")
     if not deployment or not plugin["compatible"]:
-        raise PluginError("unsupported_deployment", "插件尚未部署或版本不兼容")
+        raise PluginError("unsupported_deployment", "Plugin is not deployed or its version is incompatible")
     spec = deployment["runtime"]
     mode = options.pop("execution_mode", "managed")
     channel = options.pop("channel", None)
     if mode not in {"managed", "native"}:
-        raise ValueError("插件执行模式只支持 managed/native")
+        raise ValueError("Plugin execution mode must be managed/native")
     if mode == "native":
         _check_deployment(manager, plugin, require_config=False)
         selected = spec.get("native")
         if not selected or channel not in selected["channels"]:
-            raise PluginError("unsupported_deployment", "该插件版本未声明所选原生任务渠道；请升级插件或明确选择受支持渠道")
+            raise PluginError("unsupported_deployment", "This plugin version does not declare the selected native task channel; upgrade or explicitly select a supported channel")
         if "config" in options or "gateway_url" in options:
-            raise ValueError("原生模式不接受网关配置或端点，不会忽略显式连接参数")
+            raise ValueError("Native mode does not accept gateway configuration/endpoints; explicit connection parameters will not be ignored")
         bindings = {"{channel}": channel}
     else:
         if channel is not None:
-            raise ValueError("channel 仅适用于明确的原生执行模式")
+            raise ValueError("channel applies only to explicit native execution mode")
         selected = spec
         config = Path(options.pop("config", deployment["config"])).expanduser().absolute()
         gateway_url = options.pop("gateway_url", deployment.get("service_state", {}).get("url"))
@@ -481,7 +481,7 @@ def runtime_for(name, home, **options):
             parts = urlsplit(gateway_url)
             if (parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
                     or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment):
-                raise ValueError("外部资源端点必须为明确的无凭据本机 HTTP 地址")
+                raise ValueError("External resource endpoint must be an explicit credential-free local HTTP address")
         bindings = {"{config}": str(config), "{gateway_url}": gateway_url}
     class DeployedRuntime(ProcessRuntime):
         def __init__(self):
@@ -489,22 +489,22 @@ def runtime_for(name, home, **options):
             super().__init__(home, executable=deployment["python"], **options)
 
         def command(self, request):
-            # 启动时再次检查停用/卸载，不把已创建 adapter 当作永久授权。
+            # Recheck disable/uninstall state at launch; creating an adapter is not permanent authorization.
             current = manager.get(name)
             if (not current["enabled"] or current["version"] != plugin["version"]
                     or not REQUIRED_PERMISSIONS <= set(current["granted_permissions"])):
-                raise PluginError("disabled", "插件已停用、权限已撤销或版本已切换")
+                raise PluginError("disabled", "Plugin disabled, permissions revoked or version changed")
             if mode == "native" and not 1 <= request.timeout <= 3600:
-                raise ValueError("原生任务超时须为 1–3600 秒；不会放宽或截断原生策略")
+                raise ValueError("Native task timeout must be1–3600 seconds; native policy is never relaxed or truncated")
             values = self.arguments | {"{cwd}": str(Path(request.cwd).resolve()), "{timeout}": str(request.timeout)}
             if mode == "managed":
                 if "{gateway_url}" in selected["arguments"] and values["{gateway_url}"] is None:
-                    raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
+                    raise PluginError("service_not_ready", "Managed mode requires starting the plugin-owned service or specifying an endpoint; other gateways are never connected automatically")
                 values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
             command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
             if request.model:
                 if request.model.startswith("-") or any(ord(c) < 32 for c in request.model):
-                    raise ValueError("model 不接受命令选项或控制字符")
+                    raise ValueError("model cannot contain command options or control characters")
                 command += ["--model", request.model]
             return command
 

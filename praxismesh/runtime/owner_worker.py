@@ -1,12 +1,12 @@
-"""Linux 本机后代树的所有权看护；不是 OS 沙箱，也不清理历史 PID。
+"""Ownership watchdog for local Linux descendants; not an OS sandbox and never cleans historical PIDs.
 
-宿主只持有 lifetime pipe 的写端。worker 在启动 native 前成为 subreaper，
-以当前 PPID 树和 pidfd 清理后代，包括新 session 与 double-fork 的正常用法。
-native_exit_code 仅来自 direct child 的 Popen.wait/poll，不抢其退出状态。
-参考：man7.org/linux/man-pages/man2/pidfd_send_signal.2.html；
+The host holds only the lifetime-pipe writer. Before native launch the worker becomes a subreaper,
+then validates current PPID ancestry and pidfds to clean descendants, including normal new-session/double-fork cases.
+native_exit_code comes only from direct-child Popen.wait/poll, without stealing its exit status.
+Reference: man7.org/linux/man-pages/man2/pidfd_send_signal.2.html;
 www.man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html。
-GitHub gadievron/raptor 的 death-pipe sibling-fd 回归说明了写端不可继承的原因。
-本模块独立通过 python -I 执行，只依赖标准库，不导入项目或用户配置。
+GitHub gadievron/raptor death-pipe sibling-fd tests explain why the writer must not be inherited.
+Execute independently with python -I; standard library only, without project or user configuration imports.
 """
 from __future__ import annotations
 
@@ -33,8 +33,8 @@ _CLOSE_LOCK = threading.Lock()
 def _supported() -> None:
     if not (sys.platform == "linux" and hasattr(os, "pidfd_open")
             and hasattr(signal, "pidfd_send_signal")):
-        raise NotImplementedError("owner watchdog 需要 Linux pidfd_open/pidfd_send_signal")
-    # 不能仅凭 Python 有同名函数便声称当前内核/权限支持。
+        raise NotImplementedError("owner watchdog requires Linux pidfd_open/pidfd_send_signal")
+    # Python function presence alone does not establish kernel/permission support.
     fd = os.pidfd_open(os.getpid())
     try:
         signal.pidfd_send_signal(fd, 0)
@@ -43,25 +43,25 @@ def _supported() -> None:
 
 
 def spawn_owned(command, cwd, stdin, *, directory, run_id) -> subprocess.Popen:
-    """启动当前宿主持有的 supervisor；不启用任何其他 Runtime 路径。"""
+    """Start only the supervisor owned by this host, enabling no other Runtime paths."""
     _supported()
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
-        raise ValueError("owner run_id 无效")
+        raise ValueError("Invalid owner run_id")
     command = [os.fspath(item) for item in command]
     if not command:
-        raise ValueError("owner command 不能为空")
+        raise ValueError("owner command must not be empty")
     directory = Path(directory).absolute()
     if directory.is_symlink():
-        raise ValueError("owner 事实目录不能是符号链接")
+        raise ValueError("owner facts directory must not be a symbolic link")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.stat().st_mode & 0o077:
-        raise ValueError("owner 事实目录必须是私有目录（0700）")
+        raise ValueError("owner facts directory must be private (0700)")
     facts = directory / "owner.json"
     initial = _facts(run_id)
     fd = os.open(facts, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump(initial, stream)
-    read_fd, write_fd = os.pipe()  # Python 创建的两端均为 close-on-exec。
+    read_fd, write_fd = os.pipe()  # Python creates both ends close-on-exec.
     try:
         process = subprocess.Popen(
             [sys.executable, "-I", str(Path(__file__).resolve()),
@@ -82,7 +82,7 @@ def spawn_owned(command, cwd, stdin, *, directory, run_id) -> subprocess.Popen:
 
 
 def close_owned(process) -> None:
-    """幂等关闭当前宿主的写端；不按 PID 终止任何进程。"""
+    """Idempotently close this host’s writer without terminating processes by PID."""
     with _CLOSE_LOCK:
         fd = getattr(process, "_praxismesh_owner_fd", None)
         if fd is not None:
@@ -91,38 +91,38 @@ def close_owned(process) -> None:
 
 
 def read_owned(process) -> dict:
-    """有界读取此 Popen 绑定的受信事实，不能把 wrapper 码代作 native 码。"""
+    """Bounded reads of trusted facts tied to this Popen; never substitute wrapper exit for native exit."""
     path = getattr(process, "_praxismesh_owner_facts", None)
     run_id = getattr(process, "_praxismesh_owner_run_id", None)
     if path is None or run_id is None:
-        raise ValueError("Popen 未绑定 owner 事实")
+        raise ValueError("Popen has no bound owner facts")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("owner 事实必须是当前用户的私有普通文件")
+            raise ValueError("owner facts must be a private regular file owned by the current user")
         data = stream.read(_MAX_FACT_BYTES + 1)
     if len(data) > _MAX_FACT_BYTES:
-        raise ValueError("owner 事实超过 16 KiB")
+        raise ValueError("owner facts exceed 16 KiB")
     value = json.loads(data)
     if not isinstance(value, dict) or value.get("schema") != _SCHEMA or value.get("run_id") != run_id:
-        raise ValueError("owner 事实 schema/run_id 不匹配")
+        raise ValueError("owner facts schema/run_id mismatch")
     code = value.get("native_exit_code")
     if code is not None and type(code) is not int:
-        raise ValueError("native_exit_code 必须是真实整数或 None")
+        raise ValueError("native_exit_code must be an actual integer or None")
     if value.get("cleanup") not in ("unknown", "confirmed") or type(value.get("owner_lost")) is not bool:
-        raise ValueError("owner 清理事实无效")
+        raise ValueError("Invalid owner cleanup facts")
     for key in ("native_pid", "supervisor_pid"):
         item = value.get(key)
         if item is not None and (type(item) is not int or item <= 0):
-            raise ValueError(f"owner {key} 无效")
+            raise ValueError(f"owner {key} invalid")
     if value.get("supervisor_pid") not in (None, process.pid):
-        raise ValueError("owner 事实不属于此 supervisor")
+        raise ValueError("owner facts do not belong to this supervisor")
     if value["cleanup"] == "confirmed" and (
         code is None or value.get("native_pid") is None or value.get("supervisor_pid") != process.pid
         or value.get("scope") != "process_tree"
     ):
-        raise ValueError("owner 清理确认缺少真实 native 退出事实")
+        raise ValueError("owner cleanup confirmation lacks actual native exit evidence")
     return value
 
 
@@ -155,17 +155,17 @@ def _save(directory: Path, value: dict) -> None:
 
 
 def _subreaper() -> None:
-    """仅 worker 设置；不能改变宿主进程的子进程收养策略。"""
+    """Set only in the worker; never change the host’s child-adoption policy."""
     libc = ctypes.CDLL(None, use_errno=True)
     libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
     libc.prctl.restype = ctypes.c_int
     if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
         error = ctypes.get_errno()
-        raise OSError(error, f"无法启用 owner subreaper: {os.strerror(error)}")
+        raise OSError(error, f"Cannot enable owner subreaper: {os.strerror(error)}")
 
 
 def _identity(pid: int):
-    """返回 state/ppid/pgid/sid/starttime；comm 可包含空格和括号。"""
+    """Return state/ppid/pgid/sid/starttime; comm may contain spaces and parentheses."""
     try:
         text = Path(f"/proc/{pid}/stat").read_text()
     except (FileNotFoundError, ProcessLookupError):
@@ -195,7 +195,7 @@ def _members(root: int):
 
 
 def _belongs(pid: int, start: int, root: int) -> bool:
-    """信号发送前重新沿当前 PPID 链验证，不凭历史 PID/组号判归属。"""
+    """Before signaling, revalidate current PPID ancestry rather than relying on historical PIDs/group IDs."""
     current, seen = pid, set()
     while current != root:
         if current in seen or current <= 1:
@@ -226,14 +226,14 @@ def _signal_member(pid: int, start: int, root: int, signum: int) -> None:
 
 
 def _children(root: int) -> list[int]:
-    # worker 只在主线程创建 native；孤儿也由该线程收养。读取失败须 unknown。
+    # Only the worker’s main thread creates/adopts native children; failed reads remain unknown.
     return [int(value) for value in Path(f"/proc/{root}/task/{root}/children").read_text().split()]
 
 
 def _reap_adopted(child: subprocess.Popen, root: int) -> None:
     for pid in _children(root):
         if pid == child.pid:
-            continue  # direct child 的真实退出状态只准由其 Popen 回收。
+            continue  # Only the direct child’s Popen may collect its real exit status.
         try:
             os.waitpid(pid, os.WNOHANG)
         except ChildProcessError:
@@ -248,13 +248,13 @@ def _cleanup(child: subprocess.Popen, root: int) -> int:
     while True:
         code = child.poll()
         _reap_adopted(child, root)
-        # subreaper 持续存活，direct child 已回收，内核证实没有任何直接子进程，
-        # 才能确认没有尚存的后代；新 SID、double-fork 不能绕过此归属链。
+        # Confirm no descendants only while the subreaper lives, the direct child is collected
+        # and the kernel reports no direct children; new SID/double-fork cannot evade this ancestry.
         if code is not None and not _children(root):
             return code
         now = time.monotonic()
         if now >= deadline:
-            raise TimeoutError("owner 后代树仍有未回收成员，清理未确认")
+            raise TimeoutError("owner descendant tree still contains unreaped members; cleanup unconfirmed")
         if now >= grace:
             for pid, start in _members(root):
                 _signal_member(pid, start, root, signal.SIGKILL)
@@ -276,13 +276,13 @@ def _worker(directory: Path, run_id: str, lifetime_fd: int, command: list[str]) 
     try:
         _supported()
         if os.getpgrp() != os.getpid() or os.getsid(0) != os.getpid():
-            raise RuntimeError("owner worker 必须是独立 session/process group leader")
+            raise RuntimeError("owner worker must be an independent session/process-group leader")
         if not stat.S_ISFIFO(os.fstat(lifetime_fd).st_mode):
-            raise ValueError("owner lifetime 必须是 pipe")
+            raise ValueError("owner lifetime must be a pipe")
         os.set_blocking(lifetime_fd, False)
-        _subreaper()  # 必须早于 native 创建，避免其 double-fork 孤儿先交给其他父进程。
+        _subreaper()  # Before native creation, so double-fork orphans cannot first move to another parent.
         signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-        # stdin/stdout/stderr 原样继承；lifetime R 与其他 FD 不传给真正 native。
+        # Inherit stdin/stdout/stderr unchanged; never pass lifetime reader or other descriptors to native.
         child = subprocess.Popen(command, close_fds=True)
         facts["native_pid"] = child.pid
         _save(directory, facts)
@@ -309,7 +309,7 @@ def _worker(directory: Path, run_id: str, lifetime_fd: int, command: list[str]) 
             _save(directory, facts)
         except Exception as exc:
             facts["cleanup"] = "unknown"
-            facts["error"] = f"owner 事实持久化失败: {type(exc).__name__}: {exc}"[:2048]
+            facts["error"] = f"Failed to persist owner facts: {type(exc).__name__}: {exc}"[:2048]
             print(facts["error"], file=sys.stderr)
         os.close(lifetime_fd)
     code = facts["native_exit_code"]
@@ -319,7 +319,7 @@ def _worker(directory: Path, run_id: str, lifetime_fd: int, command: list[str]) 
         signum = -code
         signal.signal(signum, signal.SIG_DFL) if signum not in (signal.SIGKILL, signal.SIGSTOP) else None
         os.kill(os.getpid(), signum)
-        return 70  # 信号未终止本进程时，不能伪报 native 成功。
+        return 70  # If signals do not terminate this process, do not falsely report native success.
     return code
 
 
@@ -332,7 +332,7 @@ def main() -> int:
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
-        parser.error("native command 不能为空")
+        parser.error("native command must not be empty")
     return _worker(args.directory, args.run_id, args.lifetime_fd, command)
 
 

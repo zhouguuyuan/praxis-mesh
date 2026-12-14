@@ -1,4 +1,4 @@
-"""真实无模型沙箱验收；不把命令构造或 mock 当 OS 隔离证明。"""
+"""Actual model-free sandbox acceptance; command construction/mocks do not prove OS isolation."""
 import asyncio
 from dataclasses import replace
 import json
@@ -18,7 +18,7 @@ def sandbox():
     value = BubblewrapSandbox()
     status = value.support()
     if not status["supported"]:
-        pytest.skip(f"宿主不支持真实沙箱：{status['reason']}")
+        pytest.skip(f"Host does not support the actual sandbox: {status['reason']}")
     return value
 
 
@@ -27,8 +27,8 @@ def install(tmp_path, body, *, sandbox=None, permissions=(), limits=None):
     source.mkdir()
     (source / "worker.py").write_text(body, encoding="utf-8")
     (source / "praxismesh-plugin.toml").write_text(
-        'schema_version=1\nid="example.process"\nname="离线进程示例"\nversion="1.0.0"\n'
-        'description="真实边界测试"\nrequires_praxismesh=">=2.0.0a1,<3"\n'
+        'schema_version=1\nid="example.process"\nname="Offline process example"\nversion="1.0.0"\n'
+        'description="Actual boundary test"\nrequires_praxismesh=">=2.0.0a1,<3"\n'
         f'permissions={json.dumps(["process.execute", *permissions])}\nprofiles=["developer"]\n'
         '[[extensions]]\nid="main"\npoint="tool"\nkind="process"\n'
         'command=["/usr/bin/python3","-I","/plugin/worker.py"]\n', encoding="utf-8")
@@ -46,7 +46,7 @@ def invoke(manager, **kwargs):
 
 
 def test_default_host_still_never_executes_third_party_process(tmp_path):
-    manager = install(tmp_path, 'raise RuntimeError("不得执行")')
+    manager = install(tmp_path, 'raise RuntimeError("Must not execute")')
     with pytest.raises(UnsupportedPlugin):
         enable(manager)
     assert manager.get("example.process")["enabled"] is False
@@ -55,17 +55,17 @@ def test_default_host_still_never_executes_third_party_process(tmp_path):
 def test_real_process_protocol_and_manager_lifecycle(tmp_path, sandbox):
     manager = install(tmp_path, 'import sys,json\nr=json.load(sys.stdin)\nprint(json.dumps(r))', sandbox=sandbox)
     assert manager.get("example.process")["execution_supported"] is True
-    with pytest.raises(PluginError, match="尚未明确授予"):
+    with pytest.raises(PluginError, match="not explicitly granted"):
         manager.enable("example.process")
     enable(manager)
-    result = invoke(manager, arguments={"goal": "离线测试"})
+    result = invoke(manager, arguments={"goal": "Offline test"})
     assert result["data"]["schema"] == "agentos.plugin-process/1"
-    assert result["data"]["arguments"] == {"goal": "离线测试"}
+    assert result["data"]["arguments"] == {"goal": "Offline test"}
     assert result["data"]["workspace"] is None
     assert result["execution"]["returncode"] == 0
     assert result["execution"]["max_processes"] == 1
     manager.disable("example.process")
-    with pytest.raises(PluginError, match="未启用"):
+    with pytest.raises(PluginError, match="Plugin is disabled"):
         invoke(manager)
     manager.uninstall("example.process")
     assert (tmp_path / "source/worker.py").exists()
@@ -85,12 +85,12 @@ except OSError:
 print(json.dumps(r))
 '''
     manager = install(tmp_path, body, sandbox=sandbox)
-    secret.write_text("仅测试私有状态")
+    secret.write_text("Test private state only")
     enable(manager)
     result = invoke(manager)["data"]
     assert result == {"secret": False, "host_home": False, "token": None, "pwd": "/tmp",
                       "workspace": False, "package_write": False}
-    assert secret.read_text() == "仅测试私有状态"
+    assert secret.read_text() == "Test private state only"
 
 
 def test_network_fork_and_threads_are_actually_denied(tmp_path, sandbox):
@@ -232,7 +232,7 @@ def test_workspace_mount_symlink_is_rejected(tmp_path, sandbox):
 
 def test_network_permission_never_turns_into_shared_host_network(tmp_path, sandbox):
     manager = install(tmp_path, 'print("{}")', sandbox=sandbox, permissions=["network"])
-    with pytest.raises(UnsupportedPlugin, match="不提供网络"):
+    with pytest.raises(UnsupportedPlugin, match="provides no network"):
         enable(manager, "network")
     assert manager.get("example.process")["execution_supported"] is False
 

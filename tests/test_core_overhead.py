@@ -1,4 +1,4 @@
-"""离线 Core benchmark 的计划、真实角色链及失败证据。"""
+"""Offline Core benchmark plans, actual Role flow and failure evidence."""
 import importlib.util
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ spec.loader.exec_module(benchmark)
 
 def test_default_plan_has_no_platform_or_files(tmp_path, monkeypatch):
     import praxismesh.sdk
-    monkeypatch.setattr(praxismesh.sdk, "Platform", lambda *_a, **_kw: pytest.fail("计划不能加载平台状态"))
+    monkeypatch.setattr(praxismesh.sdk, "Platform", lambda *_a, **_kw: pytest.fail("Planning must not load platform state"))
     output = tmp_path / "not-created"
     plan = benchmark.run_core_overhead(output)
     assert plan["execute"] is False and plan["planned_trials"] == 18
@@ -31,11 +31,11 @@ def test_budgets_rejected_before_writing(tmp_path, bad):
 
 
 def test_existing_or_broken_link_output_is_not_reused(tmp_path):
-    with pytest.raises(ValueError, match="全新"):
+    with pytest.raises(ValueError, match="new"):
         benchmark.run_core_overhead(tmp_path)
     link = tmp_path / "link"
     link.symlink_to(tmp_path / "missing")
-    with pytest.raises(ValueError, match="全新"):
+    with pytest.raises(ValueError, match="new"):
         benchmark.run_core_overhead(link)
     assert link.is_symlink() and not (tmp_path / "missing").exists()
 

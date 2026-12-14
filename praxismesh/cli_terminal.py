@@ -1,4 +1,4 @@
-"""前台原生 PTY 桥接；控制线程只消费 SDK，不接管进程或权限。"""
+"""Foreground native PTY bridge; control thread uses SDK without taking over processes/permissions."""
 from __future__ import annotations
 
 import base64
@@ -12,7 +12,7 @@ from .sdk import Platform
 
 def run_terminal(platform, task_id, runtime, **options):
     if os.name != "posix" or not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError("--terminal 需要真实 POSIX TTY；Web 客户端请使用已认证的终端 WebSocket")
+        raise ValueError("--terminal requires a real POSIX TTY; Web clients must use the authenticated terminal WebSocket")
     import termios
     import tty
 
@@ -28,7 +28,7 @@ def run_terminal(platform, task_id, runtime, **options):
         ready.set()
 
     def control():
-        # SQLite 连接不跨线程；只有活动 Runtime handle 按同 home 共享。
+        # Do not share SQLite connections across threads; share only active Runtime handles by home.
         with Platform(platform.store.home) as api:
             while not ready.wait(0.05):
                 if finished.is_set():
@@ -53,7 +53,7 @@ def run_terminal(platform, task_id, runtime, **options):
                         if not pending and select.select([fd], [], [], 0.05)[0]:
                             pending = os.read(fd, 65536)
                             if not pending or b"\x1d" in pending:
-                                api.cancel(run_id)  # Ctrl-] 明确取消，不遗留后台原生会话。
+                                api.cancel(run_id)  # Ctrl-] explicitly cancels, leaving no background native session.
                                 pending = b""
                         if pending:
                             try:
@@ -64,7 +64,7 @@ def run_terminal(platform, task_id, runtime, **options):
                             if written == 0:
                                 finished.wait(0.01)
                     elif finished.wait(0.05):
-                        # 主线程完成后再读取最后一页，不丢弃尾部输出。
+                        # Read the final page after the main thread completes to retain trailing output.
                         continue
             except (ValueError, OSError):
                 if api.tasks.get_run(run_id).status not in {"pending", "running"}:
@@ -84,7 +84,7 @@ def run_terminal(platform, task_id, runtime, **options):
                     api.cancel(identity[0])
 
     thread = threading.Thread(target=guarded_control, name="praxismesh-cli-terminal", daemon=True)
-    print("原生终端：审批仍由客户端处理；Ctrl-] 取消本次运行。", file=sys.stderr, flush=True)
+    print("Native terminal: client retains approvals; Ctrl-] cancels this Run.", file=sys.stderr, flush=True)
     try:
         tty.setraw(fd)
         thread.start()
@@ -95,7 +95,7 @@ def run_terminal(platform, task_id, runtime, **options):
             thread.join(timeout=5)
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
     if thread.is_alive():
-        raise RuntimeError("终端桥接未在清理期限内结束；请核实本次运行状态")
+        raise RuntimeError("Terminal bridge exceeded cleanup deadline; verify this Run’s state")
     if errors:
         raise errors[0]
     return result

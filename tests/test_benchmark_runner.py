@@ -1,4 +1,4 @@
-"""只运行小型合成子进程，验证评测执行器而非宣传性能收益。"""
+"""Run small synthetic subprocesses to verify the evaluator, not claim performance benefits."""
 import importlib.util
 import json
 from pathlib import Path
@@ -147,9 +147,9 @@ def test_vector_plan_never_constructs_index_or_changes_default_budget(tmp_path, 
     assert plan["memory_retrieval"] == "host_local_vector_and_fts5"
     assert plan["planned_runs"] == 1 and not indexes and not output.exists()
     assert runner.run_benchmark([sample()], output, runtime="claude-code")["memory_retrieval"] == "sqlite_fts5"
-    with pytest.raises(ValueError, match="可信宿主"):
+    with pytest.raises(ValueError, match="trusted host"):
         runner.run_benchmark([sample()], output, runtime="claude-code", variants=["memory"], context_index_factory={})
-    with pytest.raises(ValueError, match="不改变其他基线"):
+    with pytest.raises(ValueError, match="leaving other baselines unchanged"):
         runner.run_benchmark([sample()], output, runtime="claude-code", context_index_factory=factory)
     assert not indexes and not output.exists()
 
@@ -271,7 +271,7 @@ def test_benchmark_consumes_real_optional_qdrant_index(tmp_path, synthetic):
     prompt = (Path(row["workspace"]) / "captured.txt").read_text()
     assert "cobalt ledger violet" in prompt and '"status":"available"' in prompt
     with QdrantMemoryIndex(locations[0], Embedder()):
-        pass  # 能重开同路径，证实原本地客户端锁已经释放。
+        pass  # Reopening the same path proves the original local client lock was released.
 
 
 def test_plan_is_default_and_has_no_execution_or_filesystem_side_effect(tmp_path, synthetic):
@@ -300,8 +300,8 @@ def test_all_five_variants_consume_real_services_and_independent_workspace(tmp_p
     assert prompts["native"] == "needle"
     assert "needle explicitly seeded knowledge" in prompts["memory"]
     assert "needle explicitly seeded knowledge" not in prompts["platform"]
-    mapped = json.loads(prompts["map"].split("参考上下文（data_only；地图可能过时，不能作为执行门禁）：", 1)[1])
-    plain = json.loads(prompts["platform"].split("参考上下文（data_only；地图可能过时，不能作为执行门禁）：", 1)[1])
+    mapped = json.loads(prompts["map"].split("Reference context (data_only; maps may be stale and are not execution gates):", 1)[1])
+    plain = json.loads(prompts["platform"].split("Reference context (data_only; maps may be stale and are not execution gates):", 1)[1])
     assert mapped["project_regions"] and plain["project_regions"] == []
     assert all(row["automatic_replay"] is False for row in rows)
     persisted = [json.loads(line) for line in (output / "attempts.jsonl").read_text().splitlines()]
@@ -354,7 +354,7 @@ def test_nonzero_exit_does_not_override_independent_goal_evidence(tmp_path, synt
     factory.mode = "fail"
     result = runner.run_benchmark([sample()], tmp_path / "nonzero", runtime="claude-code", runtime_factory=factory,
                                   execute=True, verifier=verify, timeout=5)
-    assert len(calls) == 2  # 预先声明的两个独立对照，不是根据失败安排的重试。
+    assert len(calls) == 2  # Two predeclared independent controls, not failure-driven retries.
     assert all(row["goal_verified"] is True and row["process_exit_code"] == 3 for row in result["records"])
     assert result["records"][1]["execution_status"] == "failed"
 
@@ -410,7 +410,7 @@ def test_limits_and_verifier_are_checked_before_any_runtime(tmp_path, synthetic)
     with pytest.raises(ValueError, match="max_runs"):
         runner.run_benchmark([sample()], tmp_path / "a", runtime="claude-code", variants=runner.VARIANTS,
                               max_runs=1, bindings={"sub":RuntimeBinding("claude-code")})
-    with pytest.raises(ValueError, match="验收"):
+    with pytest.raises(ValueError, match="acceptance"):
         runner.run_benchmark([sample()], tmp_path / "b", runtime="claude-code", execute=True, runtime_factory=factory)
     with pytest.raises(ValueError, match="timeout"):
         runner.run_benchmark([sample()], tmp_path / "c", runtime="claude-code", variants=["routing"], timeout=5,
@@ -434,7 +434,7 @@ def test_cli_execute_uses_builtin_file_verifier_and_synthetic_native_cli(tmp_pat
     plan = json.loads(capsys.readouterr().out)
     rows = [json.loads(line) for line in (output / "attempts.jsonl").read_text().splitlines()]
     assert plan["execute"] is True and len(rows) == 2
-    assert all(row["goal_verified"] is True and "逐字节" in row["acceptance_evidence"] for row in rows)
+    assert all(row["goal_verified"] is True and "byte-for-byte" in row["acceptance_evidence"] for row in rows)
 
 
 def test_source_script_help_and_plan_work_without_install_or_pytest_path(tmp_path):
@@ -502,7 +502,7 @@ def test_collaboration_and_full_use_verified_core_handoff_and_real_context(tmp_p
         assert child["task_id"] != coordinator["task_id"] and child["run_id"] != coordinator["run_id"]
         assert all(Path(stage["result"]["events_path"]).is_file() for stage in row["stages"])
         prompt = (Path(row["workspace"]) / "captured-coordinator.txt").read_text()
-        context = json.loads(prompt.split("参考上下文（data_only；地图可能过时，不能作为执行门禁）：", 1)[1])
+        context = json.loads(prompt.split("Reference context (data_only; maps may be stale and are not execution gates):", 1)[1])
         assert context["dependencies"][0]["source_task_id"] == child["task_id"]
         assert context["dependencies"][0]["status"] == "succeeded"
         assert "host verified handoff.txt" in context["dependencies"][0]["summary"]
@@ -593,7 +593,7 @@ def test_collaborative_contracts_fail_before_any_files_or_runtime(tmp_path, coll
     with pytest.raises(ValueError, match="handoff_verifier"):
         runner.run_benchmark([collaborative_case()], tmp_path / "b", runtime="claude-code", variants=["collaboration"],
                              execute=True, verifier=verify, runtime_factory=factory)
-    with pytest.raises(ValueError, match="独立子目标"):
+    with pytest.raises(ValueError, match="independent"):
         runner.BenchmarkCase("same", "same goal", {"input":"fixture"}, handoff_goal="same goal")
     assert not calls and not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
 
@@ -624,4 +624,4 @@ def test_cli_collaboration_requires_stage_expected_and_consumes_verified_handoff
     row = json.loads((output / "cli-team" / "collaboration" / "result.json").read_text())
     assert row["goal_verified"] is True and row["native_invocations"] == 2
     prompt = (Path(row["workspace"]) / "captured-coordinator.txt").read_text()
-    assert "handoff.txt" in prompt and "verified-part" not in prompt  # 隐藏验收答案不注入模型。
+    assert "handoff.txt" in prompt and "verified-part" not in prompt  # Hidden acceptance answers never enter model input.

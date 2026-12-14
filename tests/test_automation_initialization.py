@@ -1,4 +1,4 @@
-"""延迟自动化 schema 初始化不拥有调用方事务，也不缓存未提交的迁移。"""
+"""Lazy automation schema initialization neither owns caller transactions nor caches uncommitted migrations."""
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,7 +51,7 @@ def test_constructor_does_not_commit_callers_transaction(scope, prepared):
     assert platform.events(workspace.id) == before_events
     assert objects(store) == before
     assert not store.connection.in_transaction
-    # 不能用内存 initialized 标记跳过刚被回滚的 DDL。
+    # An in-memory initialized flag must not skip DDL that was just rolled back.
     automation.AutomationService(store)
     assert len(objects(store)) == 4
 

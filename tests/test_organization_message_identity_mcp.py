@@ -1,4 +1,4 @@
-"""MCP 回归：工具读取的消息沿用同一历史发送身份投影。"""
+"""MCP messages reuse the same historical sender projection."""
 import asyncio
 import json
 
@@ -36,12 +36,12 @@ def test_mcp_projects_request_reply_identity_and_preserves_scope(tmp_path):
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project)
         service = platform.organization
-        org = service.create("MCP 消息身份", workspace_id=workspace.id)
+        org = service.create("MCP message identity", workspace_id=workspace.id)
         source_role = service.create_role(org.id, "Source")
         target_role = service.create_role(org.id, "Target")
         successor_role = service.create_role(org.id, "Successor")
-        source_task = service.create_task(source_role.id, workspace.id, "source goal", ["交付"])
-        sibling = service.create_task(target_role.id, workspace.id, "sibling secret", ["交付"])
+        source_task = service.create_task(source_role.id, workspace.id, "source goal", ["Delivery"])
+        sibling = service.create_task(target_role.id, workspace.id, "sibling secret", ["Delivery"])
         service.send(org.id, target_role.id, "sibling private message", kind="request",
                      task_id=sibling.id, slice_id=sibling.slice_id)
         source_agent = service.register(org.id, workspace.id, "manual")
@@ -63,7 +63,7 @@ def test_mcp_projects_request_reply_identity_and_preserves_scope(tmp_path):
                 "organization_request",
                 {
                     "target_role_id": target_role.id,
-                    "content": "只共享这个问题",
+                    "content": "Share this question only",
                     "request_id": "identity-mcp-1",
                 },
             )
@@ -107,7 +107,7 @@ def test_mcp_projects_request_reply_identity_and_preserves_scope(tmp_path):
 
                 reply_call = await target_client.call_tool(
                     "message_reply",
-                    {"message_id": requested["message_id"], "content": "实际 MCP 专业回复"},
+                    {"message_id": requested["message_id"], "content": "Actual MCP specialist reply"},
                 )
                 assert not reply_call.isError
                 reply_message = reply_call.structuredContent
@@ -121,11 +121,11 @@ def test_mcp_projects_request_reply_identity_and_preserves_scope(tmp_path):
 
                 with Platform(home) as platform:
                     service = platform.organization
-                    human_message = service.send(org.id, target_role.id, "普通人工通知")
+                    human_message = service.send(org.id, target_role.id, "Ordinary human notice")
                     forged_message = service.send(
                         org.id,
                         target_role.id,
-                        "仅在 sender 字段冒充 Agent",
+                        "Impersonate Agent in sender field only",
                         sender=source_agent.id,
                         task_id=requested["target_task_id"],
                     )
@@ -164,7 +164,7 @@ def test_mcp_projects_request_reply_identity_and_preserves_scope(tmp_path):
                 assert service.get_execution(source_execution.id).appointment_id == source_appointment.id
                 assert service.get_appointment(source_appointment.id).role_id == source_role.id
 
-            # 新 MCP 会话重新打开 SQLite；旧 Role 已归档仍不改写历史发送身份。
+            # New MCP session reopens SQLite; archival never rewrites historical sender identity.
             async with create_connected_server_and_client_session(target_server) as reopened_client:
                 reopened = await reopened_client.call_tool("role_inbox", {})
                 assert not reopened.isError

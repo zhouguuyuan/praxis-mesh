@@ -1,4 +1,4 @@
-"""项目本地使用说明接入的确定性契约测试。"""
+"""Deterministic contracts for project-local usage guide integration."""
 import pytest
 
 from praxismesh.core.models import Run
@@ -66,7 +66,7 @@ def test_conflicting_symlink_is_rejected_before_any_write(project_platform, tmp_
     outside.mkdir()
     (project / "docs").symlink_to(outside, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="符号链接"):
+    with pytest.raises(ValueError, match="symbolic link"):
         onboard(platform, workspace.id, apply=True)
 
     assert not (project / "AGENTS.md").exists()
@@ -89,7 +89,7 @@ def test_arguments_are_rejected_without_apply(project_platform):
         onboard(platform, workspace.id, runtime="native")
     with pytest.raises(ValueError, match="model"):
         onboard(platform, workspace.id, apply=True, model="model-only")
-    with pytest.raises(ValueError, match="正有限数"):
+    with pytest.raises(ValueError, match="finite and positive"):
         onboard(platform, workspace.id, timeout=0)
 
 

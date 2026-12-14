@@ -1,127 +1,127 @@
-# Agent 一条命令部署
+# One-command Agent deployment
 
-Agent 拿到源码后，可以用一条无交互命令完成独立安装、工作台构建和本机启动；真实认证与数据库检查通过后，才会收到 `ready` JSON。无需模型账号、付费调用、sudo、全局 Python 安装或 Claude Code 专属配置。
+An Agent can install independently, build the workbench and start locally with one noninteractive command. `ready` JSON appears only after actual authentication/database checks. No model account, paid call, sudo, global Python installation or Claude Code-specific configuration is required.
 
-## 最短路径
+## Quick start
 
-前置条件：Linux、Python ≥3.11（含 `venv`／`ensurepip`），以及完整源码部署所需的 Node ≥22.12 和 npm。首次安装需要访问 Python／npm 依赖源；代理沿用操作者环境。
+Prerequisites: Linux, Python ≥3.11 with `venv`/`ensurepip`, plus Node ≥22.12/npm for full source deployment. First install needs Python/npm dependency sources; proxies follow the operator's environment.
 
-在源码根目录运行：
+Run from the source root:
 
 ```bash
 python3 scripts/bootstrap.py
 ```
 
-默认实例目录为 `$XDG_DATA_HOME/praxismesh/instances/local`，未设置 XDG 时为 `~/.local/share/praxismesh/instances/local`。它与平台默认数据库、其他安装和用户项目分离。服务只监听 `127.0.0.1`，自动选择空闲端口。
+Default prefix is `$XDG_DATA_HOME/praxismesh/instances/local`, or `~/.local/share/praxismesh/instances/local` without XDG. It is separate from platform-default databases, other installs and user projects. The service listens only on `127.0.0.1`, choosing an available port.
 
-**这是前台服务，不是隐式安装的系统服务。** Agent 应使用自身的长任务／后台终端能力运行该命令；命令会在服务存活期间持续运行。停止该前台任务会清理它启动的服务，不会停止其他实例。不修改 systemd、PATH、shell profile、原生客户端权限或模型路由。
+**This is a foreground service, not an implicitly installed system service.** Agents should retain it through their long-task/background-terminal facility. Stopping that foreground task cleans up its own service, not other instances. It changes no systemd, PATH, shell profile, native client permissions or model routes.
 
-成功输出示例（路径、PID、端口和版本由实际运行生成）：
+Example successful output; paths, PID, port and version come from actual execution:
 
 ```json
 {"status":"ready","url":"http://127.0.0.1:49152","prefix":"/path/to/instance","data_home":"/path/to/instance/data","token_file":"/path/to/instance/api-token","pid":12345,"version":"2.0.0a1","workbench_bundled":true}
 ```
 
-stdout 只承载 JSON 状态行；安装、构建和服务日志在 stderr。`ready` 表示此刻已经通过认证 HTTP、真实数据库和工作台首页检查，不是整个后续生命周期不会故障的保证；Agent 仍须保留前台进程并观察其最终退出码。
+stdout carries JSON status lines only; install/build/service logs go to stderr. `ready` means authenticated HTTP, actual database and workbench homepage checks passed at that moment, not a lifetime availability guarantee. Retain the foreground process and observe its final exit code.
 
-## 选择实例或安装包
+## Select an instance or package
 
 ```bash
-# 并存实例：不接管已有目录或占用中的端口。
+# Parallel instance: do not take over existing directories or occupied ports.
 python3 scripts/bootstrap.py --prefix /path/to/new-instance --port 8877
 
-# 已取得明确可信的本地发行 wheel：不需要 Node，也不自动寻找/下载 Release。
+# Explicit trusted local release wheel: no Node, automatic Release lookup or download.
 python3 scripts/bootstrap.py --wheel /path/to/praxismesh-2.0.0a1-py3-none-any.whl
 
-# 明确只需要 Core/API，不构建或要求工作台。
+# Explicit Core/API-only mode, without building/requiring the workbench.
 python3 scripts/bootstrap.py --api-only
 
-# 只安装并检查导入和打包资源；不会输出 ready 或假装服务已运行。
+# Install and check imports/resources only; do not report ready or pretend a service runs.
 python3 scripts/bootstrap.py --no-serve
 ```
 
-完整源码路径只复制 Python 打包输入和前端源码到临时构建目录，复用 `tools/prepare_web.py` 生成含许可证的工作台，不改 checkout 的 `node_modules`／`dist`／`_web`，不复制 `.git`、项目配置、用户环境文件或部署状态。仅缺少 UI 的 wheel 默认拒绝记为完整安装；`--api-only` 必须显式选择。
+Full source deployment copies only Python packaging inputs/frontend sources into a temporary build directory. Existing `tools/prepare_web.py` produces the licensed workbench without changing checkout `node_modules`/`dist`/`_web` or copying `.git`, project configuration, environment files or deployment state. Wheels lacking UI do not count as full installs by default; explicitly select `--api-only`.
 
-已有自有实例可在停止其前台进程后重复执行：重新安装选定源码或 wheel，保留 `data/` 和已有私有 token；这不是数据库降级或业务迁移工具。Python 依赖按项目声明解析，不声称已完全锁定所有传递依赖。
+After stopping its foreground process, an owned instance can be reinstalled from selected source/wheel while retaining `data/` and private token. This is no database downgrade/business migration tool. Python dependencies resolve from project declarations; not all transitive dependencies are claimed fully locked.
 
-## 个人部署：把客户端一起接上
+## Personal deployment with client integration
 
-一个完整的 Claude Code 个人接入命令为：
+A complete personal Claude Code integration command:
 
 ```bash
 python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
 ```
 
-`--client-home` 是**已存在的用户 HOME 或项目根**，不是 `~/.claude`／`~/.agents`；安装 producer 会按客户端自动追加标准目录。必须同时指定 `--client` 与 `--client-home`，避免猜测当前机器的配置目标。默认 `--client-scope user`；项目本地接入另加 `--client-scope project` 并把项目根传给 `--client-home`。
+`--client-home` is an **existing user HOME or project root**, not `~/.claude`/`~/.agents`; the producer adds client-standard directories. Supply both `--client` and `--client-home`, avoiding guessed configuration targets. Default scope is `--client-scope user`. For project integration use `--client-scope project` and the project root.
 
-Claude Code 会获得同一实例绑定的 skill 与受限 SessionStart hook；Codex 可改用 `--client codex`，只部署它支持的标准 skill，不伪造 hooks。bootstrap 只调用已安装平台的唯一 `integration` producer，不另写 settings 合并器。所选客户端接入失败时不会输出 ready，也会停止本次启动的 API 子进程。
+Claude Code receives instance-bound skills and a restricted SessionStart hook. `--client codex` installs only its supported standard skills, not fabricated hooks. Bootstrap calls the installed platform's sole `integration` producer without another settings merger. Client-integration failure prevents ready and stops this invocation's API subprocess.
 
-返回的 `client` 对象保留 producer 的 `installed`／`unchanged` 和 `activation=next_session`：配置注册成功不代表当前会话已经重新加载，也不代表事件已触发。应重开对应客户端会话；hook 只负责真实工作区注册，不读取 transcript、不自动创建业务授权或宣布 Task Done。
+Returned `client` preserves producer `installed`/`unchanged` and `activation=next_session`. Registration does not mean current-session reload or event delivery. Reopen the client session. Hooks register actual workspaces only; they read no transcripts, create no business authorization and declare no Task Done.
 
-配置保护、幂等升级、冲突与卸载统一见 [客户端接入](CLIENT_INTEGRATION.md)。已有无关 hooks、权限、模型和环境配置会保留；同名资源漂移或绑定其他实例时明确拒绝，不自动抹掉旧接入。
+See [client integration](CLIENT_INTEGRATION.md) for configuration protection, idempotent upgrades, conflicts and uninstall. Unrelated hooks, permissions, models and environment remain. Drifted same-name resources or bindings to other instances reject without erasing existing integration.
 
-## Orchestra：独立项目与市场可选集成
+## Orchestra: independent project and optional marketplace integration
 
-平台不包含 Orchestra 源码、依赖或内置 Runtime；bootstrap 不再接受 `--with-gateway`。从工作台“扩展”的市场中选择 Orchestra，检查权限后“部署并启用”，可完成隔离安装、常驻服务与 Runtime 接线。CLI 入口与边界见[插件说明](PLUGINS.md#orchestra-可选插件)，固定来源见[市场索引](../praxismesh/plugins/index.json)。
+The platform bundles no Orchestra source, dependency or built-in Runtime; bootstrap no longer accepts `--with-gateway`. Select Orchestra in the workbench Extensions marketplace, review permissions and deploy/enable for isolated installation, resident service and Runtime connection. See [plugin commands and boundaries](PLUGINS.md#orchestra-optional-plugin) and the [pinned marketplace index](../praxismesh/plugins/index.json).
 
-独立源码与 MIT 许可位于 [Orchestra](https://github.com/zhouguuyuan/orchestra)。常用服务命令为 `praxismesh orchestra on / off / status`；Provider 认证和模型任务验收仍单独处理，不自动接管生产配置或既有服务。
+Independent source/MIT license: [Orchestra](https://github.com/zhouguuyuan/orchestra). Service commands are `praxismesh orchestra on / off / status`; Provider authentication and model-task acceptance remain separate, without taking over production configuration/existing services.
 
-## Agent 如何判定成功
+## Recognize actual success
 
-1. 从 stdout 解析状态，只有 `status=ready` 才表示服务已通过运行检查；`installed` 只表示安装检查通过，`error` 是失败。
-2. 用本机脚本在进程内读取 `token_file` 并构造认证头；不要使用会把文件内容回显进 Agent 会话的工具来读取 Bearer。不要把 token 放进 URL、命令行参数、聊天记录、普通日志或仓库。默认创建权限为 `0600`；已有公开权限、符号链接、非普通文件或无效内容会拒绝，脚本不擅自修复用户文件。
-3. 必要时用 `Authorization: Bearer …` 请求 `url + /api/health`：应为 HTTP 200、`status=ready`、`database=ok`；完整工作台还要求 `workbench_bundled=true`。不带认证或把 token 放在 query string 中应为 401。回环认证请求应绕过 HTTP 代理。
-4. 业务工作仍须单独验证。HTTP 就绪不证明模型可用、原生 Runtime 已登录、业务任务 Done 或生产部署完成。
+1. Parse stdout: only `status=ready` establishes service runtime checks. `installed` means install checks only; `error` is failure.
+2. Read `token_file` inside a local script and build the authenticated header; never use tools that echo Bearer contents into Agent conversations. Keep tokens out of URLs, command arguments, chats, ordinary logs and repositories. New files use `0600`; existing public permissions, symlinks, nonregular files or invalid contents reject without automatically repairing user files.
+3. When needed, request `url + /api/health` with `Authorization: Bearer …`: HTTP 200, `status=ready`, `database=ok`, and for full workbench `workbench_bundled=true`. Missing authentication/query-string tokens should return 401. Loopback authenticated requests should bypass HTTP proxies.
+4. Business work still needs independent verification. HTTP readiness proves neither model availability, native login, business Task Done nor production deployment completion.
 
-其他命令使用实例自身的入口，显式选择同一 `data_home`：
+Other commands use the instance's own entry point with the same explicit `data_home`:
 
 ```bash
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data --help
 ```
 
-## 无需手填凭据地打开工作台
+## Open without copying credentials
 
-本机桌面首次部署可加 `python3 scripts/bootstrap.py --open-browser`：就绪检查通过后，调用已安装的 `praxismesh open`，不要求用户读取或粘贴 Bearer。该参数不能与 `--no-serve`／`--api-only` 同用；无桌面的 Agent 部署不加此参数。
+For initial local desktop deployment add `python3 scripts/bootstrap.py --open-browser`. After readiness, installed `praxismesh open` opens without requiring Bearer copying. This flag cannot combine with `--no-serve`/`--api-only`; omit it on headless Agent deployments.
 
-已运行的实例在桌面终端执行：
+For an existing instance, run in a desktop terminal:
 
 ```bash
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data open
 ```
 
-`serve` 会保存私有连接描述，`open` 读取同一实例的凭据，拒绝非回环地址及重定向。一次性 fragment 链接 60 秒过期，兑换前即从地址栏清除；长期 Bearer 不交给前端。浏览器使用 HttpOnly／SameSite=Strict cookie 与独立的标签页短会话 nonce，两者缺一不可（本机 cookie 本身不按端口隔离）。nonce 只保存在 sessionStorage，刷新可继续使用，最长 8 小时；长期 Bearer 和一次性 ticket 不进入 Web Storage。设置中可退出当前页，手填 Bearer 只作高级备用。禁用 sessionStorage 时仅当前页面内存有效，刷新需重新打开。
+`serve` saves a private connection descriptor; `open` reads that instance's credentials, rejecting nonloopback addresses/redirects. One-time fragment links expire after 60 seconds and clear from the address bar before exchange; long-term Bearer never reaches frontend. Browser authentication requires both HttpOnly/SameSite=Strict cookie and independent short-session tab nonce, because local cookies are not port-isolated. Nonce lives only in sessionStorage, survives refresh and expires within eight hours. Long-term Bearer/tickets never enter Web Storage. Settings can sign out the current page; manual Bearer is an advanced fallback. With sessionStorage disabled, memory-only state lasts for that page and refresh requires reopening.
 
-`opened=true` 仅说明系统接受了打开浏览器的请求，不代替真实页面加载或业务验收；无桌面时启动器失败不会关闭认证，也不会把 ticket 打进日志。直接在新标签页输入基础 URL 不会自动公开本机凭据。
+`opened=true` means only that the system accepted the browser-launch request, not actual page loading/business acceptance. Headless launcher failure neither disables authentication nor logs tickets. Entering the base URL in a new tab never automatically reveals local credentials.
 
-手动重启而不重新安装时，可复用已有 token 文件：
+For manual restart without reinstall, reuse the existing token file:
 
 ```bash
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data serve \
   --port 8877 --token-file /path/to/instance/api-token
 ```
 
-## 失败与恢复
+## Failure and recovery
 
-| 结果 | 下一步 |
+| Outcome | Next step |
 | --- | --- |
-| 未知 prefix／符号链接／目录权限不安全 | 选择新的实例路径；不会覆盖或自动改权限。不要用生产目录试装。 |
-| 实例正在安装或运行 | 停止自己启动的前台进程后重试；实例锁随进程释放，不依靠持久 PID 杀进程。 |
-| `venv`／`ensurepip` 不可用 | 安装系统提供的 Python venv 组件后，选择新 prefix 重试；不替你运行 sudo。 |
-| Node/npm 缺失或构建失败 | 安装要求的版本，或用可信的含 UI wheel；只需要 API 时显式 `--api-only`。 |
-| pip／网络失败 | 查看 stderr，修复依赖源／代理后重试；不切换模型、账号或隐藏付费回退。 |
-| 指定端口占用 | 换端口或使用 `--port 0`；不会停止原服务。自动选端口的竞争若导致启动失败也会如实失败。 |
-| 服务退出／就绪超时／数据库不能打开 | 输出失败而非 ready，结束本次子进程，保留实例和错误现场。 |
+| Unknown prefix, symlink or unsafe directory permissions | Select a new instance path; no overwrite/automatic permission changes. Never trial-install into production directories. |
+| Instance installing/running | Stop your own foreground process before retrying. Process-held locks release on exit, without killing historical PIDs. |
+| Missing `venv`/`ensurepip` | Install the system Python venv component, then retry a new prefix; no automatic sudo. |
+| Missing Node/npm or failed build | Install required versions or use a trusted UI-bearing wheel; explicitly choose `--api-only` for API-only needs. |
+| pip/network failure | Inspect stderr and repair dependency sources/proxy; no model/account switching or hidden paid fallback. |
+| Port occupied | Choose another or `--port 0`; existing services stay untouched. Automatic-port races report actual startup failure. |
+| Service exit, readiness timeout or database-open failure | Report failure, not ready; stop this invocation's subprocess and retain instance/error evidence. |
 
-安装或就绪失败退出码为 `2`；中断前台入口为 `130`；已启动服务的普通退出保留其退出码，信号退出映射为 `128 + signal`。失败不删除已有数据；临时构建目录会清理。卸载没有隐式全局动作：先停自己的前台进程；若已安装客户端接入，**在删除 venv 前先通过该实例的 `integration uninstall --apply` 撤销自有 skill/hook**，按 [客户端接入](CLIENT_INTEGRATION.md#验证升级与卸载) 核对结果，避免留下指向已删除解释器的 hook。接着备份 `data/`，再由操作者决定是否删除明确选定的实例目录。停止服务本身不会自动卸载客户端或删除业务数据。
+Install/readiness failures exit `2`; foreground interruption exits `130`. Ordinary service exits retain their code; signals map to `128 + signal`. Failures retain existing data and clean temporary builds. Uninstall has no implicit global action: stop your foreground process, then **use that instance's `integration uninstall --apply` to remove owned skills/hooks before deleting its venv**, checking [client integration](CLIENT_INTEGRATION.md#verify-upgrade-and-uninstall) so hooks do not retain deleted interpreters. Back up `data/`; the operator decides whether to delete the explicit instance directory. Stopping alone neither uninstalls clients nor deletes business data.
 
-## 开发验证与参考
+## Development verification and references
 
-对应回归测试：
+Related regression tests:
 
 ```bash
 python -m pytest tests/test_bootstrap.py tests/test_serve_credentials.py tests/test_health_api.py -q
 ```
 
-源码入口与发行构建共享同一打包资源契约；自动构建见 [发行说明](PUBLISHING.md#github-actions-发行构建仅可下载产物)。当前仍是 Alpha，不自动发布 PyPI／GitHub Release，也不迁移生产实例。
+Source and release builds share the packaging-resource contract; see [release builds](PUBLISHING.md#github-actions-release-builds-downloadable-artifacts-only). This remains Alpha, without automatic PyPI/GitHub Release publication or production migration.
 
-设计复用而非另造部署平台：[uv 官方项目指南](https://github.com/astral-sh/uv/blob/main/docs/guides/projects.md) 的隔离环境原则用标准库 `venv` 实现，避免为 bootstrap 再强制安装工具；[通用 AGENTS.md 实例](https://github.com/universal-mcp/universal-mcp/blob/master/AGENTS.md) 用于参考可发现的具体命令组织方式；[Fraisier 部署指南](https://github.com/fraiseql/fraisier/blob/main/docs/deployment-guide.md) 的安装→启动→健康检查顺序得到保留，但不引入其 sudo／systemd 接管流程。
+Reuse instead of another deployment platform: [uv project guidance](https://github.com/astral-sh/uv/blob/main/docs/guides/projects.md) informs isolated environments implemented with stdlib `venv`, avoiding a mandatory bootstrap tool. [Universal AGENTS.md](https://github.com/universal-mcp/universal-mcp/blob/master/AGENTS.md) informs discoverable concrete commands. [Fraisier deployment](https://github.com/fraiseql/fraisier/blob/main/docs/deployment-guide.md) informs install → start → health checks, without its sudo/systemd takeover.

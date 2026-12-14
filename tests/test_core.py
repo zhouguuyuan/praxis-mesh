@@ -21,7 +21,7 @@ def platform(tmp_path):
 
 
 def task(manager, workspace, **kwargs):
-    return manager.create(workspace.id, "实现功能", acceptance=["回归通过"], **kwargs)
+    return manager.create(workspace.id, "Implement functionality", acceptance=["Regression passes"], **kwargs)
 
 
 def test_attach_no_project_state_and_persist(platform):
@@ -44,7 +44,7 @@ def test_unmarked_subdirectory_matches_registered_workspace(tmp_path):
         workspaces = WorkspaceManager(store)
         parent = workspaces.attach(project)
         assert workspaces.attach(child).id == parent.id
-        # 后来新建独立 Git 子项目仍不能继承父身份。
+        # A later independent Git child project must not inherit parent identity.
         (child / ".git").mkdir()
         assert workspaces.attach(child).id != parent.id
 
@@ -92,7 +92,7 @@ def test_maintenance_preserves_persistent(platform):
 def test_busy_workspace_cannot_recycle(platform):
     _, workspaces, workspace, tasks = platform
     task(tasks, workspace)
-    with pytest.raises(ValueError, match="未交付"):
+    with pytest.raises(ValueError, match="undelivered"):
         workspaces.set_status(workspace.id, "idle")
     assert workspaces.maintain(now=workspace.touched_at + 3e6) == []
 
@@ -121,7 +121,7 @@ def test_tasks_acceptance_not_native_exit(platform):
     assert tasks.get(item.id).status == "awaiting_acceptance"
     with pytest.raises(ValueError):
         tasks.complete(item.id, {})
-    complete = tasks.complete(item.id, {"回归通过": "pytest scoped: exit 0"})
+    complete = tasks.complete(item.id, {"Regression passes": "pytest scoped: exit 0"})
     assert complete.status == "succeeded"
     assert store.events(workspace.id) == [] or all(e["task_id"] is None for e in store.events(workspace.id))
     assert store.events(workspace.id, task_id=item.id)[-1]["kind"] == "task.completed"

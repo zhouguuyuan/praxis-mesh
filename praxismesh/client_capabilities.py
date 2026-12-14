@@ -1,4 +1,4 @@
-"""有界只读客户端发现；配置声明不等于当前会话实际加载。"""
+"""Bounded read-only client discovery; configuration declarations do not establish loading in the current session."""
 from __future__ import annotations
 
 import json
@@ -14,25 +14,25 @@ ENTRY_LIMIT = 256
 
 def _text(path: Path, warnings: list[str], *, skill=False):
     try:
-        # skills CLI 常以目录链接安装；仅技能元数据允许解析链接。
+        # The skills CLI often installs directory symlinks; resolve links only for skill metadata.
         if skill:
             path = path.resolve()
         elif any(part.is_symlink() for part in (path, *path.parents)):
-            raise ValueError("符号链接配置不读取")
+            raise ValueError("Symbolic-link configuration is not read")
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-                raise ValueError("不是当前用户的普通文件")
+                raise ValueError("Not a regular file owned by the current user")
             data = stream.read(LIMIT + 1)
         if len(data) > LIMIT:
-            raise ValueError("超过 256KiB 上限")
+            raise ValueError("Exceeds the 256KiB limit")
         return data.decode("utf-8")
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, UnicodeError) else type(exc).__name__
-        warnings.append(f"{path}：未读取（{reason}）")
+        warnings.append(f"{path}: not read ({reason})")
         return None
 
 
@@ -46,7 +46,7 @@ def _object(path, warnings):
             raise TypeError
         return value
     except (ValueError, TypeError):
-        warnings.append(f"{path}：无效 JSON 对象，未读取配置")
+        warnings.append(f"{path}: invalid JSON object; configuration not read")
         return None
 
 
@@ -77,28 +77,28 @@ def _metadata(text, fallback):
 def _hooks(value, *, source, scope, result):
     hooks = value.get("hooks", {})
     if not isinstance(hooks, dict):
-        result["warnings"].append(f"{source}：hooks 不是对象")
+        result["warnings"].append(f"{source}: hooks is not an object")
         return
     for event, groups in islice(hooks.items(), ENTRY_LIMIT):
         if not isinstance(groups, list):
-            result["warnings"].append(f"{source}：{event} Hook 分组格式无效")
+            result["warnings"].append(f"{source}: {event} Invalid Hook group format")
             continue
         for group in groups[:ENTRY_LIMIT]:
             if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                result["warnings"].append(f"{source}：{event} Hook 条目格式无效")
+                result["warnings"].append(f"{source}: {event} Invalid Hook entry format")
                 continue
             entries = group["hooks"][:ENTRY_LIMIT]
-            # 只投影声明类型；命令、prompt、URL、环境及 headers 永不返回。
+            # Project declaration types only; never return commands, prompts, URLs, environment or headers.
             result["hooks"].append({"event": event, "matcher": str(group.get("matcher", ""))[:500],
                                     "types": sorted({h.get("type") for h in entries if isinstance(h, dict)
                                                      and isinstance(h.get("type"), str) and h["type"] in {"command", "prompt", "agent", "http"}}),
                                     "count": len(entries), "scope": scope, "source": str(source)})
             if len(group["hooks"]) > ENTRY_LIMIT:
-                result["warnings"].append(f"{source}：{event} Hook 条目达到扫描上限")
+                result["warnings"].append(f"{source}: {event} Hook entry scan limit reached")
         if len(groups) > ENTRY_LIMIT:
-            result["warnings"].append(f"{source}：{event} Hook 分组达到扫描上限")
+            result["warnings"].append(f"{source}: {event} Hook group scan limit reached")
     if len(hooks) > ENTRY_LIMIT:
-        result["warnings"].append(f"{source}：Hook 事件达到扫描上限")
+        result["warnings"].append(f"{source}: Hook event scan limit reached")
 
 
 def _skills(directory, *, client, scope, result):
@@ -106,7 +106,7 @@ def _skills(directory, *, client, scope, result):
         with os.scandir(directory) as iterator:
             entries = list(islice(iterator, ENTRY_LIMIT + 1))
         if len(entries) > ENTRY_LIMIT:
-            result["warnings"].append(f"{directory}：达到 {ENTRY_LIMIT} 个技能扫描上限")
+            result["warnings"].append(f"{directory}: reached {ENTRY_LIMIT} skill scan limit")
         for entry in sorted(entries[:ENTRY_LIMIT], key=lambda e: e.name):
             if not entry.is_dir():
                 continue
@@ -119,17 +119,17 @@ def _skills(directory, *, client, scope, result):
     except FileNotFoundError:
         pass
     except OSError as exc:
-        result["warnings"].append(f"{directory}：未扫描（{type(exc).__name__}）")
+        result["warnings"].append(f"{directory}: not scanned ({type(exc).__name__})")
 
 
 def discover(*, user_home=None, project_root=None):
-    """只扫描明确标准入口，不递归 vendor cache，不执行 Hook 或技能脚本。"""
+    """Scan explicit standard entry points only; never recurse vendor caches or execute Hook/skill scripts."""
     home = Path(user_home).expanduser().absolute() if user_home is not None else Path.home()
     roots = [(home, "user")]
     if project_root is not None:
         project = Path(project_root).expanduser().absolute()
         if not project.is_dir():
-            raise ValueError("所选项目目录不存在")
+            raise ValueError("Selected project directory does not exist")
         roots.append((project, "project"))
     result = {"skills": [], "hooks": [], "plugins": [], "warnings": [], "client_loaded": "unverified"}
     enabled = set()
@@ -145,18 +145,18 @@ def discover(*, user_home=None, project_root=None):
                 continue
             _hooks(settings, source=path, scope=scope, result=result)
             if settings.get("disableAllHooks"):
-                result["warnings"].append(f"{path}：disableAllHooks 已声明；列出配置不表示 Hook 会执行")
+                result["warnings"].append(f"{path}: disableAllHooks declared; listing configuration does not mean Hooks will run")
             plugins = settings.get("enabledPlugins", {})
             if isinstance(plugins, dict):
                 for name, active in islice(plugins.items(), ENTRY_LIMIT):
                     result["plugins"].append({"id": name, "enabled": active is True, "scope": scope})
-                    # 后加载的项目声明覆盖用户声明；不伪造 native managed policy 的最终状态。
+                    # Later project declarations override user declarations without fabricating the final native managed-policy state.
                     if active is True:
                         enabled.add(name)
                     else:
                         enabled.discard(name)
                 if len(plugins) > ENTRY_LIMIT:
-                    result["warnings"].append(f"{path}：插件声明达到扫描上限")
+                    result["warnings"].append(f"{path}: plugin declaration scan limit reached")
     registry_path = home / ".claude/plugins/installed_plugins.json"
     if enabled:
         registry = _object(registry_path, result["warnings"])
@@ -165,7 +165,7 @@ def discover(*, user_home=None, project_root=None):
             for name in sorted(enabled):
                 entries = installed.get(name, [])
                 if not isinstance(entries, list):
-                    result["warnings"].append(f"{name}：插件安装记录格式无效")
+                    result["warnings"].append(f"{name}: invalid plugin installation record format")
                     continue
                 found = False
                 for entry in entries[:ENTRY_LIMIT]:
@@ -185,7 +185,7 @@ def discover(*, user_home=None, project_root=None):
                         _hooks(value, source=source, scope=f"plugin:{name}", result=result)
                     found = True
                 if not found:
-                    result["warnings"].append(f"{name}：已声明启用，未找到所选范围的可读安装记录")
+                    result["warnings"].append(f"{name}: declared enabled, but no readable installation record found in the selected scope")
                 if len(entries) > ENTRY_LIMIT:
-                    result["warnings"].append(f"{name}：插件安装记录达到扫描上限")
+                    result["warnings"].append(f"{name}: plugin installation record scan limit reached")
     return result

@@ -1,4 +1,4 @@
-"""官方 MCP 协议消费组织核心；本机 fixture 不是生产模型或权限验收。"""
+"""Official MCP consumption of organization Core; local fixtures are not production-model or permission acceptance."""
 import asyncio
 import json
 from pathlib import Path
@@ -103,7 +103,7 @@ def test_host_organization_index_reaches_existing_memory_tool_without_scope_expa
     from types import SimpleNamespace
     from praxismesh.vectors import QdrantMemoryIndex
 
-    # 确定性 client/embedder 只验证接线与可见性，不声称真实模型或 Qdrant 验收。
+    # Deterministic client/embedder checks wiring/visibility, not actual model or Qdrant acceptance.
     stored = {}
 
     def upsert(collection, *, points: list, wait):
@@ -112,7 +112,7 @@ def test_host_organization_index_reaches_existing_memory_tool_without_scope_expa
 
     def query_points(collection, *, query, limit, with_payload, query_filter):
         assert collection == "mcp-fixture" and query == [1.0, 0.0] and with_payload
-        # 故意忽略 filter；组织服务仍须核对 SQLite 当前归属，不能泄漏私有记忆。
+        # Ignore filters deliberately; organization service must validate current SQLite ownership against private-memory leakage.
         return SimpleNamespace(points=list(stored.values())[:limit])
 
     class Index:
@@ -127,11 +127,11 @@ def test_host_organization_index_reaches_existing_memory_tool_without_scope_expa
     with Platform(scoped["home"], organization_index=index) as platform:
         service = platform.organization
         public = service.remember(scoped["org"].id, "role", scoped["role"].id,
-                                  "成交滑点来自订单簿深度", "fixture:order-book")
+                                  "Execution slippage comes from order-book depth", "fixture:order-book")
         foreign = service.remember(scoped["org"].id, "role", scoped["other_role"].id,
-                                   "其他职责的私有知识", "fixture:other-role")
+                                   "Private knowledge belonging to another Role", "fixture:other-role")
         private = service.remember(scoped["org"].id, "task", scoped["task"].id,
-                                   "未经Execution绑定不能读取的任务私有知识", "fixture:private-task")
+                                   "Task-private knowledge unavailable without Execution binding", "fixture:private-task")
         for memory in (public, foreign, private):
             service.memory_retrieval.index(scoped["org"].id, memory.scope, memory.owner_id, [memory.id])
     default = server_for(scoped)
@@ -166,7 +166,7 @@ def test_readonly_queue_does_not_refresh_persisted_task_state(scoped):
         artifact.write_text("verified prerequisite fixture")
         assert artifact.read_text() == "verified prerequisite fixture"
         platform.organization.finish(scoped["execution"].id, scoped["appointment"].token, "done",
-                                     {"artifact exists": "prerequisite.txt 已读取实际fixture产物"})
+                                     {"artifact exists": "prerequisite.txt: read the actual fixture artifact"})
         assert platform.tasks.get(child.id).status == "pending"
     server = server_for(scoped)
 
@@ -181,21 +181,21 @@ def test_readonly_queue_does_not_refresh_persisted_task_state(scoped):
 
 
 def test_execution_requires_host_binding_and_cannot_choose_other_role(scoped):
-    with pytest.raises(ValueError, match="预先绑定"):
+    with pytest.raises(ValueError, match="host-bound"):
         server_for(scoped, enable_execution=True)
-    with pytest.raises(ValueError, match="同时提供"):
+    with pytest.raises(ValueError, match="both"):
         server_for(scoped, execution_id=scoped["execution"].id)
-    with pytest.raises(ValueError, match="明确 bool"):
+    with pytest.raises(ValueError, match="explicit bool"):
         server_for(scoped, enable_execution="true")
-    with pytest.raises(PermissionError, match="不属于"):
+    with pytest.raises(PermissionError, match="does not belong"):
         create_server(scoped["home"], workspace_id=scoped["workspace"].id,
                       role_id=scoped["other_role"].id, execution_id=scoped["execution"].id,
                       token=scoped["appointment"].token, enable_execution=True)
-    with pytest.raises(PermissionError, match="不属于"):
+    with pytest.raises(PermissionError, match="does not belong"):
         create_server(scoped["home"], workspace_id=scoped["other"].id,
                       role_id=scoped["role"].id, execution_id=scoped["execution"].id,
                       token=scoped["appointment"].token, enable_execution=True)
-    with pytest.raises(ValueError, match="覆盖"):
+    with pytest.raises(ValueError, match="override"):
         server_for(scoped, runtime_options={"runtime": "other-runtime"})
 
 
@@ -225,20 +225,20 @@ def test_bound_execution_mutates_only_its_task_and_rejects_revoked_token(scoped)
 
 
 def test_message_reply_uses_bound_agent_and_fences_private_scope(scoped):
-    body = "\n    已读取并处理本片请求\n        原样保留代码缩进\n \n"
+    body = "\n    Read and handled this slice’s request\n        Preserve code indentation\n \n"
     with Platform(scoped["home"]) as platform:
         service = platform.organization
-        request = service.send(scoped["org"].id, scoped["role"].id, "本片真实服务请求",
+        request = service.send(scoped["org"].id, scoped["role"].id, "Actual service request in this slice",
                                kind="request", mode="service", task_id=scoped["task"].id,
                                slice_id=scoped["task"].slice_id)
-        public = service.send(scoped["org"].id, scoped["role"].id, "不可接收片内私有回复的公开消息")
+        public = service.send(scoped["org"].id, scoped["role"].id, "Public message that must not receive slice-private replies")
         others = [platform.tasks.get(item["id"]) for item in service.queue(scoped["role"].id, refresh=False)
                   if item["id"] != scoped["task"].id]
-        forbidden = [service.send(scoped["org"].id, scoped["role"].id, "其他工作环境或片的私有请求",
+        forbidden = [service.send(scoped["org"].id, scoped["role"].id, "Private request in another environment or slice",
                                  kind="request", task_id=task.id, slice_id=task.slice_id) for task in others]
         other_task = service.create_task(scoped["other_role"].id, scoped["workspace"].id,
                                          "other role task", ("pass",))
-        forbidden.append(service.send(scoped["org"].id, scoped["other_role"].id, "其他职责的私有请求",
+        forbidden.append(service.send(scoped["org"].id, scoped["other_role"].id, "Private request belonging to another Role",
                                       kind="request", task_id=other_task.id, slice_id=other_task.slice_id))
     binding = {"execution_id": scoped["execution"].id, "token": scoped["appointment"].token}
     readonly = server_for(scoped, **binding)
@@ -260,12 +260,12 @@ def test_message_reply_uses_bound_agent_and_fences_private_scope(scoped):
             assert reply["slice_id"] == scoped["task"].slice_id
             assert reply["reply_to"] == request.id and reply["kind"] == "reply" and reply["mode"] == "service"
             for message in [public, *forbidden]:
-                refused = await session.call_tool("message_reply", {"message_id": message.id, "content": "不得外泄的片内内容"})
+                refused = await session.call_tool("message_reply", {"message_id": message.id, "content": "Slice-private content that must not leak"})
                 assert refused.isError
-                assert "其他工作环境或片的私有请求" not in str(refused.content)
+                assert "Private request in another environment or slice" not in str(refused.content)
             with Platform(scoped["home"]) as platform:
                 platform.organization.revoke(scoped["appointment"].id)
-            assert (await session.call_tool("message_reply", {"message_id": request.id, "content": "旧代次不能回复"})).isError
+            assert (await session.call_tool("message_reply", {"message_id": request.id, "content": "Old generations cannot reply"})).isError
     asyncio.run(check())
     with Platform(scoped["home"]) as platform:
         inbox = platform.organization.inbox(scoped["role"].id, slice_id=scoped["task"].slice_id)
@@ -281,7 +281,7 @@ def test_effect_unknown_is_not_replayed_and_done_requires_actual_evidence(scoped
 
     async def check():
         async with create_connected_server_and_client_session(server) as session:
-            intent = {"operation_key": "local-effect-1", "description": "本地模拟副作用"}
+            intent = {"operation_key": "local-effect-1", "description": "Local synthetic side effect"}
             prepared = await session.call_tool("effect_prepare", intent)
             assert prepared.structuredContent["status"] == "unknown"
             assert (await session.call_tool("effect_prepare", intent)).isError
@@ -291,7 +291,7 @@ def test_effect_unknown_is_not_replayed_and_done_requires_actual_evidence(scoped
             resolved = await session.call_tool("effect_resolve", {"operation_key": "local-effect-1", "status": "applied",
                                                                         "evidence": {"read_back": artifact.read_text()}})
             assert resolved.structuredContent["status"] == "applied"
-            finished = await session.call_tool("execution_finish", {"status": "done", "evidence": {"artifact exists": "effect.txt 已读取实际结果"}})
+            finished = await session.call_tool("execution_finish", {"status": "done", "evidence": {"artifact exists": "effect.txt: read the actual result"}})
             assert not finished.isError and finished.structuredContent["status"] == "done"
     asyncio.run(check())
 
@@ -344,7 +344,7 @@ def test_mcp_keeps_scoped_read_and_cancel_available_during_native_wait(scoped, t
                                 break
                     await asyncio.sleep(0.02)
                 else:
-                    pytest.fail("本机 fixture 未进入实际 running")
+                    pytest.fail("Local fixture did not enter actual running state")
                 assert (await session.call_tool("execution_run", {"timeout": 10})).isError
                 cancelled = await session.call_tool("execution_cancel", {})
                 assert not cancelled.isError and cancelled.structuredContent["cancelled"] is True

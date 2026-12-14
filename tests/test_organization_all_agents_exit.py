@@ -1,4 +1,4 @@
-"""实际所有任职 Agent 退出后，组织仍保留工作、成果和恢复责任。"""
+"""Actual appointee exit leaves organization work, artifacts and recovery ownership intact."""
 import pytest
 
 from praxismesh.sdk import Platform
@@ -12,24 +12,24 @@ def test_all_working_agents_exit_then_restart_and_successor_recovers_actual_work
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('全部执行者退出后仍存在的组织', workspace_id=workspace.id)
+        org = service.create('Organization survives every executor’s exit', workspace_id=workspace.id)
         for name in ('alpha', 'beta'):
             role = service.create_role(org.id, name)
-            task = service.create_task(role.id, workspace.id, '保留 ' + name + ' 的未完工作', ('交付可核实',))
+            task = service.create_task(role.id, workspace.id, 'Retain ' + name + ' unfinished work', ('Verifiable delivery',))
             agent = service.register(org.id, workspace.id, 'manual')
             lease = service.acquire(agent.id, role.id)
             execution = service.claim(lease.id, lease.token, task.id)
             artifact = name + '.txt'
-            service.write_file(execution.id, lease.token, artifact, name + ' 已有成果')
-            checkpoint = {'artifacts': [artifact], 'remaining': ['先核实已有成果']}
+            service.write_file(execution.id, lease.token, artifact, name + ' Existing artifacts')
+            checkpoint = {'artifacts': [artifact], 'remaining': ['Check existing artifacts first']}
             service.checkpoint(execution.id, lease.token, checkpoint)
-            service.remember(org.id, 'role', role.id, name + ' 的持久知识', 'core-program-before-exit')
-            service.remember(org.id, 'role', role.id, name + ' 的有效约束', 'human', kind='constraint')
+            service.remember(org.id, 'role', role.id, name + ' persistent knowledge', 'core-program-before-exit')
+            service.remember(org.id, 'role', role.id, name + ' effective constraints', 'human', kind='constraint')
             records.append((role, task, agent, lease, execution, artifact, checkpoint))
         assert len(service.agents(org.id)) == 2
         assert all(agent.lifecycle == 'alive' for agent in service.agents(org.id))
         first = records[0]
-        service.prepare_effect(first[4].id, first[3].token, 'verify-before-replay', '仅登记待核实状态，不执行外部动作')
+        service.prepare_effect(first[4].id, first[3].token, 'verify-before-replay', 'Record unverified state only, without external actions')
         for _role, task, agent, lease, execution, _artifact, _checkpoint in records:
             assert service.close_agent(agent.id).lifecycle == 'closed'
             assert platform.tasks.get(task.id).status == 'interrupted'
@@ -37,7 +37,7 @@ def test_all_working_agents_exit_then_restart_and_successor_recovers_actual_work
             with pytest.raises(PermissionError):
                 service.checkpoint(execution.id, lease.token, {'obsolete': True})
         assert all(agent.lifecycle == 'closed' for agent in service.agents(org.id))
-        offline = [service.send(org.id, role.id, '全部 Agent 退出后的离线问题',
+        offline = [service.send(org.id, role.id, 'Offline question after all Agents exit',
                                 task_id=task.id, kind='request', mode='assistance')
                    for role, task, *_rest in records]
 
@@ -51,8 +51,8 @@ def test_all_working_agents_exit_then_restart_and_successor_recovers_actual_work
             queued = next(item for item in service.queue(role.id) if item['id'] == task.id)
             assert queued['status'] == 'interrupted' and queued['owner_role_id'] == role.id
             assert queued['progress'] == checkpoint
-            assert (project / artifact).read_text() == role.name + ' 已有成果'
-            assert any(memory.content == role.name + ' 的持久知识'
+            assert (project / artifact).read_text() == role.name + ' Existing artifacts'
+            assert any(memory.content == role.name + ' persistent knowledge'
                        for memory in service.memories(org.id, 'role', role.id))
             assert restarted.tasks.runs(task.id) == []
             with pytest.raises(PermissionError):
@@ -69,12 +69,12 @@ def test_all_working_agents_exit_then_restart_and_successor_recovers_actual_work
         assert context['task']['owner_role_id'] == role.id
         assert context['recovery']['checkpoint'] == checkpoint
         assert context['recovery']['effects'][0]['status'] == 'unknown'
-        assert [item['content'] for item in context['instructions']] == [role.name + ' 的有效约束']
+        assert [item['content'] for item in context['instructions']] == [role.name + ' effective constraints']
         assert offline[0].id in {message['id'] for message in context['inbox']}
-        assert (project / artifact).read_text() == role.name + ' 已有成果'
-        with pytest.raises(ValueError, match='未知'):
+        assert (project / artifact).read_text() == role.name + ' Existing artifacts'
+        with pytest.raises(ValueError, match='unknown'):
             service.prepare_effect(selected.execution.id, selected.appointment.token,
-                                   'verify-before-replay', '不得盲目重放旧操作')
+                                   'verify-before-replay', 'Never blindly replay old operations')
         assert restarted.tasks.runs(task.id) == []
         assert restarted.tasks.get(records[1][1].id).owner_role_id == records[1][0].id
         assert restarted.tasks.get(records[1][1].id).status == 'interrupted'

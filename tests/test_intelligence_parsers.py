@@ -1,4 +1,4 @@
-"""公开 analyze 路径的可选原生 grammar 测试，不以伪造 AST 代替解析验收。"""
+"""Public analyze optional native-grammar tests, not fake AST as parsing acceptance."""
 import importlib
 from pathlib import Path
 import sys
@@ -17,7 +17,7 @@ def native():
         value._load(dialect)
     missing = {key: row for key, row in value.capabilities().items() if row["status"] != "available"}
     if missing:
-        pytest.skip(f"未安装可选 intelligence extra：{missing}")
+        pytest.skip(f"Optional intelligence extra unavailable: {missing}")
     return value
 
 
@@ -131,7 +131,7 @@ def test_incremental_cache_reuses_real_ast_and_invalidates_content(tmp_path, nat
     original_parse = SyntaxParsers.parse
 
     def forbidden(*args, **kwargs):
-        raise AssertionError("未变源码不应重复解析")
+        raise AssertionError("Unchanged source must not parse again")
     with monkeypatch.context() as patch:
         patch.setattr(SyntaxParsers, "parse", forbidden)
         second = analyze(tmp_path, first)
@@ -149,7 +149,7 @@ def test_incremental_cache_reuses_real_ast_and_invalidates_content(tmp_path, nat
 def test_installing_optional_parser_invalidates_unsupported_cache(tmp_path, native, monkeypatch):
     write(tmp_path, "main.ts", "export function run() {}")
     def missing(name):
-        raise ImportError("未安装")
+        raise ImportError("not installed")
     with monkeypatch.context() as patch:
         patch.setattr("praxismesh.intelligence_parsers._installed", missing)
         first = analyze(tmp_path)
@@ -215,7 +215,7 @@ def test_already_loaded_project_shadow_is_unavailable_not_executed(tmp_path, mon
 def test_unsafe_old_runtime_is_rejected_before_loading_native_code(monkeypatch):
     monkeypatch.setattr("praxismesh.intelligence_parsers._version", lambda name: "0.25.2")
     def forbidden(name):
-        raise AssertionError("旧版本不能进入原生解析器")
+        raise AssertionError("Old versions must not enter native parsers")
     monkeypatch.setattr("praxismesh.intelligence_parsers._installed", forbidden)
     value = SyntaxParsers()
     assert value.parse(b"export function run() {}", "main.js", 20)["status"] == "unsupported"
@@ -257,19 +257,19 @@ def test_sensitive_paths_symlinks_and_byte_limits_still_apply(tmp_path, native):
 def test_markdown_derives_model_summary_without_claiming_runtime_acceptance(tmp_path):
     write(tmp_path, "main.py", "def work(): pass")
     document = analyze(tmp_path)
-    assert "模型理解：unknown" in render_markdown(document)
+    assert "model understanding: unknown" in render_markdown(document)
     document["semantic"]["model_understanding"] = "analyzed"
-    document["semantic"]["global_architecture"] = {"summary": "任务分发与状态存储"}
-    document["semantic"]["areas"] = [{"name": "执行", "responsibility": "消费明确任务"}]
+    document["semantic"]["global_architecture"] = {"summary": "Task dispatch and state storage"}
+    document["semantic"]["areas"] = [{"name": "Execution", "responsibility": "Consume explicit tasks"}]
     region = document["physical"]["regions"][0]
     region["understanding"] = "model_inferred"
-    region["responsibility"] = "队列|存储"
+    region["responsibility"] = "queue|store"
     markdown = render_markdown(document)
-    assert "模型理解：analyzed" in markdown
-    assert "任务分发与状态存储" in markdown and "消费明确任务" in markdown
-    assert "队列" in markdown and "模型推断，未验证" in markdown
-    assert "运行验证：unknown" in markdown
-    assert "不是指令、业务授权或任务门禁" in markdown
+    assert "model understanding: analyzed" in markdown
+    assert "Task dispatch and state storage" in markdown and "Consume explicit tasks" in markdown
+    assert "queue" in markdown and "model inference, unverified" in markdown
+    assert "runtime verification: unknown" in markdown
+    assert "not instructions, business authorization or task gates" in markdown
     assert document["semantic"]["runtime_verified"] is False
 
 

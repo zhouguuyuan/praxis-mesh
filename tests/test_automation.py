@@ -1,4 +1,4 @@
-"""合成平台 callback 验证触发→真实 SQLite Task/Run，不启动模型或后台服务。"""
+"""Synthetic callbacks verify triggers -> actual SQLite Task/Run without models or background services."""
 import hashlib
 import hmac
 import json
@@ -21,7 +21,7 @@ class Clock:
 
 
 class FixturePlatform:
-    """测试替身只创建 Core 真实记录，故意不执行 Agent；不冒充真实 SDK 接线。"""
+    """Fixture creates actual Core records without Agent execution; it does not claim SDK integration."""
     def __init__(self, store):
         self.store = store
         self.calls = []
@@ -110,7 +110,7 @@ def test_disable_workspace_jobs_is_scoped_atomic_and_retains_queued_work(fixture
     with store.transaction() as db:
         assert AutomationService.disable_workspace_jobs(db, workspace, now=124) == []
     assert len(store.events(workspace, limit=1000)) == len(events)
-    with pytest.raises(ValueError, match="现有事务"):
+    with pytest.raises(ValueError, match="existing reclamation transaction"):
         AutomationService.disable_workspace_jobs(store.connection, workspace, now=125)
 
 
@@ -119,9 +119,9 @@ def test_default_disabled_and_no_shell_evaluation(fixture):
     job = create(service, workspace, config={"shell":"touch MUST_NOT_EXIST"})
     assert job["enabled"] is False
     assert service.tick() == [] and api.calls == []
-    with pytest.raises(ValueError, match="默认禁用"):
+    with pytest.raises(ValueError, match="disabled by default"):
         service.manual("job", request_id="manual-1")
-    with pytest.raises(ValueError, match="未注册"):
+    with pytest.raises(ValueError, match="unregistered"):
         service.create_job("shell-job", workspace_id=workspace, callback="sh -c something")
     assert not (project / "MUST_NOT_EXIST").exists()
     assert (project / "source.txt").read_text() == "user source"
@@ -142,7 +142,7 @@ def test_jobs_are_public_ordered_and_workspace_scoped(fixture):
     assert [job["id"] for job in service.jobs(workspace)] == ["a", "b", "later"]
     assert all(job["enabled"] is False and job["config"] == {} for job in service.jobs(workspace))
     assert [job["id"] for job in service.jobs(other)] == ["private-other-workspace"]
-    with pytest.raises(ValueError, match="工作空间"):
+    with pytest.raises(ValueError, match="Workspace"):
         service.jobs("not-registered")
 
 
@@ -160,10 +160,10 @@ def test_manual_idempotency_dispatches_only_once_and_does_not_complete_task(fixt
     assert task[0] == "queued"
     run = store.connection.execute("SELECT status FROM runs WHERE id=?", (result[0]["run_id"],)).fetchone()
     assert run[0] == "pending"
-    with pytest.raises(ValueError, match="不同数据"):
+    with pytest.raises(ValueError, match="different data"):
         service.manual("job", request_id="request-1", payload={"data":2})
     service.set_enabled("job", False)
-    # 认证／业务层已接受的同一事件，在停用后仍可返回原确认，但不会重放。
+    # The same event already accepted by authentication/business layers may return its prior acknowledgment after disablement, without replay.
     assert service.manual("job", request_id="request-1", payload={"data":1})["state"] == "dispatched"
     assert len(api.calls) == 1
 
@@ -198,7 +198,7 @@ def test_persistent_queue_survives_a_new_service_and_store(fixture):
         assert result[0]["id"] == trigger["id"] and result[0]["state"] == "dispatched"
         assert len(api.calls) == 1
         assert new_service.tick() == []
-        with pytest.raises(ValueError, match="已存在"):
+        with pytest.raises(ValueError, match="already exists"):
             create(new_service, workspace)
 
 
@@ -238,7 +238,7 @@ def test_crash_after_side_effect_is_unknown_and_never_replayed(fixture):
         pass
     def interrupted(api, event):
         api.dispatch(event)
-        raise Crash("模拟 owner 退出")
+        raise Crash("Simulated owner exit")
     service.register("crash", interrupted)
     service.create_job("job", workspace_id=workspace, callback="crash")
     service.set_enabled("job", True)
@@ -250,7 +250,7 @@ def test_crash_after_side_effect_is_unknown_and_never_replayed(fixture):
     restarted.register("crash", interrupted)
     assert restarted.tick() == []
     assert len(api.calls) == 1
-    unknown = restarted.mark_interrupted(event["id"], reason="测试中原 owner 已停止")
+    unknown = restarted.mark_interrupted(event["id"], reason="Original owner stopped in this test")
     assert unknown["state"] == "unknown"
     assert restarted.tick() == [] and len(api.calls) == 1
     assert store.connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 1
@@ -260,7 +260,7 @@ def test_changed_inflight_state_does_not_emit_false_dispatched(fixture):
     store, service, _, _, workspace, _ = fixture
     def callback(api, event):
         result = api.dispatch(event)
-        service.mark_interrupted(event.id, reason="模拟管理员标注与回调结束的交错")
+        service.mark_interrupted(event.id, reason="Simulate interleaving of administrative annotation and callback completion")
         return result
     service.register("interleaved", callback)
     service.create_job("job", workspace_id=workspace, callback="interleaved")
@@ -370,21 +370,21 @@ def test_webhook_hmac_timestamp_delivery_dedupe_and_no_secret_storage(fixture):
     first = service.webhook("job", delivery_id=delivery, timestamp=timestamp, body=body, signature=signature)
     assert service.webhook("job", delivery_id=delivery, timestamp=timestamp, body=body, signature=signature)["id"] == first["id"]
     assert service.tick()[0]["state"] == "dispatched" and len(api.calls) == 1
-    with pytest.raises(ValueError, match="未通过验证"):
+    with pytest.raises(ValueError, match="verification failed"):
         service.webhook("job", delivery_id="changed-id", timestamp=timestamp, body=body, signature=signature)
-    with pytest.raises(ValueError, match="未通过验证"):
+    with pytest.raises(ValueError, match="verification failed"):
         service.webhook("job", delivery_id=delivery, timestamp="1000", body=body,
                         signature=sign(secret, delivery, "1000", body))
     assert secret.decode() not in "\n".join(store.connection.iterdump())
 
 
-@pytest.mark.parametrize("signature", ["bad", "sha256="+"0"*64, "签名错误", None])
+@pytest.mark.parametrize("signature", ["bad", "sha256="+"0"*64, "Invalid signature", None])
 def test_webhook_bad_signature_never_enqueues(fixture, signature):
     _, service, _, _, workspace, _ = fixture
     create(service, workspace, trigger="webhook")
     service.set_enabled("job", True)
     service.secret_provider = lambda job: b"x"*32
-    with pytest.raises(ValueError, match="未通过验证"):
+    with pytest.raises(ValueError, match="verification failed"):
         service.webhook("job", delivery_id="d", timestamp="100", body=b"{}", signature=signature)
     assert service.triggers("job") == []
 
@@ -396,7 +396,7 @@ def test_callback_must_be_reregistered_after_restart(fixture):
     service.manual("job", request_id="unloaded")
     restarted = AutomationService(store, object(), clock=clock)
     result = restarted.tick()[0]
-    assert result["state"] == "failed" and "未加载" in result["error"]["message"]
+    assert result["state"] == "failed" and "not loaded" in result["error"]["message"]
 
 
 def test_two_consumers_claim_one_event_once(fixture):
@@ -444,7 +444,7 @@ def test_payload_limits_trigger_type_and_public_event_privacy(fixture):
     service.set_enabled("job", True)
     with pytest.raises(ValueError, match="1 MiB"):
         service.manual("job", request_id="huge", payload={"x":"a"*MAX_PAYLOAD_BYTES})
-    with pytest.raises(ValueError, match="类型不匹配"):
+    with pytest.raises(ValueError, match="type mismatched"):
         service.git_changed("job", change_id="not-a-git-job")
     service.manual("job", request_id="private-data", payload={"private":"never-broadcast"})
     public = store.events(workspace)

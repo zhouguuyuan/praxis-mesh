@@ -1,4 +1,4 @@
-"""真实Platform SQLite/Task/Run/Events接线；仅注入合成Runtime，不调用模型。"""
+"""Actual Platform SQLite/Task/Run/Events integration with synthetic Runtime only, without model calls."""
 import asyncio
 from copy import deepcopy
 import json
@@ -13,7 +13,7 @@ from praxismesh.sdk import Platform
 
 
 class FixtureRuntime:
-    """只生产明确标为fixture的原生事件，状态判定仍由实际SDK和receipts执行。"""
+    """Produce explicitly labeled fixture-native events; actual SDK/receipts still determine state."""
     def __init__(self, factory, name, home, options):
         self.factory, self.name, self.home, self.options = factory, name, Path(home), options
         self.request = None
@@ -24,22 +24,22 @@ class FixtureRuntime:
 
     def start(self, request):
         self.request = request
-        # 用SDK真实prompt中的结构化Task上下文，而不是旁路调用语义fixture。
-        task, _ = json.JSONDecoder().raw_decode(request.prompt.split("任务：", 1)[1])
+        # Use structured Task context from the actual SDK prompt, never bypass it through direct semantic-fixture calls.
+        task, _ = json.JSONDecoder().raw_decode(request.prompt.split("Task:", 1)[1])
         self.semantic_request = json.loads(task["context"])["request"]
         self.factory.started.append(self)
         if self.factory.start_error:
             raise self.factory.start_error
         payload = self.semantic_request["payload"]
         if self.semantic_request["tier"] == "sub":
-            output = {"region_id": payload["region"]["id"], "summary": "局部模块职责推断。",
+            output = {"region_id": payload["region"]["id"], "summary": "Local module responsibility inference.",
                       "source_paths": [row["path"] for row in payload["files"]],
                       "dependencies": [], "risks": []}
         else:
             rows = payload["module_summaries"]
             paths = [path for row in rows for path in row["source_paths"]]
-            output = {"summary": "全局功能区划推断。", "source_paths": paths,
-                      "areas": [{"name": "功能区", "responsibility": "组合这些已提供模块。",
+            output = {"summary": "Global functional partition inference.", "source_paths": paths,
+                      "areas": [{"name": "Functional region", "responsibility": "Combine these supplied modules.",
                                  "region_ids": [row["region_id"] for row in rows], "source_paths": paths,
                                  "risks": []}], "dependencies": []}
         self.native = {"type": "result", "subtype": "success", "is_error": False,
@@ -59,7 +59,7 @@ class FixtureRuntime:
             file.chmod(0o600)
 
     def resume(self, request):
-        raise AssertionError("语义服务不能隐式恢复别的会话")
+        raise AssertionError("Semantic service must not implicitly resume another session")
 
     def events(self, run_id):
         yield from self.extra_events
@@ -106,7 +106,7 @@ def understand(platform, workspace, **kwargs):
 
 def test_requires_explicit_execution_before_scan_tasks_or_runtime(connected):
     platform, workspace, factory = connected
-    with pytest.raises(PermissionError, match="外部模型"):
+    with pytest.raises(PermissionError, match="external model"):
         understand(platform, workspace)
     assert platform.project_map(workspace.id) is None
     assert platform.tasks.list(workspace.id) == []
@@ -147,7 +147,7 @@ def test_semantic_save_never_changes_complete_physical_baseline(connected):
     baseline = platform.store.connection.execute("SELECT payload_json FROM map_baselines WHERE workspace_id=?", (workspace.id,)).fetchone()[0]
     result = understand(platform, workspace, execute=True)
     after = platform.store.connection.execute("SELECT payload_json FROM map_baselines WHERE workspace_id=?", (workspace.id,)).fetchone()[0]
-    # semantic_service会做合法新扫描；基线必须仍是无模型语义的确定性地图。
+    # semantic_service performs a valid new scan; baseline must remain a deterministic map without model semantics.
     baseline_map = json.loads(after)
     assert baseline_map["semantic"]["model_understanding"] == "unknown"
     assert "runtime_runs" not in baseline_map["semantic"]
@@ -220,7 +220,7 @@ def test_malformed_native_json_is_not_callback_success_or_task_completion(connec
     assert result["semantic"]["model_understanding"] == "unknown"
     assert result["semantic"]["global_architecture"] is None
     for ref in result["semantic"]["analysis"]["runtime_runs"]:
-        assert ref["status"] == "succeeded"  # 这是合成原生轮次状态，不是结构验收。
+        assert ref["status"] == "succeeded"  # This is synthetic native-turn status, not structural acceptance.
         assert ref["output_status"] == "invalid_output"
         assert platform.tasks.get(ref["task_id"]).status == "awaiting_acceptance"
 
@@ -242,7 +242,7 @@ def test_runtime_start_exception_keeps_actual_sdk_failure_record(connected):
     reference = result["semantic"]["analysis"]["runtime_runs"][0]
     assert reference["run_id"]
     run = platform.tasks.get_run(reference["run_id"])
-    # 已尝试启动但未取得未启动证明，Run 必须保持 unknown；分析流程仍停止。
+    # Launch attempted without proof of nonexecution: Run remains unknown while analysis still stops.
     assert run.status == reference["status"] == "unknown"
     assert run.result["native_started"] is reference["native_started"] is None
     assert run.result["error"]["type"] == reference["error"]["type"] == "FileNotFoundError"
@@ -349,7 +349,7 @@ def test_nonempty_response_never_substitutes_native_success_evidence(connected, 
         elif failure == "arbitrary-sigterm":
             body["native_exit_code"] = -15
         elif failure == "nontext":
-            body["response"] = {"summary": "不是原生文本字段"}
+            body["response"] = {"summary": "not a native text field"}
         adapter.native = body
 
     factory.transform = transform

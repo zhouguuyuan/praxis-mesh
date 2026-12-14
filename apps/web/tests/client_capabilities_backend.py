@@ -1,4 +1,4 @@
-"""Skills/Hooks 浏览器测试专用临时 HOME，不读取或修改真实客户端。"""
+"""Skills/Hooks Temporary HOME dedicated to browser tests; real clients are not read or modified."""
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ if __name__ == "__main__":
         home = Path(root) / "user"
         skill = home / ".claude/skills/find-skills/SKILL.md"
         skill.parent.mkdir(parents=True)
-        skill.write_text("---\nname: find-skills\ndescription: 本地技能发现示例\n---\n不返回正文")
+        skill.write_text("---\nname: find-skills\ndescription: Local skill discovery example\n---\nBody is not returned")
         (home / ".claude/settings.json").write_text(json.dumps({
             "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "SYNTHETIC_SECRET_COMMAND"}]}]}}))
         os.environ["HOME"] = str(home)

@@ -32,7 +32,7 @@ export function TaskList({tasks, selected, onSelect, loading, error, onRetry}: T
   const statuses = useMemo(() => {
     const values = new Set(tasks.map(task => task.status));
     if (status) values.add(status);
-    return [...values].sort((a, b) => statusLabel(a).localeCompare(statusLabel(b), 'zh-CN'));
+    return [...values].sort((a, b) => statusLabel(a).localeCompare(statusLabel(b), 'en-US'));
   }, [tasks, status]);
   const filteredTasks = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -50,17 +50,17 @@ export function TaskList({tasks, selected, onSelect, loading, error, onRetry}: T
   const hasFilter = !!query.trim() || !!status;
 
   return <>
-    {loading && <p className="muted" role="status">正在读取任务…</p>}
+    {loading && <p className="muted" role="status">Reading tasks…</p>}
     <Failure error={error}/>
-    {!!error && <button className="secondary-button" disabled={loading} onClick={onRetry}>重试读取任务</button>}
+    {!!error && <button className="secondary-button" disabled={loading} onClick={onRetry}>Retry reading tasks</button>}
     {!!tasks.length && <div className="task-list-toolbar">
-      <label className="task-filter task-filter-search"><span>搜索任务</span><input type="search" aria-label="搜索任务" value={query} onChange={event => setQuery(event.target.value)} placeholder="目标、ID或验收条件"/></label>
-      <label className="task-filter"><span>任务状态</span><select aria-label="任务状态" value={status} onChange={event => setStatus(event.target.value)}><option value="">全部</option>{statuses.map(value => <option value={value} key={value}>{statusLabel(value)}</option>)}</select></label>
-      <label className="task-filter"><span>任务排序</span><select aria-label="任务排序" value={order} onChange={event => setOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新优先</option><option value="oldest">最早优先</option></select></label>
+      <label className="task-filter task-filter-search"><span>Search tasks</span><input type="search" aria-label="Search tasks" value={query} onChange={event => setQuery(event.target.value)} placeholder="Goal, ID or acceptance criteria"/></label>
+      <label className="task-filter"><span>Task status</span><select aria-label="Task status" value={status} onChange={event => setStatus(event.target.value)}><option value="">All</option>{statuses.map(value => <option value={value} key={value}>{statusLabel(value)}</option>)}</select></label>
+      <label className="task-filter"><span>Task order</span><select aria-label="Task order" value={order} onChange={event => setOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
     </div>}
-    {!!tasks.length && <p className="task-list-summary">显示 {filteredTasks.length} / 共 {tasks.length} 项</p>}
+    {!!tasks.length && <p className="task-list-summary">Showing {filteredTasks.length} / Total {tasks.length} items</p>}
     {filteredTasks.length ? <div className="task-list">{filteredTasks.map(task => <button className={`task-row ${selected === task.id ? 'selected' : ''}`} key={task.id} onClick={() => onSelect(task.id)}><span className="task-glyph"><ListTodo size={17}/></span><span><strong>{task.goal}</strong><small>{task.id}</small></span><Badge value={task.status}/><span className="task-date">{formatTime(task.created_at)}</span></button>)}</div>
-      : tasks.length && hasFilter ? <div className="task-filter-empty"><p>没有匹配的任务</p><button className="secondary-button" onClick={() => {setQuery(''); setStatus('');}}>清除筛选</button></div>
-      : !loading && !error && <Empty title="尚无任务">点击右上角“新任务”，填写目标和验收条件；创建不会立即调用模型。</Empty>}
+      : tasks.length && hasFilter ? <div className="task-filter-empty"><p>No matching tasks</p><button className="secondary-button" onClick={() => {setQuery(''); setStatus('');}}>Clear filters</button></div>
+      : !loading && !error && <Empty title="No tasks yet">Click “New task” at the top right and fill in the goal and acceptance criteria; creating it does not call a model immediately.</Empty>}
   </>;
 }

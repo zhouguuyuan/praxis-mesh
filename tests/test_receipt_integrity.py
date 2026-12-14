@@ -1,4 +1,4 @@
-"""收据完整性与真实平台消费；只启动本次合成 Python 客户端。"""
+"""Receipt integrity through actual Platform and owned synthetic Python clients only."""
 from __future__ import annotations
 
 import json
@@ -48,7 +48,7 @@ def test_receipt_requires_real_exit_evidence_and_no_error_marker(receipt, status
 def test_platform_retains_artifact_but_does_not_promote_incomplete_receipt(tmp_path, receipt, status):
     root = tmp_path / "project"
     root.mkdir()
-    # 这里声明的是合成包装收据；没有执行 SeatMux 或官方 Claude CLI。
+    # Synthetic wrapper receipts; no SeatMux/official Claude CLI executed.
     payload = {**CLAUDE, **receipt, "session_id": "synthetic-session"}
     executable = tmp_path / "synthetic-client"
     executable.write_text(
@@ -63,9 +63,9 @@ def test_platform_retains_artifact_but_does_not_promote_incomplete_receipt(tmp_p
 
     with Platform(tmp_path / "state", runtime_factory=factory) as platform:
         workspace = platform.workspaces.attach(root)
-        task = platform.create_task(workspace.id, "生成本次合成果实", acceptance=("核对实际文件",))
+        task = platform.create_task(workspace.id, "Produce this synthetic artifact", acceptance=("Check actual file",))
         run = platform.run(task.id, "claude-code")
-        assert run.process_exit_code == 0, "保留合成客户端真实零退出码"
+        assert run.process_exit_code == 0, "Preserve synthetic client’s actual zero exit"
         assert (root / "artifact.txt").read_text() == "actual synthetic artifact"
         assert run.status == status
         assert run.result["receipt"] == payload

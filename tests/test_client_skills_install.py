@@ -1,4 +1,4 @@
-"""skills bundle 复用既有所有权、CAS 和回滚，独立于平台 Hook 接入。"""
+"""Skills bundles reuse ownership, CAS and rollback independently of platform Hook integration."""
 import json
 
 import pytest
@@ -22,7 +22,10 @@ def test_skills_only_does_not_modify_settings(tmp_path):
     assert result["status"] == "installed" and not result["hook_registered"]
     assert settings.read_bytes() == before
     guide = settings.parent / "skills/praxismesh-skills/SKILL.md"
-    assert "skills --project ." in guide.read_text() and "{{command}}" not in guide.read_text()
+    text = guide.read_text()
+    assert "skills --project ." in text and "{{command}}" not in text
+    assert "# Skills and hooks" in text
+    assert not any(0x3400 <= ord(char) <= 0x9FFF for char in text)
     assert call(tmp_path, apply=True)["status"] == "unchanged"
     assert call(tmp_path, "uninstall", apply=True)["status"] == "removed"
     assert not guide.exists() and settings.read_bytes() == before

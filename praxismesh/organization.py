@@ -1,4 +1,4 @@
-"""组织核心：事务化任职、角色队列、可恢复执行、离线消息与有来源记忆。"""
+"""Organization core: transactional assignments, role queues, resumable execution, offline messages and sourced memory."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -13,7 +13,7 @@ from .tasks import TaskManager, text, texts
 
 
 class TaskUnavailableError(ValueError):
-    """当前任务不可认领；自动候选选择可继续，显式指定仍须拒绝。"""
+    """Task currently cannot be claimed; automatic candidate selection may continue, but explicit selection must be rejected."""
 
 
 class OrganizationService:
@@ -25,7 +25,7 @@ class OrganizationService:
     def _row(self, table, identity):
         row = self.store.connection.execute(f"SELECT * FROM {table} WHERE id=?", (identity,)).fetchone()
         if row is None:
-            raise ValueError(f"{table} 对象不存在：{identity}")
+            raise ValueError(f"{table} Object does not exist:{identity}")
         return dict(row)
 
     def get(self, identity):
@@ -72,26 +72,26 @@ class OrganizationService:
     def _active_org(self, identity):
         organization = self.get(identity)
         if organization.status != 'active':
-            raise ValueError('组织已归档')
+            raise ValueError('Organization is archived')
         return organization
 
     def _workspace(self, org_id, workspace_id):
         if not self.store.connection.execute('SELECT 1 FROM organization_workspaces WHERE organization_id=? AND workspace_id=?', (org_id, workspace_id)).fetchone():
-            raise ValueError('工作空间未关联此组织')
+            raise ValueError('Workspace is not linked to this organization')
         row = self.store.connection.execute('SELECT status FROM workspaces WHERE id=?', (workspace_id,)).fetchone()
         if row is None or row[0] == 'recycled':
-            raise ValueError('工作空间不存在或已回收')
+            raise ValueError('Workspace does not exist or has been reclaimed')
 
     @staticmethod
     def _ttl(ttl):
         if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not math.isfinite(ttl) or not 0 < ttl <= 86400:
-            raise ValueError('Lease TTL 必须为 0 到 86400 之间的有限秒数')
+            raise ValueError('Lease TTL must be finite seconds between 0 and 86400')
         return ttl
 
     def create(self, name, kind='persistent', workspace_id=None):
-        name = text(name, '组织名称')
+        name = text(name, 'Organization name')
         if kind not in {'temporary', 'persistent'}:
-            raise ValueError('组织类型须为 temporary 或 persistent')
+            raise ValueError('Organization kind must be temporary or persistent')
         identity = new_id('org')
         with self.store.transaction() as db:
             db.execute('INSERT INTO organizations VALUES(?,?,?,\'active\',?)', (identity, name, kind, self.clock()))
@@ -103,7 +103,7 @@ class OrganizationService:
     def _link(self, db, org_id, workspace_id):
         row = db.execute('SELECT status FROM workspaces WHERE id=?', (workspace_id,)).fetchone()
         if row is None or row[0] == 'recycled':
-            raise ValueError('工作空间不存在或已回收')
+            raise ValueError('Workspace does not exist or has been reclaimed')
         db.execute('INSERT OR IGNORE INTO organization_workspaces VALUES(?,?)', (org_id, workspace_id))
 
     def link_workspace(self, org_id, workspace_id):
@@ -121,9 +121,9 @@ class OrganizationService:
         return [self.get(row[0]) for row in self.store.connection.execute(query, params)]
 
     def create_role(self, org_id, name, purpose='', requirements=(), capacity=1):
-        name, requirements = text(name, '角色名称'), texts(requirements, '能力需求')
+        name, requirements = text(name, 'Role name'), texts(requirements, 'Capability requirements')
         if type(capacity) is not int or capacity < 1:
-            raise ValueError('capacity 必须为正整数，默认单席位')
+            raise ValueError('capacity must be a positive integer, defaulting to one seat')
         identity = new_id('role')
         with self.store.transaction() as db:
             self._active_org(org_id)
@@ -172,7 +172,7 @@ class OrganizationService:
         appointment = self.get_appointment(identity)
         agent, role = self.get_agent(appointment.agent_id), self.get_role(appointment.role_id)
         if type(token) is not int or appointment.token != token or appointment.status != 'active' or appointment.expires_at <= self.clock() or agent.lifecycle != 'alive' or role.status != 'active':
-            raise PermissionError('任职已失效或 fencing token 过期，拒绝旧会话提交')
+            raise PermissionError('Assignment invalid or fencing token expired; stale session submission rejected')
         self._active_org(role.organization_id)
         return appointment
 
@@ -180,24 +180,24 @@ class OrganizationService:
         execution = self.get_execution(execution_id)
         appointment = self._appointment(execution.appointment_id, token)
         if execution.status != 'running' or execution.token != token or execution.agent_id != appointment.agent_id:
-            raise PermissionError('执行不再有效，拒绝旧执行提交')
+            raise PermissionError('Execution no longer valid; stale execution submission rejected')
         return execution
 
     def _acquire(self, db, agent_id, role_id, ttl):
-        # reap 的外部清理可能耗时；席位有效性须在认领写事务内再次确认。
+        # External reap cleanup may take time; recheck seat validity inside the claim write transaction.
         self._expire(db, self.clock())
         agent, role = self.get_agent(agent_id), self.get_role(role_id)
         self._active_org(role.organization_id)
         if agent.organization_id != role.organization_id or agent.lifecycle != 'alive' or role.status != 'active':
-            raise ValueError('Agent/Role 必须同组织且存活/有效')
+            raise ValueError('Agent/Role must belong to the same organization and be alive/active')
         if not set(role.requirements) <= set(agent.capabilities):
-            raise ValueError('Agent 能力不满足角色需求；应显式升级或替换模型')
+            raise ValueError('Agent capabilities do not meet role requirements; explicitly upgrade or replace the model')
         if db.execute("SELECT 1 FROM appointments WHERE agent_id=? AND status IN ('active','switching')", (agent_id,)).fetchone():
-            raise ValueError('Agent 已任职，不能同时持有两个有效 Appointment')
+            raise ValueError('Agent already assigned; two active Appointments cannot be held simultaneously')
         if db.execute("SELECT count(*) FROM appointments WHERE role_id=? AND status IN ('active','switching')", (role_id,)).fetchone()[0] >= role.capacity:
-            raise ValueError('Role 的有效席位已占用')
+            raise ValueError('Role active seats are occupied')
         if db.execute("SELECT 1 FROM executions WHERE agent_id=? AND cleanup='unknown'", (agent_id,)).fetchone():
-            raise ValueError('旧执行资源尚未确认清理，不得启动新职责')
+            raise ValueError('Old execution resources are not confirmed cleaned; a new responsibility cannot start')
         token, identity = role.generation + 1, new_id('appointment')
         db.execute('UPDATE roles SET generation=? WHERE id=?', (token, role_id))
         db.execute('INSERT INTO appointments VALUES(?,?,?,?,?,\'active\')', (identity, agent_id, role_id, token, self.clock() + ttl))
@@ -206,7 +206,7 @@ class OrganizationService:
 
     def acquire(self, agent_id, role_id, ttl=60):
         ttl = self._ttl(ttl)
-        # 失效回收独立提交；后续竞争失败不能复活旧任职。
+        # Commit expiration recovery independently; later contention cannot resurrect an old assignment.
         self.reap()
         with self.store.transaction() as db:
             identity = self._acquire(db, agent_id, role_id, ttl)
@@ -224,7 +224,7 @@ class OrganizationService:
         with self.store.transaction() as db:
             agent = self.get_agent(agent_id)
             if agent.lifecycle != 'alive':
-                raise PermissionError('失联 Agent 必须显式恢复，不能以旧心跳复活')
+                raise PermissionError('Lost Agent requires explicit recovery; an old heartbeat cannot revive it')
             db.execute('UPDATE agents SET heartbeat_at=? WHERE id=?', (self.clock(), agent_id))
         return self.get_agent(agent_id)
 
@@ -241,7 +241,7 @@ class OrganizationService:
             except Exception as exc:
                 result, error = False, {'type': type(exc).__name__, 'message': str(exc)}
             with self.store.transaction() as db:
-                # 探测在事务外执行；迟到的失败不能撤销另一宿主已提交的清理事实。
+                # Probe outside the transaction; late failure cannot revoke cleanup facts already committed by another host.
                 db.execute("UPDATE executions SET cleanup=? WHERE id=? AND cleanup IN ('active','unknown')", ('confirmed' if result is True else 'unknown', execution.id))
                 if error is not None:
                     Store.emit(db, 'execution.cleanup_failed', task_id=execution.task_id, run_id=execution.run_id, payload={'execution_id': execution.id, 'error': error})
@@ -285,7 +285,7 @@ class OrganizationService:
             agent, target = self.get_agent(agent_id), self.get_role(role_id)
             self._active_org(target.organization_id)
             if agent.lifecycle != 'alive' or agent.organization_id != target.organization_id or target.status != 'active' or not set(target.requirements) <= set(agent.capabilities):
-                raise ValueError('目标角色无效或能力不匹配')
+                raise ValueError('Target role invalid or capabilities do not match')
             current = db.execute("SELECT id,role_id,status FROM appointments WHERE agent_id=? AND status IN ('active','switching')", (agent_id,)).fetchone()
             if current and current['role_id'] == role_id:
                 if current['status'] == 'active':
@@ -293,7 +293,7 @@ class OrganizationService:
                 identity = current['id']
             else:
                 if db.execute("SELECT count(*) FROM appointments WHERE role_id=? AND status IN ('active','switching')", (role_id,)).fetchone()[0] >= target.capacity:
-                    raise ValueError('目标角色席位已满，原任职保持不变')
+                    raise ValueError('Target role seats full; original assignment remains unchanged')
                 ongoing = db.execute("SELECT 1 FROM executions e WHERE e.agent_id=? AND (e.cleanup IN ('active','unknown') OR EXISTS (SELECT 1 FROM internal_executors i WHERE i.execution_id=e.id AND i.status='active'))", (agent_id,)).fetchone()
                 if not ongoing:
                     if current:
@@ -302,7 +302,7 @@ class OrganizationService:
                     return self.get_appointment(identity)
                 if current:
                     self._invalidate(db, current['id'], 'released')
-                # 同一事务 fence 旧职责并预留目标席位；外部清理期间不能被另一 Agent 抢走。
+                # Fence the old responsibility and reserve the target seat atomically; another Agent cannot claim it during external cleanup.
                 identity, token = new_id('appointment'), target.generation + 1
                 db.execute('UPDATE roles SET generation=? WHERE id=?', (token, role_id))
                 db.execute("INSERT INTO appointments VALUES(?,?,?,?,?,'switching')", (identity, agent_id, role_id, token, self.clock() + ttl))
@@ -312,9 +312,9 @@ class OrganizationService:
             pending = self.get_appointment(identity)
             agent, target = self.get_agent(agent_id), self.get_role(role_id)
             if pending.status != 'switching' or pending.expires_at <= self.clock() or agent.lifecycle != 'alive' or target.status != 'active' or not set(target.requirements) <= set(agent.capabilities):
-                raise PermissionError('切换预留已失效，不能授予新任职')
+                raise PermissionError('Switch reservation expired; new assignment cannot be granted')
             if db.execute("SELECT 1 FROM executions WHERE agent_id=? AND cleanup IN ('active','unknown')", (agent_id,)).fetchone():
-                return pending  # 显式未知状态；核实清理后可再次 switch，不能伪称已任职。
+                return pending  # Explicit unknown state; switch may be retried after verifying cleanup, without claiming an assignment exists.
             db.execute("UPDATE appointments SET status='active' WHERE id=?", (identity,))
             Store.emit(db, 'appointment.acquired', workspace_id=agent.workspace_id, payload={'appointment_id': identity, 'agent_id': agent_id, 'role_id': role_id, 'token': pending.token})
         return self.get_appointment(identity)
@@ -335,9 +335,9 @@ class OrganizationService:
             self._active_org(agent.organization_id)
             self._workspace(agent.organization_id, agent.workspace_id)
             if agent.lifecycle == 'alive':
-                raise ValueError('Agent 仍存活，不得另开旧身份会话')
+                raise ValueError('Agent still alive; cannot open another session with the old identity')
             if db.execute("SELECT 1 FROM executions WHERE agent_id=? AND cleanup='unknown'", (agent_id,)).fetchone():
-                raise ValueError('旧执行资源未知，须先由宿主确认清理')
+                raise ValueError('Old execution resources unknown; host must confirm cleanup first')
             db.execute("UPDATE agents SET lifecycle='alive',work_status='idle',incarnation=incarnation+1,heartbeat_at=? WHERE id=?", (self.clock(), agent_id))
         return self.get_agent(agent_id)
 
@@ -345,10 +345,10 @@ class OrganizationService:
         with self.store.transaction() as db:
             role = self.get_role(role_id)
             if db.execute("SELECT 1 FROM tasks t JOIN role_tasks rt ON rt.task_id=t.id WHERE rt.role_id=? AND t.status NOT IN ('done','succeeded','cancelled')", (role_id,)).fetchone():
-                raise ValueError('角色仍有未交付工作，请先显式迁移或取消再归档')
+                raise ValueError('Role still has undelivered work; explicitly transfer or cancel it before archival')
             if (db.execute("SELECT 1 FROM directive_targets t JOIN directives d ON d.id=t.directive_id WHERE t.role_id=? AND d.status IN ('active','unresolved')", (role_id,)).fetchone()
                     or db.execute("SELECT 1 FROM directives WHERE role_id=? AND intent='directive' AND status IN ('active','unresolved')", (role_id,)).fetchone()):
-                raise ValueError('角色仍有有效指令，请先显式迁移或撤销再归档')
+                raise ValueError('Role still has active directives; explicitly transfer or revoke them before archival')
             active = [row[0] for row in db.execute("SELECT id FROM appointments WHERE role_id=? AND status IN ('active','switching')", (role_id,))]
             for identity in active:
                 self._invalidate(db, identity, 'revoked')
@@ -357,20 +357,20 @@ class OrganizationService:
         return self.get_role(role.id)
 
     def create_workspace_task(self, workspace_id, goal, context='', constraints=(), acceptance=(), *, role_id=None, slice_id=None):
-        """普通用户入口也进入组织队列；默认职责是真实持久 Generalist，不是治理中介。"""
+        """Ordinary user entry also uses the organization queue; the default responsibility is a real persisted Generalist, not a governance intermediary."""
         goal, constraints, acceptance = text(goal, 'goal'), texts(constraints, 'constraints'), texts(acceptance, 'acceptance', required=True)
         if not isinstance(context, str):
-            raise ValueError('context 必须为文本')
+            raise ValueError('context must be text')
         if slice_id is not None:
             slice_id = text(slice_id, 'slice_id')
         with self.store.transaction() as db:
             workspace = db.execute('SELECT * FROM workspaces WHERE id=?', (workspace_id,)).fetchone()
             if workspace is None or workspace['status'] == 'recycled':
-                raise ValueError('工作空间不存在或已回收')
+                raise ValueError('Workspace does not exist or has been reclaimed')
             if role_id is None:
                 organizations = db.execute("SELECT o.id FROM organizations o JOIN organization_workspaces w ON w.organization_id=o.id WHERE w.workspace_id=? AND o.status='active'", (workspace_id,)).fetchall()
                 if len(organizations) > 1:
-                    raise ValueError('工作空间关联多个组织，请明确选择目标 Role')
+                    raise ValueError('Workspace is linked to multiple organizations; explicitly select a target Role')
                 if organizations:
                     org_id = organizations[0][0]
                 else:
@@ -381,12 +381,12 @@ class OrganizationService:
                     Store.emit(db, 'organization.created', workspace_id=workspace_id, payload={'organization_id': org_id, 'producer': 'workspace_task'})
                 role = db.execute("SELECT id,status FROM roles WHERE organization_id=? AND name='Generalist'", (org_id,)).fetchone()
                 if role is not None and role['status'] != 'active':
-                    raise ValueError('默认 Generalist 已归档，请明确目标 Role，不复活旧职责')
+                    raise ValueError('Default Generalist is archived; explicitly select a target Role without reviving old responsibilities')
                 if role:
                     role_id = role['id']
                 else:
                     role_id = new_id('role')
-                    db.execute("INSERT INTO roles VALUES(?,?,? ,?,'[]',1,'active',0)", (role_id, org_id, 'Generalist', '处理尚未明确领域的已授权工作；不接管其他角色的职责'))
+                    db.execute("INSERT INTO roles VALUES(?,?,? ,?,'[]',1,'active',0)", (role_id, org_id, 'Generalist', 'Handle authorized work whose domain is not yet specified, without taking over other roles'))
                     Store.emit(db, 'role.created', workspace_id=workspace_id, payload={'role_id': role_id, 'organization_id': org_id, 'producer': 'workspace_task'})
             task = self._create_task(db, role_id, workspace_id, goal, acceptance, context, constraints, 0, True, ())
             if slice_id is not None:
@@ -395,23 +395,23 @@ class OrganizationService:
             return self.tasks.get(task.id)
 
     def accept_task(self, task_id, evidence):
-        """人类宿主验收入口；不冒充失效 Agent 的带 token 提交。"""
+        """Human host acceptance entry point; never impersonate token-bearing submission by an invalid Agent."""
         with self.store.transaction() as db:
             task = self.tasks.get(task_id)
             if task.owner_role_id is None or task.status in {'done','succeeded','cancelled'}:
-                raise ValueError('任务不属于组织或已终结')
+                raise ValueError('Task does not belong to the organization or is terminal')
             if not isinstance(evidence, dict) or set(evidence) != set(task.acceptance) or any(not isinstance(v, str) or not v.strip() for v in evidence.values()):
-                raise ValueError('人类验收证据必须恰好覆盖全部验收条件')
+                raise ValueError('Human acceptance evidence must cover all criteria exactly')
             if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
-                raise ValueError('原生运行仍活跃，不能提前验收')
+                raise ValueError('Native run still active; early acceptance is not allowed')
             execution_row = db.execute('SELECT e.id,r.status FROM executions e LEFT JOIN runs r ON r.id=e.run_id WHERE e.task_id=? ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1', (task_id,)).fetchone()
             if execution_row is None or execution_row['status'] != 'succeeded':
-                raise ValueError('仅有可信原生成功收据的任务可在此验收；人工执行用带 token 的 finish')
+                raise ValueError('Only tasks with trusted native success receipts can be accepted here; manual execution uses token-bearing finish')
             execution = self.get_execution(execution_row['id'])
             if execution.cleanup != 'confirmed' or db.execute("SELECT 1 FROM internal_executors WHERE execution_id=? AND status='active'", (execution.id,)).fetchone():
-                raise ValueError('实际执行资源尚未确认清理')
+                raise ValueError('Actual execution resources are not confirmed cleaned')
             if db.execute("SELECT 1 FROM execution_effects WHERE task_id=? AND status='unknown'", (task_id,)).fetchone():
-                raise ValueError('不可逆外部操作状态未知，先核实再验收')
+                raise ValueError('Irreversible external action state unknown; verify before acceptance')
             db.execute("UPDATE tasks SET status='done',updated_at=? WHERE id=?", (self.clock(), task_id))
             db.execute("UPDATE executions SET status='done',updated_at=? WHERE id=?", (self.clock(), execution.id))
             db.execute("UPDATE agents SET work_status='idle' WHERE id=?", (execution.agent_id,))
@@ -419,22 +419,22 @@ class OrganizationService:
         return self.tasks.get(task_id)
 
     def adopt_task(self, task_id, role_id):
-        """显式迁移既有平台任务；不猜测业务角色、不伪造历史执行 Agent。"""
+        """Explicitly migrate existing platform tasks without guessing business roles or fabricating historical execution Agents."""
         with self.store.transaction() as db:
             task, role = self.tasks.get(task_id), self.get_role(role_id)
             self._active_org(role.organization_id)
             self._workspace(role.organization_id, task.workspace_id)
             if role.status != 'active' or task.owner_role_id is not None:
-                raise ValueError('仅能将未归属任务迁入有效角色，既有角色任务使用 reassign_task')
+                raise ValueError('Only unassigned tasks can migrate to active roles; use reassign_task for existing role tasks')
             if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
-                raise ValueError('旧任务仍有活跃或孤儿 Run，须先核实停止并恢复状态')
+                raise ValueError('Old task still has an active or orphan Run; verify it stopped and recover state first')
             if db.execute(
                 'SELECT 1 FROM task_dependencies d LEFT JOIN role_tasks rt ON rt.task_id=d.source_task_id '
                 'LEFT JOIN roles r ON r.id=rt.role_id WHERE d.task_id=? '
                 'AND (r.organization_id IS NULL OR r.organization_id!=?) LIMIT 1',
                 (task_id, role.organization_id),
             ).fetchone():
-                raise ValueError('迁移任务的依赖必须属于同一组织；请先显式迁移未归属依赖')
+                raise ValueError('Migrated task dependencies must belong to the same organization; explicitly migrate unassigned dependencies first')
             status = {'succeeded': 'done', 'awaiting_acceptance': 'interrupted', 'unknown': 'interrupted'}.get(task.status, task.status)
             db.execute('INSERT INTO role_tasks VALUES(?,?,0,1)', (task_id, role_id))
             db.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=?', (status, self.clock(), task_id))
@@ -446,7 +446,7 @@ class OrganizationService:
         goal, acceptance, constraints = text(goal, 'goal'), texts(acceptance, 'acceptance', required=True), texts(constraints, 'constraints')
         dependencies = texts(dependencies, 'dependencies')
         if type(priority) is not int or type(human) is not bool or not isinstance(context, str):
-            raise ValueError('priority/human/context 类型无效')
+            raise ValueError('Invalid priority/human/context types')
         with self.store.transaction() as db:
             return self._create_task(db, role_id, workspace_id, goal, acceptance, context, constraints, priority, human, dependencies)
 
@@ -455,22 +455,22 @@ class OrganizationService:
         self._active_org(role.organization_id)
         self._workspace(role.organization_id, workspace_id)
         if role.status != 'active':
-            raise ValueError('不能向已归档角色添加任务')
+            raise ValueError('Cannot add tasks to archived roles')
         identity, now = new_id('task'), self.clock()
         for dependency in dependencies:
             owner = db.execute('SELECT r.organization_id FROM role_tasks rt JOIN roles r ON r.id=rt.role_id WHERE rt.task_id=?', (dependency,)).fetchone()
             if owner is None or owner[0] != role.organization_id:
-                raise ValueError('任务依赖必须属于同一组织')
+                raise ValueError('Task dependencies must belong to the same organization')
         blocked = any(self.tasks.get(dep).status not in {'done', 'succeeded'} for dep in dependencies)
         db.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?,?)', (identity, workspace_id, new_id('slice'), goal, context, encode(constraints), encode(acceptance), 'pending' if blocked else 'ready', now, now))
         db.execute('INSERT INTO role_tasks VALUES(?,?,?,?)', (identity, role_id, priority, int(human)))
         for dependency in dependencies:
-            db.execute('INSERT INTO task_dependencies VALUES(?,?,?)', (identity, dependency, '显式角色任务依赖'))
+            db.execute('INSERT INTO task_dependencies VALUES(?,?,?)', (identity, dependency, 'Explicit role-task dependency'))
         Store.emit(db, 'task.created', workspace_id=workspace_id, task_id=identity, payload={'role_id': role_id, 'goal': goal})
         return self.tasks.get(identity)
 
     def _refresh(self, db, role_id, *, workspace_id=None):
-        """只刷新本次操作拥有的队列，不顺带推进其他角色或项目。"""
+        """Refresh only the queue owned by this operation, without advancing unrelated roles or projects."""
         query = """UPDATE tasks SET status='ready',updated_at=? WHERE status='pending'
           AND id IN (SELECT task_id FROM role_tasks WHERE role_id=?)
           AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks s ON s.id=d.source_task_id
@@ -484,7 +484,7 @@ class OrganizationService:
     def queue(self, role_id, *, refresh=True):
         from contextlib import nullcontext
         if type(refresh) is not bool:
-            raise ValueError('refresh 必须为明确 bool')
+            raise ValueError('refresh must be an explicit bool')
         self.get_role(role_id)
         with (self.store.transaction() if refresh else nullcontext(self.store.connection)) as db:
             if refresh:
@@ -503,17 +503,17 @@ class OrganizationService:
                 query += ' AND t.id=?'
                 params.append(task_id)
             else:
-                # 默认认领只选择可接管任务；旧任务保留待核实，不阻塞无关工作。
+                # Default claims select only recoverable tasks; old tasks remain for verification without blocking unrelated work.
                 query += " AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id=t.id AND (e.status='running' OR e.cleanup='unknown'))"
             query += ' ORDER BY rt.human DESC,rt.priority DESC,t.created_at,t.id LIMIT 1'
             row = db.execute(query, params).fetchone()
             if row is None:
                 if task_id is not None:
-                    raise TaskUnavailableError('任务不属于本任职、依赖未满足或不可认领')
+                    raise TaskUnavailableError('Task is not owned by this assignment, dependencies are unmet or it cannot be claimed')
                 return None
             task_id = row[0]
             if db.execute("SELECT 1 FROM executions WHERE (task_id=? OR agent_id=?) AND (status='running' OR cleanup='unknown')", (task_id, agent.id)).fetchone():
-                raise TaskUnavailableError('任务/Agent 已有执行或旧资源尚未清理')
+                raise TaskUnavailableError('Task/Agent already has an execution or old resources remain uncleaned')
             previous = db.execute('SELECT checkpoint_json FROM executions WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1', (task_id,)).fetchone()
             prior_runs = [row[0] for row in db.execute('SELECT id FROM runs WHERE task_id=? ORDER BY created_at,id', (task_id,))]
             recovery_data = json.loads(previous[0]) if previous else {}
@@ -529,7 +529,7 @@ class OrganizationService:
 
     def checkpoint(self, execution_id, token, data):
         if not isinstance(data, dict) or len(encode(data)) > 256_000:
-            raise ValueError('检查点须为不超过 256000 字符的 JSON 对象')
+            raise ValueError('Checkpoint must be a JSON object of at most 256000 characters')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
             db.execute('UPDATE executions SET checkpoint_json=?,updated_at=? WHERE id=?', (encode(data), self.clock(), execution_id))
@@ -538,17 +538,17 @@ class OrganizationService:
 
     def finish(self, execution_id, token, status, evidence=None):
         if status not in {'done', 'failed', 'blocked', 'interrupted', 'cancelled'}:
-            raise ValueError('未知执行终态')
+            raise ValueError('Unknown execution terminal state')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
             task = self.tasks.get(execution.task_id)
             if execution.cleanup in {'active', 'unknown'} or db.execute("SELECT 1 FROM internal_executors WHERE execution_id=? AND status='active'", (execution_id,)).fetchone():
-                raise ValueError('须先回收实际 Runtime 与内部执行者')
+                raise ValueError('Reclaim actual Runtime and internal workers first')
             if status == 'done':
                 if not isinstance(evidence, dict) or set(evidence) != set(task.acceptance) or any(not isinstance(v, str) or not v.strip() for v in evidence.values()):
-                    raise ValueError('Done 必须提交恰好覆盖全部验收条件的真实证据')
+                    raise ValueError('Done requires actual evidence covering every acceptance criterion exactly')
                 if db.execute("SELECT 1 FROM execution_effects WHERE task_id=? AND status='unknown'", (task.id,)).fetchone():
-                    raise ValueError('外部不可逆操作状态未知，不能宣告完成')
+                    raise ValueError('Irreversible external action state unknown; completion cannot be declared')
             now = self.clock()
             db.execute('UPDATE executions SET status=?,updated_at=? WHERE id=?', (status, now, execution_id))
             db.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=?', (status, now, task.id))
@@ -558,7 +558,7 @@ class OrganizationService:
 
     def internal(self, execution_id, token, native_id, kind='subagent'):
         if kind not in {'subagent', 'teammate', 'process'}:
-            raise ValueError('内部执行者类型无效')
+            raise ValueError('Invalid internal worker type')
         native_id, identity = text(native_id, 'native_id'), new_id('internal')
         with self.store.transaction() as db:
             self._execution(execution_id, token)
@@ -567,12 +567,12 @@ class OrganizationService:
 
     def finish_internal(self, identity, token, result):
         if not isinstance(result, dict):
-            raise ValueError('内部收据须为对象')
+            raise ValueError('Internal receipt must be an object')
         with self.store.transaction() as db:
             row = self._row('internal_executors', identity)
             self._execution(row['execution_id'], token)
             if row['status'] != 'active':
-                raise ValueError('内部执行者已结束')
+                raise ValueError('Internal worker has ended')
             db.execute("UPDATE internal_executors SET status='done',result_json=? WHERE id=?", (encode(result), identity))
         return {'id': identity, 'status': 'done'}
 
@@ -583,7 +583,7 @@ class OrganizationService:
             row = db.execute('SELECT * FROM execution_effects WHERE task_id=? AND operation_key=?', (execution.task_id, operation_key)).fetchone()
             if row:
                 if row['status'] == 'unknown':
-                    raise ValueError('不可逆外部操作状态未知，必须查询实际状态后 resolve_effect，禁止盲目重放')
+                    raise ValueError('Irreversible external action state unknown; query actual status before resolve_effect, never replay blindly')
                 if row['status'] == 'not_applied':
                     db.execute("UPDATE execution_effects SET status='unknown',execution_id=?,evidence_json='{}' WHERE id=?", (execution_id, row['id']))
                     return self._row('execution_effects', row['id'])
@@ -594,36 +594,36 @@ class OrganizationService:
 
     def resolve_effect(self, execution_id, token, operation_key, status, evidence):
         if status not in {'applied', 'not_applied'} or not isinstance(evidence, dict) or not evidence:
-            raise ValueError('须提供实际状态 applied/not_applied 和查询证据')
+            raise ValueError('Provide actual applied/not_applied state and query evidence')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
             row = db.execute('SELECT id FROM execution_effects WHERE task_id=? AND operation_key=?', (execution.task_id, operation_key)).fetchone()
             if row is None:
-                raise ValueError('外部操作不存在')
+                raise ValueError('External action does not exist')
             db.execute('UPDATE execution_effects SET status=?,evidence_json=? WHERE id=?', (status, encode(evidence), row[0]))
         return self._row('execution_effects', row[0])
 
     def write_resource(self, execution_id, token, resource, content, expected_version=0):
         resource = text(resource, 'resource')
         if not isinstance(content, str) or type(expected_version) is not int or expected_version < 0:
-            raise ValueError('资源内容/版本无效')
+            raise ValueError('Invalid resource content/version')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
             task = self.tasks.get(execution.task_id)
             row = db.execute('SELECT version FROM resource_writes WHERE workspace_id=? AND resource=?', (task.workspace_id, resource)).fetchone()
             version = row[0] if row else 0
             if version != expected_version:
-                raise ValueError(f'资源写入冲突：当前版本 {version}，请读取后合并')
+                raise ValueError(f'Resource write conflict: current version {version}; read and merge first')
             db.execute('INSERT INTO resource_writes VALUES(?,?,?,?,?) ON CONFLICT(workspace_id,resource) DO UPDATE SET version=excluded.version,content=excluded.content,execution_id=excluded.execution_id', (task.workspace_id, resource, version + 1, content, execution_id))
         return {'resource': resource, 'version': version + 1, 'content': content}
 
     def _message_row(self, identity):
         row = self._row('organization_messages', identity)
-        # 旧数据可能只保存 task_id；按持久任务派生边界，不把缺失片误当公共消息。
+        # Old data may store only task_id; derive boundaries from the persisted task instead of treating a missing slice as public.
         if row['task_id'] is not None and row['slice_id'] is None:
             row['slice_id'] = self.tasks.get(row['task_id']).slice_id
-        # 来源属于发送时的执行，不随 Agent 切换或任务转移而改变。
-        # 复用已提交事件与历史任职；普通 sender 标签不能证明组织身份。
+        # Source belongs to the execution at send time, independent of later Agent switches or task transfers.
+        # Reuse committed events and historical assignments; an ordinary sender label does not prove organization identity.
         fields = ('sender_agent_id', 'sender_role_id', 'sender_execution_id', 'sender_appointment_id')
         row.update(dict.fromkeys(fields))
         sources = self.store.connection.execute(
@@ -649,31 +649,31 @@ class OrganizationService:
 
     def send(self, org_id, role_id, content, sender='human', kind='inform', mode='collaboration', task_id=None, slice_id=None, reply_to=None):
         if kind not in {'inform', 'request', 'reply', 'propose', 'decide'} or mode not in {'collaboration', 'service', 'assistance'}:
-            raise ValueError('消息类型/协作模式无效')
+            raise ValueError('Invalid message type/collaboration mode')
         content, sender, identity = text(content, 'content'), text(sender, 'sender'), new_id('message')
         with self.store.transaction() as db:
             self._active_org(org_id)
             if role_id is not None and self.get_role(role_id).organization_id != org_id:
-                raise ValueError('目标角色不属于组织')
+                raise ValueError('Target role does not belong to the organization')
             if task_id is not None:
                 owner = db.execute('SELECT role_id FROM role_tasks WHERE task_id=?', (task_id,)).fetchone()
                 if owner is None or owner[0] != role_id:
-                    raise ValueError('消息任务不属于目标角色')
+                    raise ValueError('Message task does not belong to the target role')
                 task = self.tasks.get(task_id)
                 if slice_id is not None and task.slice_id != slice_id:
-                    raise PermissionError('Task Slice 不匹配')
+                    raise PermissionError('Task Slice mismatch')
                 slice_id = task.slice_id
             if reply_to is not None:
                 parent = self._message_row(reply_to)
                 if parent['organization_id'] != org_id or parent['slice_id'] != slice_id:
-                    raise PermissionError('回复不能泄露其他组织/任务片的消息')
+                    raise PermissionError('Replies must not leak messages from other organizations/task slices')
             db.execute('INSERT INTO organization_messages VALUES(?,?,?,?,?,?,?,?,?,?,\'unread\',?)', (identity, org_id, role_id, task_id, sender, kind, mode, content, slice_id, reply_to, self.clock()))
             if reply_to is not None and kind == 'reply':
                 db.execute("UPDATE organization_messages SET status='handled' WHERE id=?", (reply_to,))
         return Message(**self._message_row(identity))
 
     def reply(self, execution_id, token, message_id, content):
-        """由当前执行回复其职责/任务片内消息，身份来自有效任职而非调用参数。"""
+        """Reply within the current responsibility/task slice, deriving identity from a valid assignment rather than caller parameters."""
         text(content, 'content')
         identity = new_id('message')
         with self.store.transaction() as db:
@@ -686,7 +686,7 @@ class OrganizationService:
                     or parent['role_id'] != role.id
                     or parent['task_id'] not in (None, task.id)
                     or parent['slice_id'] != task.slice_id):
-                raise PermissionError('回复必须来自消息所属职责、任务和 Task Slice 的有效执行')
+                raise PermissionError('Reply requires a valid execution for the message responsibility, task and Task Slice')
             db.execute('INSERT INTO organization_messages VALUES(?,?,?,?,?,?,?,?,?,?,\'unread\',?)',
                        (identity, role.organization_id, role.id, task.id, execution.agent_id,
                         'reply', parent['mode'], content, parent['slice_id'], message_id, self.clock()))
@@ -724,35 +724,35 @@ class OrganizationService:
             row = self.store.connection.execute('SELECT r.organization_id FROM role_tasks rt JOIN roles r ON rt.role_id=r.id WHERE rt.task_id=?', (owner_id,)).fetchone()
             valid = row is not None and row[0] == org_id
         if not valid:
-            raise ValueError('记忆层级/所有者不属于组织')
+            raise ValueError('Memory tier/owner does not belong to the organization')
 
     def remember(self, org_id, scope, owner_id, content, source, kind='knowledge', supersedes=None):
         content, source = text(content, 'content'), text(source, 'source')
         if kind not in {'knowledge', 'instruction', 'constraint'}:
-            raise ValueError('记忆类型无效')
+            raise ValueError('Invalid memory kind')
         with self.store.transaction() as db:
             return self._remember(db, org_id, scope, owner_id, content, source, kind, supersedes)
 
     def _remember(self, db, org_id, scope, owner_id, content, source, kind, supersedes):
-        """调用方持有写事务，复用同一 Memory 归属与有效版本契约。"""
+        """Caller owns the write transaction; reuse the same Memory ownership and valid-version contract."""
         identity = new_id('memory')
         self._memory_owner(org_id, scope, owner_id)
         if supersedes:
             previous = self._row('organization_memories', supersedes)
             if (previous['organization_id'], previous['scope'], previous['owner_id']) != (org_id, scope, owner_id):
-                raise ValueError('只能在同一记忆归属内更新')
+                raise ValueError('Updates must remain within the same memory ownership')
             if previous['valid'] != 1:
-                raise ValueError('被更新的记忆已失效或已被替代；请读取当前有效版本后再更新')
+                raise ValueError('Memory being updated is invalid or superseded; read its current valid version before updating')
             db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (supersedes,))
         db.execute('INSERT INTO organization_memories VALUES(?,?,?,?,?,?,?,?,?,?)', (identity, org_id, scope, owner_id, content, source, kind, 1, supersedes, self.clock()))
         db.execute('INSERT INTO organization_memory_fts VALUES(?,?)', (identity, content))
         return Memory(**self._row('organization_memories', identity))
 
     def learn(self, execution_id, token, content, *, supersedes=None):
-        """当前任职显式保存可共享经验；不把模型产出变为指令或覆盖人工知识。"""
+        """Current assignment explicitly saves shareable experience without turning model output into directives or overwriting human knowledge."""
         content = text(content, 'content')
         if len(content) > 64000:
-            raise ValueError('角色经验最多64000字符')
+            raise ValueError('Role experience is limited to 64000 characters')
         if supersedes is not None:
             supersedes = text(supersedes, 'supersedes')
         with self.store.transaction() as db:
@@ -760,7 +760,7 @@ class OrganizationService:
             appointment = self.get_appointment(execution.appointment_id)
             task = self.tasks.get(execution.task_id)
             if task.owner_role_id != appointment.role_id:
-                raise PermissionError('任务已不属于当前职责，不能更新其角色知识')
+                raise PermissionError('Task no longer belongs to the current responsibility; its role knowledge cannot be updated')
             role = self.get_role(appointment.role_id)
             source = 'execution:' + execution.id
             previous = db.execute(
@@ -780,7 +780,7 @@ class OrganizationService:
                     "AND ?='execution:'||json_extract(payload_json,'$.execution_id') LIMIT 1",
                     (supersedes, previous['source'])).fetchone()
                 if previous['kind'] != 'knowledge' or origin is None:
-                    raise ValueError('只能更新由 Execution 产生的普通知识，不能替代人工、文件知识或有效指令')
+                    raise ValueError('Only ordinary knowledge created by Execution can be updated; human/file knowledge and active directives cannot be replaced')
             memory = self._remember(db, role.organization_id, 'role', role.id, content, source, 'knowledge', supersedes)
             Store.emit(db, 'role.knowledge_learned', workspace_id=task.workspace_id, task_id=task.id,
                        run_id=execution.run_id, payload={'memory_id': memory.id, 'organization_id': role.organization_id,
@@ -817,7 +817,7 @@ class OrganizationService:
             task = self.tasks.get(execution.task_id)
             instructions = []
             for scope, owner in [('organization', role.organization_id), ('workspace', task.workspace_id), ('role', role.id), ('task', task.id), ('agent', agent.id)]:
-                # 强制约束不经过检索排名或 LIMIT 截断。
+                # Mandatory constraints bypass retrieval ranking and LIMIT truncation.
                 rows = self.store.connection.execute("SELECT * FROM organization_memories WHERE organization_id=? AND scope=? AND owner_id=? AND valid=1 AND kind IN ('instruction','constraint') ORDER BY created_at,id", (role.organization_id, scope, owner))
                 instructions.extend(dict(row) for row in rows)
             directives = []
@@ -847,15 +847,15 @@ class OrganizationService:
         if intent is not None:
             intent = intent.lower()
             if intent not in {'question', 'task', 'directive', 'discussion'}:
-                raise ValueError('意图必须为 Question/Task/Directive/Discussion')
+                raise ValueError('Intent must be Question/Task/Directive/Discussion')
         original_request = {'intent': intent, 'role_id': role_id, 'workspace_id': workspace_id, 'received_by': received_by}
         with self.store.transaction() as db:
             self._active_org(org_id)
             if received_by is not None:
                 agent = self.get_agent(received_by)
                 if agent.organization_id != org_id:
-                    raise ValueError('接收 Agent 不属于此组织')
-                # 接收者提供入口，不替代人类明确选择的职责或长期指令范围。
+                    raise ValueError('Receiving Agent does not belong to this organization')
+                # The recipient supplies an entry point, not a replacement for explicit human responsibility or ongoing directive scope.
                 if workspace_id is None and intent == 'task':
                     workspace_id = agent.workspace_id
             previous = db.execute('SELECT * FROM directives WHERE organization_id=? AND source=? AND request_id=?', (org_id, source, request_id)).fetchone()
@@ -868,19 +868,19 @@ class OrganizationService:
                     conflict = ((role_id is not None and previous['role_id'] != role_id) or
                                 (intent is not None and previous['intent'] != intent) or previous['received_by'] != received_by)
                 if previous['content'] != content or conflict:
-                    raise ValueError('相同来源/指令 ID 的内容冲突，不得覆盖原始指令')
+                    raise ValueError('Conflicting content for the same source/directive ID; original directive cannot be overwritten')
                 return dict(previous)
             if workspace_id is not None:
                 self._workspace(org_id, workspace_id)
             if role_id is not None and self.get_role(role_id).organization_id != org_id:
-                raise ValueError('目标角色不属于此组织')
+                raise ValueError('Target role does not belong to this organization')
             identity, task_id = new_id('directive'), None
             resolved = intent is not None and (role_id is not None or intent in {'directive', 'discussion'})
             if intent == 'task' and resolved:
                 if workspace_id is None:
                     resolved = False
                 else:
-                    task_id = self._create_task(db, role_id, workspace_id, content, ('人类确认目标已交付',), '', (), 0, True, ()).id
+                    task_id = self._create_task(db, role_id, workspace_id, content, ('Human confirms goal delivered',), '', (), 0, True, ()).id
             status = 'active' if resolved else 'unresolved'
             db.execute('INSERT INTO directives(id,organization_id,request_id,source,content,intent,role_id,task_id,status,supersedes,created_at,received_by,workspace_id) VALUES(?,?,?,?,?,?,?,?,?,NULL,?,?,?)', (identity, org_id, request_id, source, content, intent or 'unresolved', role_id, task_id, status, self.clock(), received_by, workspace_id))
             if resolved:
@@ -898,7 +898,7 @@ class OrganizationService:
 
     def _resolve_directive_targets(self, db, record, intent, targets, role_id, workspace_id, task_id, notify):
         if intent != 'directive' or role_id is not None or task_id is not None:
-            raise ValueError('明确多职责指令不能与单角色、单任务或其他意图混用')
+            raise ValueError('Explicit multi-role directives cannot mix with a single role, single task or other intent')
         requested = normalize_directive_targets(targets)
         org_id, identity = record['organization_id'], record['id']
         if workspace_id is not None:
@@ -906,18 +906,18 @@ class OrganizationService:
         for target in requested:
             role = self.get_role(target['role_id'])
             if role.organization_id != org_id or role.status != 'active':
-                raise ValueError('指令目标必须是同组织的有效职责')
+                raise ValueError('Directive targets must be active responsibilities in the same organization')
             if target['task_id'] is not None:
                 task = self.tasks.get(target['task_id'])
                 if task.owner_role_id != role.id or (workspace_id is not None and task.workspace_id != workspace_id):
-                    raise ValueError('指令目标任务与职责/工作空间不匹配')
+                    raise ValueError('Directive target task does not match responsibility/workspace')
         expected = [{**target, 'workspace_id': workspace_id} for target in requested]
         if record['status'] != 'unresolved':
             actual = [{key: item[key] for key in ('role_id', 'task_id', 'content', 'workspace_id')}
                       for item in record['targets']]
             if record['status'] == 'active' and record['intent'] == intent and actual == expected:
                 return record
-            raise ValueError('已处理的指令不能更换多职责范围或隐式变为全局')
+            raise ValueError('Processed directives cannot change multi-role scope or implicitly become global')
         target_ids = []
         for position, target in enumerate(expected):
             target_id = new_id('directive_target')
@@ -941,20 +941,20 @@ class OrganizationService:
     def resolve_intake(self, identity, intent, role_id=None, workspace_id=None, task_id=None, notify=True,
                        parent_appointment_id=None, parent_token=None, targets=None):
         if intent not in {'question', 'task', 'directive', 'discussion'}:
-            raise ValueError('意图类型无效')
+            raise ValueError('Invalid intent type')
         with self.store.transaction() as db:
             record = self.get_directive(identity)
             self._active_org(record['organization_id'])
             if (parent_appointment_id is None) != (parent_token is None):
-                raise ValueError('父任职与 token 必须成对提供')
+                raise ValueError('Parent assignment and token must be supplied together')
             if parent_appointment_id is not None:
                 parent = self._appointment(parent_appointment_id, parent_token)
                 if self.get_role(parent.role_id).organization_id != record['organization_id']:
-                    raise PermissionError('父任职不属于输入组织')
+                    raise PermissionError('Parent assignment does not belong to the input organization')
             if workspace_id is None:
                 workspace_id = record['workspace_id']
             elif record['workspace_id'] not in (None, workspace_id):
-                raise ValueError('不能覆盖输入已有的工作空间范围')
+                raise ValueError('Cannot overwrite the existing workspace scope of an input')
             if workspace_id is not None:
                 self._workspace(record['organization_id'], workspace_id)
             if targets is not None or record['targets']:
@@ -964,29 +964,29 @@ class OrganizationService:
                 role_id = owner[0] if owner else None
             if role_id is None:
                 if intent not in {'directive', 'discussion'}:
-                    raise ValueError('归属未明确，保留 unresolved 原文')
+                    raise ValueError('Ownership unspecified; retain original unresolved text')
             else:
                 role = self.get_role(role_id)
                 if role.organization_id != record['organization_id'] or role.status != 'active':
-                    raise ValueError('目标角色无效')
+                    raise ValueError('Invalid target role')
             if record['status'] != 'unresolved':
                 if (record['status'] == 'active' and (record['intent'], record['role_id']) == (intent, role_id)
                         and (task_id is None or task_id == record['task_id'])
                         and workspace_id == record['workspace_id']):
                     return record
-                raise ValueError('已处理/撤销指令不能重新解析、改变范围或覆盖')
+                raise ValueError('Processed/revoked directives cannot be reparsed, rescoped or overwritten')
             if task_id is not None:
                 owner = db.execute('SELECT role_id FROM role_tasks WHERE task_id=?', (task_id,)).fetchone()
                 if owner is None or owner[0] != role_id:
-                    raise ValueError('Task 不属于目标角色')
+                    raise ValueError('Task does not belong to target role')
                 task = self.tasks.get(task_id)
                 if workspace_id is not None and workspace_id != task.workspace_id:
-                    raise ValueError('Task 不属于目标 Workspace')
+                    raise ValueError('Task does not belong to target Workspace')
                 workspace_id = task.workspace_id
             elif intent == 'task':
                 if workspace_id is None:
-                    raise ValueError('正式任务须明确工作空间')
-                task_id = self._create_task(db, role_id, workspace_id, record['content'], ('人类确认目标已交付',), '', (), 0, True, ()).id
+                    raise ValueError('Formal tasks require an explicit workspace')
+                task_id = self._create_task(db, role_id, workspace_id, record['content'], ('Human confirms goal delivered',), '', (), 0, True, ()).id
             db.execute("UPDATE directives SET intent=?,role_id=?,task_id=?,workspace_id=?,status='active' WHERE id=?", (intent, role_id, task_id, workspace_id, identity))
             if notify:
                 self._intake_message(db, identity, record['organization_id'], role_id, task_id, record['source'], record['content'], intent)
@@ -1000,11 +1000,11 @@ class OrganizationService:
             if replacement_id is not None:
                 replacement = self._row('directives', replacement_id)
                 if replacement['organization_id'] != previous['organization_id'] or replacement_id == identity:
-                    raise ValueError('替代指令必须属于同组织且不同于旧指令')
+                    raise ValueError('Replacement directive must be different from the old directive and in the same organization')
                 if replacement['intent'] != 'directive' or replacement['status'] != 'active':
-                    raise ValueError('替代记录必须是当前有效的正式指令')
+                    raise ValueError('Replacement record must be a currently active formal directive')
                 if replacement['supersedes'] not in (None, identity):
-                    raise ValueError('替代指令已有其他前序记录，不能覆盖历史关系')
+                    raise ValueError('Replacement directive already has another predecessor; historical relationships cannot be overwritten')
                 if previous['status'] == 'revoked' and replacement['supersedes'] == identity:
                     return previous
                 db.execute('UPDATE directives SET supersedes=? WHERE id=?', (identity, replacement_id))
@@ -1028,23 +1028,23 @@ class OrganizationService:
         with self.store.transaction() as db:
             agent = self.get_agent(agent_id)
             if db.execute("SELECT 1 FROM executions WHERE agent_id=? AND (status='running' OR cleanup IN ('active','unknown'))", (agent_id,)).fetchone():
-                raise ValueError('先停止当前执行并清理资源再替换模型')
+                raise ValueError('Stop current execution and clean resources before replacing the model')
             selected = agent.capabilities if capabilities is None else texts(capabilities, 'capabilities')
             appointment = db.execute("SELECT role_id FROM appointments WHERE agent_id=? AND status IN ('active','switching') AND expires_at>?", (agent_id, self.clock())).fetchone()
             if appointment and not set(self.get_role(appointment[0]).requirements) <= set(selected):
-                raise ValueError('替换后的能力不满足当前角色')
+                raise ValueError('Replacement capabilities do not meet the current role requirements')
             db.execute('UPDATE agents SET model=?,runtime=?,capabilities_json=? WHERE id=?', (model, text(runtime, 'runtime') if runtime else agent.runtime, encode(selected), agent_id))
             Store.emit(db, 'agent.model_replaced', workspace_id=agent.workspace_id, payload={'agent_id': agent_id, 'requested_model': model, 'served_model': None})
         return self.get_agent(agent_id)
 
-    def cancel_task(self, task_id, *, reason='人类取消'):
-        reason = text(reason, '取消原因')
+    def cancel_task(self, task_id, *, reason='Human cancellation'):
+        reason = text(reason, 'Cancellation reason')
         with self.store.transaction() as db:
             task = self.tasks.get(task_id)
             if task.owner_role_id is None or task.status in {'done','succeeded','cancelled'}:
-                raise ValueError('非角色任务或任务已终结')
+                raise ValueError('Not a role task or task is terminal')
             executions = db.execute("SELECT id,agent_id FROM executions WHERE task_id=? AND status='running'", (task_id,)).fetchall()
-            # 内部执行者可先于 Runtime 登记；取消不代表这些资源已经退出。
+            # Internal workers may register before Runtime; cancellation does not establish their resources have exited.
             db.execute("UPDATE executions SET cleanup='unknown' WHERE task_id=? AND status='running' AND EXISTS (SELECT 1 FROM internal_executors i WHERE i.execution_id=executions.id AND i.status='active')", (task_id,))
             db.execute("UPDATE executions SET status='cancelled',updated_at=? WHERE task_id=? AND status='running'", (self.clock(), task_id))
             db.execute("UPDATE tasks SET status='cancelled',updated_at=? WHERE id=?", (self.clock(), task_id))
@@ -1059,12 +1059,12 @@ class OrganizationService:
         with self.store.transaction() as db:
             task = self.tasks.get(task_id)
             if task.owner_role_id is None or task.status in {'done','succeeded','cancelled'}:
-                raise ValueError('只有未完成角色任务可以重新分配')
+                raise ValueError('Only unfinished role tasks can be reassigned')
             previous, target = self.get_role(task.owner_role_id), self.get_role(role_id)
             if previous.organization_id != target.organization_id or target.status != 'active':
-                raise ValueError('新角色必须是同组织中的有效角色')
+                raise ValueError('New role must be active and in the same organization')
             if db.execute("SELECT 1 FROM executions WHERE task_id=? AND (status='running' OR cleanup IN ('active','unknown'))", (task_id,)).fetchone():
-                raise ValueError('先停止旧执行并确认资源清理，再重新分配')
+                raise ValueError('Stop old execution and confirm resource cleanup before reassignment')
             db.execute('UPDATE role_tasks SET role_id=? WHERE task_id=?', (role_id, task_id))
             db.execute('UPDATE directives SET role_id=? WHERE task_id=?', (role_id, task_id))
             db.execute('UPDATE directive_targets SET role_id=? WHERE task_id=?', (role_id, task_id))
@@ -1073,19 +1073,19 @@ class OrganizationService:
         return self.tasks.get(task_id)
 
     def requeue(self, task_id, *, reason):
-        reason = text(reason, '恢复原因')
+        reason = text(reason, 'Recovery reason')
         with self.store.transaction() as db:
             task = self.tasks.get(task_id)
             if task.owner_role_id is None or task.status not in {'blocked', 'interrupted', 'failed', 'cancelled'}:
-                raise ValueError('只有受阻、中断、失败或取消的角色任务可显式恢复')
+                raise ValueError('Only blocked, interrupted, failed or cancelled role tasks can be explicitly restored')
             role = self.get_role(task.owner_role_id)
             self._active_org(role.organization_id)
             if role.status != 'active':
-                raise ValueError('角色已归档，不能通过恢复任务隐式复活职责')
+                raise ValueError('Role archived; restoring a task cannot implicitly revive its responsibility')
             if db.execute("SELECT 1 FROM executions WHERE task_id=? AND (status='running' OR cleanup IN ('active','unknown'))", (task_id,)).fetchone():
-                raise ValueError('原执行尚未清理，不得重放')
+                raise ValueError('Original execution not cleaned; replay prohibited')
             if db.execute("SELECT 1 FROM execution_effects WHERE task_id=? AND status='unknown'", (task_id,)).fetchone():
-                # 可以接管查询实际状态，但不能自动重执行操作；claim会保留effects与checkpoint。
+                # Claim may query actual status but never automatically repeat actions; effects and checkpoint remain intact.
                 next_status = 'interrupted'
             else:
                 next_status = 'pending'
@@ -1096,11 +1096,11 @@ class OrganizationService:
 
     def confirm_cleanup(self, execution_id, *, owner_stopped, evidence):
         if owner_stopped is not True or not isinstance(evidence, dict) or not evidence:
-            raise ValueError('须由可信宿主明确确认原执行者已停止，并提供资源核实证据')
+            raise ValueError('Trusted host must explicitly confirm the original executor stopped and provide resource verification evidence')
         with self.store.transaction() as db:
             execution = self.get_execution(execution_id)
             if execution.status == 'running':
-                raise ValueError('先撤销有效执行/任职，不可只用声明清理活跃执行')
+                raise ValueError('Revoke active execution/assignment first; declarations alone cannot clean an active execution')
             db.execute("UPDATE executions SET cleanup='confirmed',updated_at=? WHERE id=?", (self.clock(), execution_id))
             db.execute("UPDATE internal_executors SET status='terminated' WHERE execution_id=? AND status='active'", (execution_id,))
             if execution.run_id:
@@ -1112,12 +1112,12 @@ class OrganizationService:
         return self.get_execution(execution_id)
 
     def write_file(self, execution_id, token, path, content, *, expected_content=None, expected_version=0):
-        """受控文件 CAS；原生 Shell 不经过此接口时仍须 Runtime 隔离。"""
+        """Controlled file CAS; native Shell writes outside this interface still require Runtime isolation."""
         import os
         from pathlib import Path
         import tempfile
         if not isinstance(content, str) or (expected_content is not None and not isinstance(expected_content, str)) or type(expected_version) is not int or expected_version < 0:
-            raise ValueError('文件内容与期望版本无效')
+            raise ValueError('Invalid file content or expected version')
         resource = text(path, 'path')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
@@ -1125,17 +1125,17 @@ class OrganizationService:
             root = Path(db.execute('SELECT root FROM workspaces WHERE id=?', (task.workspace_id,)).fetchone()[0]).resolve()
             target = (root / resource).resolve()
             if not target.is_relative_to(root) or target == root or (root / resource).is_symlink():
-                raise PermissionError('文件路径须位于当前工作空间，不能写符号链接')
+                raise PermissionError('File path must be in the current workspace and cannot target symbolic links')
             resource = target.relative_to(root).as_posix()
             row = db.execute('SELECT version FROM resource_writes WHERE workspace_id=? AND resource=?', (task.workspace_id, resource)).fetchone()
             version = row[0] if row else 0
             if version != expected_version:
-                raise ValueError('文件版本冲突，必须重新读取并合并')
+                raise ValueError('File version conflict; reread and merge')
             actual = target.read_text() if target.exists() else None
             if actual != expected_content:
-                raise ValueError('实际文件内容已变化或已有用户文件，拒绝覆盖')
+                raise ValueError('Actual file content changed or user file already exists; overwrite rejected')
             if not target.parent.is_dir():
-                raise ValueError('目标父目录不存在；平台不隐式建立目录树')
+                raise ValueError('Target parent directory does not exist; the platform never creates a directory tree implicitly')
             temporary = None
             try:
                 fd, temporary = tempfile.mkstemp(prefix='.praxismesh-write-', dir=target.parent)
@@ -1143,15 +1143,15 @@ class OrganizationService:
                     stream.write(content)
                     stream.flush()
                     os.fsync(stream.fileno())
-                # SQLite 事务不锁外部编辑器；慢写期间的新修改不能被旧快照覆盖。
+                # SQLite transactions do not lock external editors; old snapshots must not overwrite changes made during slow writes.
                 if target.is_symlink():
-                    raise PermissionError('目标文件已变为符号链接，拒绝覆盖')
+                    raise PermissionError('Target file became a symbolic link; overwrite rejected')
                 actual = target.read_text() if target.exists() else None
                 if actual != expected_content:
-                    raise ValueError('实际文件内容已变化或已有用户文件，拒绝覆盖')
+                    raise ValueError('Actual file content changed or user file already exists; overwrite rejected')
                 if target.exists():
                     os.chmod(temporary, target.stat().st_mode & 0o777)
-                # 临时文件同步可能跨过租约到期；发布前重新检查写入端代次。
+                # Temporary-file synchronization may outlast a lease; recheck writer generation before publication.
                 self._execution(execution_id, token)
                 os.replace(temporary, target)
                 temporary = None
@@ -1163,7 +1163,7 @@ class OrganizationService:
         return {'path': resource, 'version': version + 1, 'content': content}
 
     def snapshot(self, org_id):
-        """在同一读视图组装组织事实；不刷新队列、不提交调用方已有事务。"""
+        """Assemble organization facts in one read view without refreshing queues or committing caller-owned transactions."""
         from contextlib import nullcontext
 
         transaction = (nullcontext(self.store.connection) if self.store.connection.in_transaction

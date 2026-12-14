@@ -1,4 +1,4 @@
-"""数据库迁移与领域事件共用显式事务，失败不能留下半成品。"""
+"""Schema migration/domain events share explicit transactions; failures leave no partial schema."""
 import sqlite3
 
 import pytest
@@ -42,7 +42,7 @@ def test_migration_failure_rolls_back_entire_upgrade(tmp_path, monkeypatch, vers
             assert db.execute("SELECT status FROM workspaces").fetchone()[0] == "active"
             assert db.execute("SELECT count(*) FROM events").fetchone()[0] == 0
 
-    # 修复后可直接重开同一个目录，无需删除失败数据库或猜测迁移归属。
+    # Reopen the same directory after repair, without deleting failed databases/guessing migration ownership.
     monkeypatch.setattr(organization_schema, "migrate", migrate)
     with Store(home) as store:
         assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 7

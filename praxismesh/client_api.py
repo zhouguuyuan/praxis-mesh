@@ -1,4 +1,4 @@
-"""客户端能力入口；仅明确提交安装动作时调用既有配置 producer。"""
+"""Client capability entry points; invoke existing configuration producers only for explicit installation actions."""
 from pathlib import Path
 from typing import Literal
 
@@ -34,11 +34,11 @@ def install_client_api(app, platform):
         from .core.store import data_home
         if body.scope == "project":
             if body.workspace_id is None:
-                raise HTTPException(422, "项目级接入必须选择工作空间")
+                raise HTTPException(422, "Project integration requires a selected workspace")
             root = project_root(body.workspace_id)
         else:
             if body.workspace_id is not None:
-                raise HTTPException(422, "用户级接入不接受 workspace_id，避免误装作用域")
+                raise HTTPException(422, "User integration rejects workspace_id to prevent installing into the wrong scope")
             root = Path.home()
         result = manage(action, client=body.client, client_home=root, scope=body.scope,
                         bundle=body.bundle, data_home=data_home(app.state.data_home), apply=body.apply)

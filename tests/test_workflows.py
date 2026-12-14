@@ -27,12 +27,12 @@ def test_explicit_cross_slice_dependency_has_legal_producer(platform):
     source = api.tasks.create(workspace.id, "produce", context="source-private", acceptance=["produced"])
     target = api.tasks.create(workspace.id, "consume", context="target-private", acceptance=["consumed"])
     assert source.slice_id != target.slice_id
-    api.tasks.depend(target.id, source.id, "公开结果契约：output.json")
-    with pytest.raises(ValueError, match="依赖"):
+    api.tasks.depend(target.id, source.id, "Public result contract: output.json")
+    with pytest.raises(ValueError, match="dependency"):
         api.tasks.create_run(target.id, "claude-code")
     produced = api.run(source.id, "claude-code")
     assert produced.status == "succeeded"
-    with pytest.raises(ValueError, match="依赖"):
+    with pytest.raises(ValueError, match="dependency"):
         api.tasks.create_run(target.id, "claude-code")
     api.tasks.complete(source.id, {"produced": "fixture producer explicitly accepted"})
     consumed = api.run(target.id, "claude-code")
@@ -50,7 +50,7 @@ def test_cycles_cross_workspace_and_late_dependencies_rejected(platform, tmp_pat
     three = api.tasks.create(workspace.id, "three", acceptance=["pass"])
     api.tasks.depend(one.id, two.id, "two output")
     api.tasks.depend(two.id, three.id, "three output")
-    with pytest.raises(ValueError, match="循环"):
+    with pytest.raises(ValueError, match="cycle"):
         api.tasks.depend(three.id, one.id, "cycle")
     with pytest.raises(ValueError):
         api.tasks.depend(one.id, one.id, "self")
@@ -61,7 +61,7 @@ def test_cycles_cross_workspace_and_late_dependencies_rejected(platform, tmp_pat
     with pytest.raises(ValueError):
         api.tasks.depend(three.id, outside.id, "cross workspace")
     api.run(three.id, "claude-code")
-    with pytest.raises(ValueError, match="执行前"):
+    with pytest.raises(ValueError, match="before execution"):
         api.tasks.depend(three.id, two.id, "late")
 
 

@@ -1,4 +1,4 @@
-"""显式安装客户端技能和单条可选 Hook；不改变权限、模型或业务状态。"""
+"""Explicit client skill and optional single-Hook installation, without changing permissions, models or business state."""
 from __future__ import annotations
 
 import fcntl
@@ -22,7 +22,7 @@ CLIENTS = ("claude-code", "codex")
 def _safe(path):
     for part in (path, *path.parents):
         if part.is_symlink():
-            raise ValueError(f"接入路径不能经过符号链接：{part}")
+            raise ValueError(f"Integration path must not traverse symbolic links:{part}")
 
 
 def _read(path):
@@ -34,10 +34,10 @@ def _read(path):
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise ValueError(f"接入文件须为当前用户的普通文件：{path}")
+            raise ValueError(f"Integration file must be a regular file owned by the current user:{path}")
         value = stream.read(LIMIT + 1)
     if len(value) > LIMIT:
-        raise ValueError(f"接入文件超过 2MiB：{path}")
+        raise ValueError(f"Integration file exceeds 2MiB:{path}")
     return value
 
 
@@ -46,15 +46,15 @@ def _object(raw):
         result = {}
         for key, value in pairs:
             if key in result:
-                raise ValueError("配置含重复 JSON 键；请先修复，不会替换原文件")
+                raise ValueError("Duplicate JSON keys in configuration; repair first, with the original file unchanged")
             result[key] = value
         return result
     try:
         value = json.loads(raw, object_pairs_hook=unique)
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError("接入配置不是有效 JSON 对象；保留原文件，请先修复") from exc
+        raise ValueError("Integration configuration is not a valid JSON object; original retained, repair first") from exc
     if not isinstance(value, dict):
-        raise TypeError("接入配置必须是 JSON 对象")
+        raise TypeError("Integration configuration must be a JSON object")
     return value
 
 
@@ -65,20 +65,20 @@ def _encode(value):
 def _hook_groups(settings):
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):
-        raise TypeError("现有 hooks 不是对象，不会覆盖")
+        raise TypeError("Existing hooks is not an object; overwrite rejected")
     for groups in hooks.values():
         if not isinstance(groups, list):
-            raise TypeError("现有 Hook 事件不是数组，不会覆盖")
+            raise TypeError("Existing Hook event is not an array; overwrite rejected")
         for group in groups:
             if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                raise TypeError("现有 Hook 分组格式无效，不会覆盖")
+                raise TypeError("Existing Hook group format invalid; overwrite rejected")
             if any(not isinstance(h, dict) for h in group["hooks"]):
-                raise ValueError("现有 Hook 条目格式无效，不会覆盖")
+                raise ValueError("Existing Hook entry format invalid; overwrite rejected")
     return hooks
 
 
 def _remove_owned(settings, owned):
-    """只移除精确自有命令，保留同一分组内用户后来添加的 Hook。"""
+    """Remove only the exact owned command, retaining user-added Hooks in the same group."""
     result = deepcopy(settings)
     hooks = _hook_groups(result)
     count = 0
@@ -94,7 +94,7 @@ def _remove_owned(settings, owned):
             group["hooks"] = remaining
             kept.append(group)
     if count != 1:
-        raise ValueError("自有 SessionStart Hook 缺失、重复或已漂移；请先核对原生 /hooks")
+        raise ValueError("Owned SessionStart Hook missing, duplicated or changed; inspect native /hooks first")
     if kept:
         hooks["SessionStart"] = kept
     else:
@@ -109,26 +109,26 @@ def _remove_owned(settings, owned):
 def _conflicts(settings):
     for key in ("disableAllHooks", "allowManagedHooksOnly", "strictPluginOnlyCustomization"):
         if settings.get(key):
-            raise ValueError(f"客户端设置 {key} 禁止此接入；不会覆盖客户端策略")
+            raise ValueError(f"Client settings {key} forbid this integration; client policy will not be overwritten")
     plugins = settings.get("enabledPlugins", {})
     if isinstance(plugins, dict) and any(
         name.split("@", 1)[0] == "praxismesh" and enabled
         for name, enabled in plugins.items()
     ):
-        raise ValueError("已启用同名原生插件；不要同时安装设置型接入")
+        raise ValueError("A native plugin with the same name is enabled; do not also install settings-based integration")
     for groups in _hook_groups(settings).values():
         for group in groups:
             for hook in group["hooks"]:
                 command = hook.get("command", "")
                 if not isinstance(command, str):
-                    raise TypeError("现有 Hook command 不是字符串")
+                    raise TypeError("Existing Hook command is not a string")
                 try:
                     words = shlex.split(command)
                 except ValueError:
                     words = command.split()
                 names = {Path(word).name for word in words}
                 if "hook" in words and names.intersection({"agentos", "praxismesh"}):
-                    raise ValueError("发现未归属本安装的旧框架或重复平台 Hook；请先由其安装者退役")
+                    raise ValueError("Unowned legacy framework or duplicate platform Hook found; its original installer must retire it first")
 
 
 def _paths(client, root, scope, bundle="platform"):
@@ -140,7 +140,7 @@ def _paths(client, root, scope, bundle="platform"):
 
 
 def _project_guard(root, client, bundle="platform"):
-    """只忽略本接入的机器文件，不把其他技能或用户配置藏起来。"""
+    """Ignore only integration-owned machine files without hiding other skills or user configuration."""
     base, skill, settings, receipt = _paths(client, root, "project", bundle)
     patterns = [f"skills/{skill.parent.name}/", receipt.name, ".praxismesh-integration.lock",
                 ".praxismesh-settings-backup-*", ".praxismesh-write-*"]
@@ -165,16 +165,16 @@ def _project_guard(root, client, bundle="platform"):
         prefix = ("" if relative == Path(".") else relative.as_posix() + "/") + base.name + "/"
         tracked = git("ls-files", "-z", "--", *(base.name + "/" + p for p in patterns))
         if tracked.returncode:
-            raise ValueError("不能核对 Git 索引；未写入项目接入")
+            raise ValueError("Cannot inspect Git index; project integration not written")
         if tracked.stdout:
-            raise ValueError("接入机器文件已被 Git 跟踪，忽略规则不能保护；请先保留内容并显式从索引移除")
+            raise ValueError("Integration machine files are tracked by Git, so ignore rules cannot protect them; preserve contents and explicitly remove them from the index first")
         location = git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
         if location.returncode:
-            raise ValueError("不能定位 Git 本地 exclude；未写入项目接入")
+            raise ValueError("Cannot locate local Git exclude; project integration not written")
         path = Path(os.fsdecode(location.stdout).strip())
         prefix = "/" + "".join("\\" + c if c in "\\ !#*?[]" else c for c in prefix)
     else:
-        # 非 Git 项目也预置最小忽略规则，之后 git init 不会暴露机器路径/备份。
+        # Also preconfigure minimal ignores for non-Git projects so a later git init does not expose machine paths/backups.
         path = base / ".gitignore"
         prefix = "/"
     if fallback:
@@ -201,9 +201,9 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
     if guard:
         raw = snapshots[guard[0]] or b""
         if receipt is not None and (raw.count(guard[1]) != 1 or raw.count(guard[2]) != 2):
-            raise ValueError("项目本地忽略规则缺失或已漂移；先修复隐私保护，避免备份进入 Git 候选")
+            raise ValueError("Project-local ignore rules missing or changed; repair privacy protection before backups enter Git candidates")
         if receipt is None and guard[2] in raw:
-            raise ValueError("已有未归属本安装的忽略规则；请先核对原安装记录")
+            raise ValueError("Existing ignore rules are not owned by this install; inspect the original installation record first")
     settings = _object(snapshots[settings_path]) if settings_path and snapshots[settings_path] is not None else {}
     original_settings = deepcopy(settings)
     if settings_path:
@@ -212,23 +212,23 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
         required = {"schema", "client", "scope", "data_home", "python", "skill_content", "hook"}
         if (set(receipt) != required or receipt["schema"] != SCHEMA or receipt["client"] != client
                 or receipt["scope"] != scope or not isinstance(receipt["skill_content"], str)):
-            raise ValueError("安装所有权记录格式不匹配；拒绝接管或删除")
+            raise ValueError("Installation ownership record format mismatch; takeover/deletion rejected")
         if snapshots[skill] != receipt["skill_content"].encode():
-            raise ValueError("自有技能缺失或已被修改；拒绝覆盖或删除，请先保留修改")
+            raise ValueError("Owned skill missing or modified; preserve changes before any overwrite/removal")
         if settings_path:
             if not isinstance(receipt["hook"], dict):
-                raise ValueError("自有 Hook 记录无效")
+                raise ValueError("Invalid owned Hook record")
             settings = _remove_owned(settings, receipt["hook"])
         elif receipt["hook"] is not None:
-            raise ValueError("此客户端不支持记录中的 Hook")
+            raise ValueError("This client does not support the recorded Hook")
         if action in ("install", "plan") and receipt["data_home"] != str(home):
-            raise ValueError("同一客户端已绑定另一实例；先显式卸载原接入，再安装新绑定")
+            raise ValueError("Client already bound to another instance; explicitly uninstall the old integration before binding a new one")
         report["data_home"] = receipt["data_home"]
     elif snapshots[skill] is not None:
-        raise ValueError("同名技能没有本安装的所有权记录；不会接管用户文件")
+        raise ValueError("Same-name skill has no ownership record for this install; user files will not be taken over")
     if action in ("install", "plan", "status") and settings_path:
         _conflicts(settings)
-        # 项目接入也检查同目录 settings.json，不能与共享项目配置重复注册。
+        # Project integration also checks adjacent settings.json to prevent duplicate registration in shared project configuration.
         shared = base / "settings.json"
         if scope == "project" and _read(shared) is not None:
             _conflicts(_object(_read(shared)))
@@ -257,7 +257,7 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
         changes.append((skill, snapshots[skill], content.encode()))
         if settings_path:
             settings.setdefault("hooks", {}).setdefault("SessionStart", []).append({"hooks": [hook]})
-            # 不因格式化或分组顺序改变重复写入未变化的设置。
+            # Formatting or group-order changes must not cause unchanged settings to be rewritten.
             value = snapshots[settings_path] if settings == original_settings else _encode(settings)
             changes.append((settings_path, snapshots[settings_path], value))
         changes.append((receipt_path, snapshots[receipt_path], _encode(desired)))
@@ -271,9 +271,9 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
 
 
 def _replace(path, expected, content):
-    """受控安装者的 CAS；不宣称能隔离任意同 UID 外部写者。"""
+    """CAS for controlled installers; no claim of isolation from arbitrary external writers with the same UID."""
     if _read(path) != expected:
-        raise ValueError(f"文件在计划后发生漂移，未覆盖：{path}")
+        raise ValueError(f"File changed after planning; not overwritten:{path}")
     if content is None:
         path.unlink()
         return
@@ -288,7 +288,7 @@ def _replace(path, expected, content):
             stream.flush()
             os.fsync(stream.fileno())
         if _read(path) != expected:
-            raise ValueError(f"文件在写入期间发生漂移，未覆盖：{path}")
+            raise ValueError(f"File changed during writing; not overwritten:{path}")
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -303,25 +303,25 @@ def _lock(base):
     with os.fdopen(fd, "r+") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise ValueError("接入锁不是当前用户的普通文件")
+            raise ValueError("Integration lock is not a regular file owned by the current user")
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("另一个接入安装正在修改此客户端；请稍后重试") from exc
+            raise ValueError("Another installer is modifying this client; retry later") from exc
         yield
 
 
 def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None, bundle="platform"):
-    """plan/status 无写入；安装和卸载须显式 apply，目标必须由调用者选择。"""
+    """plan/status never write; installation/removal require explicit apply and a caller-selected target."""
     if client not in CLIENTS or bundle not in ("platform", "skills") or scope not in ("user", "project") or action not in ("plan", "install", "status", "uninstall"):
-        raise ValueError("未知接入动作、客户端或作用域")
+        raise ValueError("Unknown integration action, client or scope")
     root = Path(client_home).expanduser().absolute()
     home = Path(data_home).expanduser().resolve()
-    python = str(Path(python or sys.executable).absolute())  # 不 resolve venv 的解释器符号链接。
+    python = str(Path(python or sys.executable).absolute())  # Do not resolve a venv interpreter symlink.
     if not root.is_dir():
-        raise ValueError("--client-home 必须是明确存在的用户目录或项目目录")
+        raise ValueError("--client-home must explicitly select an existing user or project directory")
     if any(ord(c) < 32 for c in str(root)):
-        raise ValueError("客户端根目录不能包含控制字符，以免破坏本地配置和 Git 忽略规则")
+        raise ValueError("Client root must not contain control characters that could corrupt local configuration or Git ignores")
     _safe(root)
     def planned():
         return _plan(action, client, root, scope, home, python, bundle)
@@ -353,8 +353,8 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
                         _replace(path, new, old)
                     except (OSError, ValueError):
                         unrestored.append(str(path))
-                detail = f"；补偿恢复未完成，请保留现场：{unrestored}" if unrestored else "；本次已写内容已补偿恢复"
-                raise ValueError(f"接入写入失败：{type(exc).__name__}: {exc}{detail}") from exc
+                detail = f"; compensating restoration incomplete; preserve the current state:{unrestored}" if unrestored else "; writes from this operation were restored through compensation"
+                raise ValueError(f"Integration write failed:{type(exc).__name__}: {exc}{detail}") from exc
             report["status"] = "removed" if action == "uninstall" else "installed"
             report["hook_registered"] = bool(client == "claude-code" and bundle == "platform" and action != "uninstall")
             report["settings_backups"] = backups
@@ -365,11 +365,11 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
 
 
 def configure(commands):
-    parser = commands.add_parser("integration", help="显式部署客户端技能/可选 SessionStart；不覆盖权限或自动接管旧 Hook")
+    parser = commands.add_parser("integration", help="Explicit client skill/optional SessionStart deployment without overwriting permissions or taking over old Hooks")
     parser.add_argument("action", choices=("plan", "install", "status", "uninstall"))
     parser.add_argument("--client", choices=CLIENTS, required=True)
-    parser.add_argument("--client-home", type=Path, required=True, help="明确选择的用户目录或项目目录，不自动扫描 HOME")
+    parser.add_argument("--client-home", type=Path, required=True, help="Explicit user or project directory; HOME is not scanned automatically")
     parser.add_argument("--scope", choices=("user", "project"), default="user")
-    parser.add_argument("--apply", action="store_true", help="实际安装/卸载；省略时只读计划")
+    parser.add_argument("--apply", action="store_true", help="Actually install/remove; omission returns a read-only plan")
     parser.add_argument("--bundle", choices=("platform", "skills"), default="platform",
-                        help="platform 部署平台技能及受支持 Hook；skills 仅部署技能发现入口，不写 settings")
+                        help="platform deploys platform skill and supported Hook; skills deploys only discovery guidance without writing settings")

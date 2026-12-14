@@ -1,4 +1,4 @@
-"""只用合成旧记录验证迁移真源，不调用旧框架或原生客户端。"""
+"""Synthetic legacy records verify migration truth, without old framework/native clients."""
 import json
 from pathlib import Path
 
@@ -14,20 +14,20 @@ def old_project(tmp_path):
     state = tmp_path / 'old-state'
     project.mkdir()
     (state / 'missions').mkdir(parents=True)
-    mission = {'schema': 'agentos.mission/1', 'mission_id': 'M-1', 'goal': '既有项目成果',
-               'status': 'DONE', 'acceptance': ['核对实际成果'], 'constraints': ['不重放外部操作'],
+    mission = {'schema': 'agentos.mission/1', 'mission_id': 'M-1', 'goal': 'Existing project artifacts',
+               'status': 'DONE', 'acceptance': ['Check actual artifacts'], 'constraints': ['Do not replay external operations'],
                'tasks': [
-                   {'task_id': 'T-1', 'goal': '已有子成果', 'status': 'DONE',
-                    'owner': {'role': '研究'}, 'depends_on': [], 'evidence': ['fixture:result']},
-                   {'task_id': 'T-2', 'goal': '尚未结束的工作', 'status': 'RUNNING',
-                    'owner': {'role': '执行'}, 'depends_on': ['T-1'],
+                   {'task_id': 'T-1', 'goal': 'Existing child artifacts', 'status': 'DONE',
+                    'owner': {'role': 'Research'}, 'depends_on': [], 'evidence': ['fixture:result']},
+                   {'task_id': 'T-2', 'goal': 'Unfinished work', 'status': 'RUNNING',
+                    'owner': {'role': 'Execution'}, 'depends_on': ['T-1'],
                     'execution': {'generation': 3, 'fencing_token': 'old-secret-fence',
-                                  'session_id': 'old-native-session', 'checkpoint': {'next': '先核实'}}},
+                                  'session_id': 'old-native-session', 'checkpoint': {'next': 'Verify first'}}},
                ]}
     mission_file = state / 'missions/M-1.json'
     mission_file.write_text(json.dumps(mission), encoding='utf-8')
     registration = tmp_path / 'project.json'
-    registration.write_text(json.dumps({'schema': 'agentos.project/1', 'name': '迁入项目', 'enabled': True,
+    registration.write_text(json.dumps({'schema': 'agentos.project/1', 'name': 'Imported project', 'enabled': True,
                             'project_root': str(project), 'state_root': str(state), 'config_dir': str(tmp_path / 'configs')}))
     return registration, mission_file, mission
 
@@ -55,7 +55,7 @@ def test_import_preserves_records_dependencies_and_requires_real_acceptance(old_
         assert any(row['source_task_id'] == tasks['T-1'].id for row in dependencies)
         serialized = tasks['T-2'].context
         assert 'old-secret-fence' not in serialized and 'old-native-session' not in serialized
-        assert json.loads(serialized)['legacy_import']['record']['execution']['checkpoint'] == {'next': '先核实'}
+        assert json.loads(serialized)['legacy_import']['record']['execution']['checkpoint'] == {'next': 'Verify first'}
         snapshot = Path(result['snapshot'])
         assert json.loads(snapshot.read_text())['missions'] == [mission]
         assert snapshot.stat().st_mode & 0o777 == 0o600
@@ -66,13 +66,13 @@ def test_import_preserves_records_dependencies_and_requires_real_acceptance(old_
 
 def test_structured_acceptance_preserves_ids_statements_and_original_record(old_project, tmp_path):
     registration, mission_file, mission = old_project
-    mission['acceptance'] = [{'id': 'AC-1', 'statement': '核对实际成果'},
-                             {'id': 'AC-2', 'statement': '核对实际成果'}]
-    mission['tasks'][0]['acceptance'] = [{'id': 'TASK-1', 'statement': '验证子成果'}]
+    mission['acceptance'] = [{'id': 'AC-1', 'statement': 'Check actual artifacts'},
+                             {'id': 'AC-2', 'statement': 'Check actual artifacts'}]
+    mission['tasks'][0]['acceptance'] = [{'id': 'TASK-1', 'statement': 'Verify child artifacts'}]
     mission_file.write_text(json.dumps(mission))
     plan = read_project(registration)
-    assert plan['nodes'][0]['acceptance'] == ('AC-1: 核对实际成果', 'AC-2: 核对实际成果')
-    assert plan['nodes'][1]['acceptance'] == ('TASK-1: 验证子成果',)
+    assert plan['nodes'][0]['acceptance'] == ('AC-1: Check actual artifacts', 'AC-2: Check actual artifacts')
+    assert plan['nodes'][1]['acceptance'] == ('TASK-1: Verify child artifacts',)
     assert plan['nodes'][2]['acceptance'] == plan['nodes'][0]['acceptance']
     with Platform(tmp_path / 'new-state') as platform:
         result = import_project(platform, registration)
@@ -83,9 +83,9 @@ def test_structured_acceptance_preserves_ids_statements_and_original_record(old_
 
 
 @pytest.mark.parametrize('criteria', [
-    [{'id': '', 'statement': '正文'}], [{'id': 'A', 'statement': ''}],
-    [{'id': 'A', 'description': '不猜测字段'}],
-    [{'id': 'A', 'statement': '一'}, {'id': 'A', 'statement': '二'}],
+    [{'id': '', 'statement': 'body'}], [{'id': 'A', 'statement': ''}],
+    [{'id': 'A', 'description': 'Do not guess fields'}],
+    [{'id': 'A', 'statement': 'One'}, {'id': 'A', 'statement': 'Two'}],
 ])
 def test_malformed_structured_acceptance_is_rejected(old_project, criteria):
     registration, mission_file, mission = old_project
@@ -101,7 +101,7 @@ def test_restart_and_repeat_reuse_ids_without_resetting_new_progress(old_project
     with Platform(home) as platform:
         result = import_project(platform, registration)
         task_id = next(row['task_id'] for row in result['mapping'] if row['legacy_task_id'] == 'T-2')
-        platform.organization.requeue(task_id, reason='人类已核实旧结果，明确接管而非自动重放')
+        platform.organization.requeue(task_id, reason='Human verified old results and explicitly took over, without automatic replay')
     with Platform(home) as platform:
         before = platform.tasks.get(task_id).status
         repeat = import_project(platform, registration)
@@ -115,9 +115,9 @@ def test_changed_source_cannot_overwrite_imported_work(old_project, tmp_path):
     registration, mission_file, mission = old_project
     with Platform(tmp_path / 'new-state') as platform:
         result = import_project(platform, registration)
-        mission['goal'] = '被另一个旧写者改动'
+        mission['goal'] = 'Changed by another legacy writer'
         mission_file.write_text(json.dumps(mission))
-        with pytest.raises(ValueError, match='来源已变化'):
+        with pytest.raises(ValueError, match='source changed'):
             import_project(platform, registration)
         assert len(platform.tasks.list(result['workspace_id'])) == 3
 
@@ -149,10 +149,10 @@ def test_partial_database_failure_rolls_back_whole_project(old_project, tmp_path
         def interrupted(*args, **kwargs):
             calls.append(1)
             if len(calls) == 2:
-                raise RuntimeError('合成中断')
+                raise RuntimeError('Synthetic interruption')
             return original(*args, **kwargs)
         monkeypatch.setattr(platform.organization, '_create_task', interrupted)
-        with pytest.raises(RuntimeError, match='合成中断'):
+        with pytest.raises(RuntimeError, match='Synthetic interruption'):
             import_project(platform, registration)
         assert platform.organization.list() == []
         assert platform.store.connection.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
@@ -162,7 +162,7 @@ def test_partial_database_failure_rolls_back_whole_project(old_project, tmp_path
 
 def test_disabled_registration_does_not_reactivate_old_fixture(tmp_path):
     source = tmp_path / 'disabled.json'
-    source.write_text(json.dumps({'schema': 'agentos.project/1', 'name': '旧夹具', 'enabled': False,
+    source.write_text(json.dumps({'schema': 'agentos.project/1', 'name': 'Legacy fixture', 'enabled': False,
                                   'project_root': '/absent', 'state_root': '/absent'}))
     assert read_project(source)['enabled'] is False
     with Platform(tmp_path / 'new-state') as platform:

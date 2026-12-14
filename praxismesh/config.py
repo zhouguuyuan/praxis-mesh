@@ -1,4 +1,4 @@
-"""可选配置合并：默认值 < 用户配置 < 项目配置 < 显式参数。"""
+"""Optional configuration precedence: defaults < user configuration < project configuration < explicit arguments."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,22 +12,22 @@ def _read(path: Path, available_runtimes=None) -> dict:
     if not path.exists():
         return {}
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 64 * 1024:
-        raise ValueError(f"配置必须是有界普通文件，不能是链接：{path}")
+        raise ValueError(f"Configuration must be a bounded regular file, not a link:{path}")
     with path.open("rb") as stream:
         result = tomllib.load(stream)
     if set(result) - {"runtime", "model", "timeout"}:
-        raise ValueError(f"配置包含未知或不允许的设置：{path}；权限、凭据、执行命令和上线授权不从项目配置读取")
+        raise ValueError(f"Configuration contains unknown or forbidden settings:{path}; project configuration cannot supply permissions, credentials, execution commands or deployment authorization")
     if available_runtimes is None:
         from .runtime import runtime_names
         available_runtimes = runtime_names()
     if "runtime" in result and result["runtime"] not in available_runtimes:
-        raise ValueError("runtime 必须是宿主已注册的适配器名称；不从项目配置导入实现")
+        raise ValueError("runtime must name a host-registered adapter; project configuration cannot import implementations")
     model = result.get("model")
     if model is not None and (not isinstance(model, str) or not model.strip() or model.startswith("-") or any(ord(c) < 32 for c in model)):
-        raise ValueError("model 必须是原生模型名称，不能是命令选项")
+        raise ValueError("model must be a native model name, not a command option")
     timeout = result.get("timeout")
     if timeout is not None and (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0):
-        raise ValueError("timeout 必须是有限正数")
+        raise ValueError("timeout must be finite and positive")
     return result
 
 

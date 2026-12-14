@@ -1,4 +1,4 @@
-"""独立 SQLite 连接验证任职排他性、代次及无会话持久性。"""
+"""Independent SQLite connections verify appointment exclusivity/generations/session-free persistence."""
 from concurrent.futures import ThreadPoolExecutor
 import threading
 
@@ -15,15 +15,15 @@ def organization(tmp_path):
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project, kind="persistent")
         service = platform.organization
-        org = service.create("持续组织", workspace_id=workspace.id)
-        role = service.create_role(org.id, "Research", purpose="持续研究职责")
+        org = service.create("Persistent organization", workspace_id=workspace.id)
+        role = service.create_role(org.id, "Research", purpose="Persistent research responsibility")
         first = service.register(org.id, workspace.id, "fixture-runtime")
         second = service.register(org.id, workspace.id, "fixture-runtime")
         yield platform, org, workspace, role, first, second
 
 
 def race_acquisitions(home, pairs):
-    """每个工作线程自建连接，不能靠单一 Python 对象的锁通过测试。"""
+    """Each worker opens its own connection, not passing through one Python object lock."""
     barrier = threading.Barrier(len(pairs))
 
     def acquire(pair):
@@ -53,7 +53,7 @@ def test_independent_connections_compete_for_one_role(organization):
 
 def test_independent_connections_compete_for_one_agent(organization):
     platform, org, _, role, first, _ = organization
-    other = platform.organization.create_role(org.id, "Developer", purpose="实现")
+    other = platform.organization.create_role(org.id, "Developer", purpose="Implement")
     results = race_acquisitions(platform.store.home, [(first.id, role.id), (first.id, other.id)])
     assert sorted(status for status, _ in results) == ["acquired", "rejected"]
     active = platform.store.connection.execute(
@@ -66,9 +66,9 @@ def test_independent_connections_compete_for_one_agent(organization):
 def test_independent_claims_do_not_duplicate_execution_with_two_seats(organization):
     platform, org, workspace, _, first, second = organization
     service = platform.organization
-    role = service.create_role(org.id, "Parallel Research", purpose="明确扩容的席位", capacity=2)
+    role = service.create_role(org.id, "Parallel Research", purpose="Explicitly expanded seats", capacity=2)
     appointments = [service.acquire(agent.id, role.id) for agent in (first, second)]
-    task = service.create_task(role.id, workspace.id, "只能认领一次", acceptance=("唯一活跃执行",))
+    task = service.create_task(role.id, workspace.id, "Claim only once", acceptance=("Only active execution",))
     barrier = threading.Barrier(2)
 
     def claim(appointment):
@@ -95,9 +95,9 @@ def test_expired_appointment_cannot_renew_release_or_checkpoint(organization):
     now = [1000.0]
     service = type(platform.organization)(platform.store, clock=lambda: now[0])
     old = service.acquire(first.id, role.id, ttl=10)
-    task = service.create_task(role.id, workspace.id, "保留已有成果", acceptance=("成果可恢复",))
+    task = service.create_task(role.id, workspace.id, "Preserve existing artifacts", acceptance=("Artifacts recoverable",))
     execution = service.claim(old.id, old.token, task.id)
-    progress = {"progress": "已有结果", "artifacts": ["partial.py"], "pending_actions": ["继续验证"]}
+    progress = {"progress": "Existing results", "artifacts": ["partial.py"], "pending_actions": ["Continue verification"]}
     service.checkpoint(execution.id, old.token, progress)
     now[0] += 11
     replacement = service.acquire(second.id, role.id, ttl=60)
@@ -105,11 +105,11 @@ def test_expired_appointment_cannot_renew_release_or_checkpoint(organization):
     for operation in (
         lambda: service.heartbeat(old.id, old.token),
         lambda: service.release(old.id, old.token),
-        lambda: service.checkpoint(execution.id, old.token, {"progress": "过期写入"}),
+        lambda: service.checkpoint(execution.id, old.token, {"progress": "Expired write"}),
     ):
         with pytest.raises(PermissionError):
             operation()
-    # 旧请求不能撤销继任者的租约；新任职仍能续期。
+    # Stale requests cannot revoke successor leases; new appointments still renew.
     renewed = service.heartbeat(replacement.id, replacement.token)
     assert renewed.id == replacement.id
     assert service.get_execution(execution.id).checkpoint == progress
@@ -120,7 +120,7 @@ def test_lease_is_invalid_at_expiry_even_without_successor(organization):
     now = [1000.0]
     service = type(platform.organization)(platform.store, clock=lambda: now[0])
     appointment = service.acquire(first.id, role.id, ttl=10)
-    task = service.create_task(role.id, workspace.id, "到期不能继续认领", acceptance=("拒绝过期执行",))
+    task = service.create_task(role.id, workspace.id, "Expired appointments cannot claim", acceptance=("Reject expired execution",))
     now[0] = appointment.expires_at
     with pytest.raises(PermissionError):
         service.heartbeat(appointment.id, appointment.token)
@@ -133,9 +133,9 @@ def test_task_takeover_preserves_role_and_checkpoint(organization):
     now = [1000.0]
     service = type(platform.organization)(platform.store, clock=lambda: now[0])
     old = service.acquire(first.id, role.id, ttl=10)
-    task = service.create_task(role.id, workspace.id, "中断后继续", acceptance=("保留进度",))
+    task = service.create_task(role.id, workspace.id, "Continue after interruption", acceptance=("Preserve progress",))
     execution = service.claim(old.id, old.token, task.id)
-    service.checkpoint(execution.id, old.token, {"artifacts": ["partial.txt"], "next": "从断点继续"})
+    service.checkpoint(execution.id, old.token, {"artifacts": ["partial.txt"], "next": "Continue from checkpoint"})
     now[0] += 11
     current = service.acquire(second.id, role.id, ttl=60)
     resumed = service.claim(current.id, current.token, task.id)
@@ -143,11 +143,11 @@ def test_task_takeover_preserves_role_and_checkpoint(organization):
     assert resumed.task_id == task.id
     assert resumed.agent_id == second.id
     assert platform.tasks.get(task.id).owner_role_id == role.id
-    # 不以创建新执行记录代替恢复；旧成果仍可追溯，不被清空。
+    # New Execution records cannot substitute recovery or clear traceable old artifacts.
     interrupted = service.get_execution(execution.id)
     assert interrupted.status == "interrupted"
     assert interrupted.checkpoint["artifacts"] == ["partial.txt"]
-    assert platform.tasks.get(task.id).progress["next"] == "从断点继续"
+    assert platform.tasks.get(task.id).progress["next"] == "Continue from checkpoint"
 
 
 def test_role_tasks_memory_survive_platform_restart_without_agents(tmp_path):
@@ -157,17 +157,17 @@ def test_role_tasks_memory_survive_platform_restart_without_agents(tmp_path):
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project, kind="persistent")
         service = platform.organization
-        org = service.create("无在线 Agent 也持续存在", workspace_id=workspace.id)
-        role = service.create_role(org.id, "Research", purpose="长期职责")
-        task = service.create_task(role.id, workspace.id, "等待未来任职者", acceptance=("继任者可领取",))
-        memory = service.remember(org.id, "role", role.id, "已验证的专业知识", source="experiment:001")
+        org = service.create("Persist without online Agents", workspace_id=workspace.id)
+        role = service.create_role(org.id, "Research", purpose="Long-term responsibility")
+        task = service.create_task(role.id, workspace.id, "Wait for future appointee", acceptance=("Successor can claim",))
+        memory = service.remember(org.id, "role", role.id, "Verified specialist knowledge", source="experiment:001")
         assert platform.store.connection.execute("SELECT count(*) FROM agents").fetchone()[0] == 0
     with Platform(home) as platform:
         service = platform.organization
         queue = service.queue(role.id)
         assert next(item for item in queue if item["id"] == task.id)["role_id"] == role.id
         memories = service.memories(org.id, "role", role.id)
-        assert any(item.id == memory.id and item.content == "已验证的专业知识" for item in memories)
+        assert any(item.id == memory.id and item.content == "Verified specialist knowledge" for item in memories)
         assert platform.store.connection.execute("SELECT count(*) FROM agents").fetchone()[0] == 0
         agent = service.register(org.id, workspace.id, "fixture-runtime")
         appointment = service.acquire(agent.id, role.id)
@@ -189,7 +189,7 @@ def test_fencing_generation_survives_store_reopen(organization):
 def test_failed_switch_keeps_original_appointment(organization):
     platform, org, _, role, first, second = organization
     service = platform.organization
-    target = service.create_role(org.id, "Developer", purpose="实现")
+    target = service.create_role(org.id, "Developer", purpose="Implement")
     original = service.acquire(first.id, role.id)
     occupied = service.acquire(second.id, target.id)
     with pytest.raises((ValueError, PermissionError)):

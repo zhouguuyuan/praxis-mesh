@@ -1,4 +1,4 @@
-"""孤儿 Run 显式恢复 HTTP 入口；只用临时数据库，不启动原生进程或模型。"""
+"""Explicit orphan-Run HTTP recovery with temporary databases, without native processes/models."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,9 +15,9 @@ def orphan(tmp_path):
     project.mkdir()
     with Platform(tmp_path / "state") as api:
         workspace = api.workspaces.attach(project)
-        task = api.tasks.create(workspace.id, "孤儿运行", acceptance=("调用方单独核实",))
-        other = api.tasks.create(workspace.id, "另一任务", acceptance=("隔离",))
-        # 模拟原宿主崩溃：数据库仍为 pending，但本服务未持有该 Run。
+        task = api.tasks.create(workspace.id, "Orphan run", acceptance=("Caller independently verified",))
+        other = api.tasks.create(workspace.id, "Another task", acceptance=("Isolation",))
+        # Simulate host crash: database remains pending, but this service owns no Run handle.
         run = api.tasks.create_run(task.id, "fixture")
         yield api.store.home, task, other, run
 

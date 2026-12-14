@@ -38,19 +38,19 @@ export function OrganizationGraph({agents,roles,appointments,messages,now}:{
       nodes.push({id,position:{x:kind==='role'?420:0,y:index*154+(kind==='role'?77:0)},
         className:`org-flow-node org-flow-${kind}`,sourcePosition:Position.Right,targetPosition:Position.Left,
         ariaLabel:description,style:{width:240},data:{label:<div className="org-graph-label" data-node-kind={kind} data-record-id={recordId} title={description}>
-          <span>{kind==='agent'?'登记 Agent':kind==='role'?'职责':'消息来源记录'}</span>
+          <span>{kind==='agent'?'Registered Agent':kind==='role'?'Responsibility':'Message source record'}</span>
           <strong>{name}</strong><span>{summary}</span><small>{recordId}</small>
         </div>}});
     }
     agents.forEach((agent,index)=>node(`agent:${agent.id}`,'agent',agent.runtime,
       `${agent.lifecycle} / ${agent.work_status}`,agent.id,index,
-      `登记 Agent ${agent.id}；Runtime ${agent.runtime}；生命周期 ${agent.lifecycle}；工作状态 ${agent.work_status}。登记不证明当前在线。`));
+      `Registered Agent ${agent.id}; Runtime ${agent.runtime}; lifecycle ${agent.lifecycle}; work status ${agent.work_status}. Registration does not prove current online status.`));
     roles.forEach((role,index)=>{
       const active=current.filter(item=>item.role_id===role.id&&item.status==='active').length;
       const reserved=current.filter(item=>item.role_id===role.id&&item.status==='switching').length;
       const vacancy=role.status==='active'?Math.max(0,role.capacity-active-reserved):0;
-      const summary=`有效任职 ${active}/${role.capacity}${reserved?`；切换预留 ${reserved}（非授权）`:''}${vacancy?`；空缺 ${vacancy}`:''}${role.status!=='active'?`；${role.status}`:''}`;
-      node(`role:${role.id}`,'role',role.name,summary,role.id,index,`职责 ${role.name}；${summary}；${role.id}`);
+      const summary=`Active assignments ${active}/${role.capacity}${reserved?`; switch reservations ${reserved} (not authorization)`:''}${vacancy?`; vacancies ${vacancy}`:''}${role.status!=='active'?`; ${role.status}`:''}`;
+      node(`role:${role.id}`,'role',role.name,summary,role.id,index,`Responsibility ${role.name}; ${summary}; ${role.id}`);
     });
     function edge(id:string,source:string,target:string,kind:string,label:string,description:string) {
       descriptions.set(id,description);
@@ -62,8 +62,8 @@ export function OrganizationGraph({agents,roles,appointments,messages,now}:{
     current.forEach(item=>{
       if(!agentIds.has(item.agent_id)||!roleIds.has(item.role_id))return;
       const reserved=item.status==='switching';
-      edge(`appointment:${item.id}`,`agent:${item.agent_id}`,`role:${item.role_id}`,reserved?'reserved':'appointment',reserved?'切换预留（非授权）':'有效任职',
-        `${reserved?'切换预留，等待清理，不是执行授权':'有效任职'}；Agent ${item.agent_id} → 职责 ${item.role_id}；代次 ${item.token}；到期 ${new Date(item.expires_at*1000).toLocaleString()}；${item.id}`);
+      edge(`appointment:${item.id}`,`agent:${item.agent_id}`,`role:${item.role_id}`,reserved?'reserved':'appointment',reserved?'Switch reservation (not authorization)':'Active assignment',
+        `${reserved?'Switch reservation pending cleanup, not execution authorization':'Active assignment'}; Agent ${item.agent_id} → Responsibility ${item.role_id}; generation ${item.token}; expires ${new Date(item.expires_at*1000).toLocaleString()}; ${item.id}`);
     });
     const sources=new Map<string,number>();
     const grouped=new Map<string,GraphMessage[]>();
@@ -73,22 +73,22 @@ export function OrganizationGraph({agents,roles,appointments,messages,now}:{
       grouped.set(key,[...(grouped.get(key)??[]),message]);
       if(!agentIds.has(message.sender)&&!sources.has(message.sender))sources.set(message.sender,sources.size);
     });
-    sources.forEach((index,sender)=>node(`sender:${sender}`,'sender',sender,'记录值，不代表已登记 Agent',sender,agents.length+index,
-      `消息来源记录 ${sender}；不代表已登记 Agent，不推断角色、子进程身份或在线状态。`));
+    sources.forEach((index,sender)=>node(`sender:${sender}`,'sender',sender,'Recorded value; not a registered Agent',sender,agents.length+index,
+      `Message source record ${sender}; this does not represent a registered Agent, and roles, subprocess identity and online status are not inferred.`));
     grouped.forEach((records,key)=>{
       const first=records[0];
-      edge(`message:${key}`,`${agentIds.has(first.sender)?'agent':'sender'}:${first.sender}`,`role:${first.role_id}`,'message',`持久消息 ${records.length} 条`,
-        records.map(message=>`${message.id}；${message.sender} → ${message.role_id}；${message.kind} / ${message.mode}；${new Date(message.created_at*1000).toLocaleString()}\n${message.content}`).join('\n\n'));
+      edge(`message:${key}`,`${agentIds.has(first.sender)?'agent':'sender'}:${first.sender}`,`role:${first.role_id}`,'message',`Persistent messages ${records.length} entries`,
+        records.map(message=>`${message.id}; ${message.sender} → ${message.role_id}; ${message.kind} / ${message.mode}; ${new Date(message.created_at*1000).toLocaleString()}\n${message.content}`).join('\n\n'));
     });
     return {nodes,edges,descriptions};
   },[agents,roles,appointments,messages,now]);
-  return <section className="organization-graph" aria-label="组织交互图">
-    <h3>组织交互图</h3>
-    <p className="hint">仅显示当前快照中的登记身份、未过期任职与持久消息；消息边代表保存记录，不证明发送已鉴权或实际交付。不推断在线或隐藏协作。任职到期自动退出有效连接，数据更新请用组织刷新。逐条消息见下方关系表。</p>
-    <ul className="org-graph-legend" aria-label="关系线说明">
-      <li><i className="org-line-appointment" aria-hidden="true"/>实线：有效任职</li>
-      <li><i className="org-line-reserved" aria-hidden="true"/>点线：切换预留，非执行授权</li>
-      <li><i className="org-line-message" aria-hidden="true"/>虚线：持久消息，箭头指向接收职责</li>
+  return <section className="organization-graph" aria-label="Organization interaction graph">
+    <h3>Organization interaction graph</h3>
+    <p className="hint">Shows only registered identities, unexpired assignments and persisted messages in the current snapshot; a message edge represents a saved record and does not prove the send was authenticated or actually delivered. Online status and hidden collaboration are not inferred. Expired assignments leave the active connections automatically; use the organization refresh to update data. Individual messages are listed in the relationship table below.</p>
+    <ul className="org-graph-legend" aria-label="Relationship legend">
+      <li><i className="org-line-appointment" aria-hidden="true"/>Solid: active assignment</li>
+      <li><i className="org-line-reserved" aria-hidden="true"/>Dotted: switch reservation, not execution authorization</li>
+      <li><i className="org-line-message" aria-hidden="true"/>Dashed: persistent message, arrow points to receiving responsibility</li>
     </ul>
     <div className="org-graph-canvas" ref={canvas} onFocusCapture={event=>{
       const label=event.target.getAttribute('aria-label');
@@ -104,8 +104,8 @@ export function OrganizationGraph({agents,roles,appointments,messages,now}:{
         <Background color="var(--graph-grid)" gap={24} size={1}/><Controls showInteractive={false}/>
       </ReactFlow>
     </div>
-    {!graph.nodes.length&&<p>尚无职责或登记 Agent。先添加职责，再按需登记任职。</p>}
-    <p className="hint">可拖动画布、缩放；用 Tab 聚焦节点或连接，Enter 选择并阅读详情。</p>
-    <p className="org-graph-detail" aria-live="polite">{graph.descriptions.get(selected)??'悬停或选择节点、连接可查看记录详情；空缺职责仍保留队列和消息。'}</p>
+    {!graph.nodes.length&&<p>No responsibilities or registered Agents yet. Add responsibilities first, then register assignments as needed.</p>}
+    <p className="hint">Drag and zoom the canvas; use Tab to focus a node or connection and Enter to select it and read details.</p>
+    <p className="org-graph-detail" aria-live="polite">{graph.descriptions.get(selected)??'Hover over or select a node or connection to see record details; vacant responsibilities keep their queues and messages.'}</p>
   </section>;
 }

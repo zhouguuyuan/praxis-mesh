@@ -1,4 +1,4 @@
-"""真实 HTTP → 既有 Workspace/Automation 服务；不调用模型。"""
+"""Actual HTTP → existing Workspace/Automation services, without models."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -45,7 +45,7 @@ def test_recycle_requires_explicit_apply_and_never_deletes_user_files(scope):
 
 def test_undelivered_task_blocks_lifecycle_and_recycle(scope):
     client, _, root, workspace = scope
-    assert client.post("/api/tasks", json={"workspace_id": workspace, "goal": "保留未交付工作", "acceptance": ["真实证据"]}).status_code == 201
+    assert client.post("/api/tasks", json={"workspace_id": workspace, "goal": "Preserve undelivered work", "acceptance": ["Actual evidence"]}).status_code == 201
     assert client.post(f"/api/workspaces/{workspace}/status", json={"status": "archived"}).status_code == 400
     assert client.post(f"/api/workspaces/{workspace}/recycle", json={"dry_run": False}).status_code == 400
     assert (root / "main.py").is_file()

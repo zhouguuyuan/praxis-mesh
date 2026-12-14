@@ -1,4 +1,4 @@
-"""根 CLI → Manager → 固定作用域 HostServices → 真实 Platform；零 Runtime。"""
+"""Root CLI -> Manager -> fixed-scope HostServices -> actual Platform, with zero Runtime calls."""
 import json
 from pathlib import Path
 
@@ -11,7 +11,7 @@ from praxismesh.sdk import Platform
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
-        raise AssertionError("只读插件 CLI 不得启动模型或 Runtime")
+        raise AssertionError("Read-only plugin CLI must not start models/runtimes")
     monkeypatch.setattr(Platform, "run", forbidden)
     home = tmp_path / "state"
     project = tmp_path / "project"
@@ -19,8 +19,8 @@ def state(tmp_path, monkeypatch):
     (project / "hello.py").write_text("def hello():\n    return 1\n")
     with Platform(home) as app:
         workspace = app.workspaces.attach(project)
-        task = app.tasks.create(workspace.id, "当前任务目标", acceptance=("只读验证",), slice_id="slice-a")
-        other = app.tasks.create(workspace.id, "另一片任务", acceptance=("隔离验证",), slice_id="slice-b")
+        task = app.tasks.create(workspace.id, "Current task goal", acceptance=("Read-only verification",), slice_id="slice-a")
+        other = app.tasks.create(workspace.id, "Another task fragment", acceptance=("Isolation verification",), slice_id="slice-b")
         run = app.tasks.create_run(task.id, "fixture")
         other_run = app.tasks.create_run(other.id, "fixture")
         engine = app.context(run_id=run.id)
@@ -90,8 +90,8 @@ def test_task_cli_reads_current_run_task_not_user_supplied_id(state, capsys):
     source.mkdir()
     (source / "praxismesh-plugin.toml").write_text('''schema_version=1
 id="example.task"
-name="只读任务"
-description="通过真实Run绑定"
+name="Read-only task"
+description="Bound through an actual Run"
 version="1.0.0"
 requires_praxismesh=">=2.0.0a1,<3"
 permissions=["context.read"]
@@ -114,14 +114,14 @@ capability="task.get"
     assert value["result"]["id"] == state["task"].id and value["result"]["goal"] == state["task"].goal
     arguments.write_text(json.dumps({"task_id": "foreign"}))
     code, _, error = call(state, capsys, *command)
-    assert code == 2 and "身份只能由可信宿主绑定" in error
+    assert code == 2 and "only trusted hosts bind" in error
 
 
 @pytest.mark.parametrize("options, message", [
-    (("--platform-context",), "必须选择"),
-    (("--run-id", "missing"), "必须显式启用"),
-    (("--platform-context", "--run-id", "missing"), "Run 不存在"),
-    (("--platform-context", "--workspace-id", "missing"), "工作空间不存在"),
+    (("--platform-context",), "requires --workspace-id or --run-id"),
+    (("--run-id", "missing"), "requires explicit --platform-context"),
+    (("--platform-context", "--run-id", "missing"), "Run does not exist"),
+    (("--platform-context", "--workspace-id", "missing"), "Workspace does not exist"),
 ])
 def test_cli_context_is_explicit_and_requires_real_identity(state, capsys, options, message):
     install(state, capsys)
@@ -143,7 +143,7 @@ def test_json_arguments_cannot_override_cli_binding(state, capsys, key):
     install(state, capsys)
     code, _, error = invoke(state, capsys, arguments={"query": "needle", key: "foreign"},
                             options=("--platform-context", "--run-id", state["run"].id))
-    assert code == 2 and "身份只能由可信宿主绑定" in error
+    assert code == 2 and "only trusted hosts bind" in error
 
 
 def test_without_flag_does_not_expose_host_services(state, capsys):
@@ -156,7 +156,7 @@ def test_platform_flag_does_not_grant_manifest_permissions(state, capsys):
     install(state, capsys, grant=False)
     assert call(state, capsys, "enable", "example.platform")[0] == 2
     code, _, error = invoke(state, capsys, options=("--platform-context", "--workspace-id", state["workspace"].id))
-    assert code == 2 and "未启用" in error
+    assert code == 2 and "Plugin is disabled" in error
 
 
 def test_access_flag_cannot_turn_readonly_host_into_writer(state, capsys):
@@ -176,4 +176,4 @@ def test_platform_services_are_not_silently_ignored_by_process_mode(state, capsy
     arguments.write_text("{}")
     code, _, error = call(state, capsys, "--process-sandbox", "invoke", "example.platform", "map", "--arguments", str(arguments),
                           "--platform-context", "--workspace-id", state["workspace"].id)
-    assert code == 2 and "不支持 HostServices RPC" in error
+    assert code == 2 and "do not support HostServices RPC" in error

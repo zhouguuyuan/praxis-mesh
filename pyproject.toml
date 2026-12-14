@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "praxismesh"
 version = "2.0.0a1"
-description = "PraxisMesh：本地优先、与模型无关的 Agent 工作与组织平台"
+description = "A local-first, model-independent platform for agent work and organizations"
 requires-python = ">=3.11"
 readme = "README.md"
 license = "MIT"

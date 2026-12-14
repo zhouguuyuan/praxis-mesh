@@ -10,9 +10,9 @@ const unconfigured = {
 };
 const snapshot = {
   schema:'praxismesh.gateway-view/1',configured:true,url:'http://127.0.0.1:8000',sampled_at:1700000000,status:'partial',
-  health:{status:'error',error:'health 读取失败',active:[{alias:'supervisor',provider:'anthropic',model:'claude-opus',phase:'执行中',elapsed_s:2.4}],recent:[{ts:1700000000,alias:'worker',provider:'openai',model:'gpt-test',status:429,error_class:'rate_limit',latency_s:1.1}],usage:[{provider:'anthropic',requests:4,errors:null,input_tokens:null,output_tokens:120,cache_read_tokens:null,usage_complete:false}]},
-  models:{status:'error',error:'模型目录读取失败',providers:[{id:'anthropic',models:['claude-opus']}],pools:[{id:'legacy agentos-primary',targets:[{id:'target-a',model:'claude-opus',provider:'anthropic',agent:'worker'}]}]},
-  quota:{status:'error',error:'quota API 不可用',providers:[{id:'anthropic',billing:'subscription',metered:null,windows:[{window:'5h',source:'official_unavailable',stale:false,official_percent:null,used:null,limit:null,remaining:100,reset_in_s:null,fetched_age_s:null}]}]},
+  health:{status:'error',error:'health read failed',active:[{alias:'supervisor',provider:'anthropic',model:'claude-opus',phase:'Running',elapsed_s:2.4}],recent:[{ts:1700000000,alias:'worker',provider:'openai',model:'gpt-test',status:429,error_class:'rate_limit',latency_s:1.1}],usage:[{provider:'anthropic',requests:4,errors:null,input_tokens:null,output_tokens:120,cache_read_tokens:null,usage_complete:false}]},
+  models:{status:'error',error:'Model catalog read failed',providers:[{id:'anthropic',models:['claude-opus']}],pools:[{id:'legacy agentos-primary',targets:[{id:'target-a',model:'claude-opus',provider:'anthropic',agent:'worker'}]}]},
+  quota:{status:'error',error:'quota API unavailable',providers:[{id:'anthropic',billing:'subscription',metered:null,windows:[{window:'5h',source:'official_unavailable',stale:false,official_percent:null,used:null,limit:null,remaining:100,reset_in_s:null,fetched_age_s:null}]}]},
 };
 async function fixture(page: Page, gateway: unknown) {
   await page.route('**/api/**', async route => {
@@ -20,34 +20,34 @@ async function fixture(page: Page, gateway: unknown) {
     let body: unknown = {};
     if (url.pathname === '/api/workspaces') body = {workspaces:[workspace]};
     else if (url.pathname === '/api/tasks') body = {tasks:[]};
-    else if (url.pathname === '/api/runtimes') body = {runtimes:[{id:'fixture-cli',available:false,reason:'测试夹具，不执行模型'}]};
+    else if (url.pathname === '/api/runtimes') body = {runtimes:[{id:'fixture-cli',available:false,reason:'Test fixture; no model execution'}]};
     else if (url.pathname === '/api/events') body = {events:[]};
     else if (url.pathname === '/api/gateway') body = gateway;
     return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
 }
 
-test('未配置时提供连接指导而不假装离线', async ({page}) => {
+test('unconfigured gateway offers connection guidance without pretending to be offline', async ({page}) => {
   await fixture(page, unconfigured);
   await page.goto('/?page=gateway');
-  await expect(page.getByText('网关尚未连接',{exact:true})).toBeVisible();
+  await expect(page.getByText('Gateway not connected yet',{exact:true})).toBeVisible();
   await expect(page.getByText('praxismesh serve --gateway-url http://127.0.0.1:8000',{exact:true})).toBeVisible();
-  await expect(page.getByText('离线',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('Offline',{exact:true})).toHaveCount(0);
 });
 
-test('部分接口失败仍保留运行池并如实显示未知额度', async ({page}) => {
+test('partial API failure retains running pools and honestly shows unknown quota', async ({page}) => {
   await fixture(page, snapshot);
   await page.goto('/?page=gateway');
-  await expect(page.getByText('部分可用',{exact:true})).toBeVisible();
+  await expect(page.getByText('Partially available',{exact:true})).toBeVisible();
   await expect(page.getByText('legacy agentos-primary',{exact:true})).toBeVisible();
-  await expect(page.getByText('health 读取失败',{exact:true})).toBeVisible();
-  await expect(page.getByText('官方额度不可用',{exact:true})).toBeVisible();
+  await expect(page.getByText('health read failed',{exact:true})).toBeVisible();
+  await expect(page.getByText('Official quota unavailable',{exact:true})).toBeVisible();
   await expect(page.getByText('100',{exact:true})).toHaveCount(0);
-  await page.getByText('查看已报告用量',{exact:true}).click();
-  await expect(page.getByText('仅已报告部分',{exact:true})).toBeVisible();
+  await page.getByText('View reported usage',{exact:true}).click();
+  await expect(page.getByText('Reported portion only',{exact:true})).toBeVisible();
 });
 
-test('完整快照在 390px 无水平溢出且只发 GET', async ({page}) => {
+test('complete snapshot fits 390px without horizontal overflow and sends only GET', async ({page}) => {
   const methods: string[] = [];
   const urls: string[] = [];
   page.on('request', request => {
@@ -56,15 +56,15 @@ test('完整快照在 390px 无水平溢出且只发 GET', async ({page}) => {
   await fixture(page, {...snapshot, status:'online', health:{...snapshot.health, status:'ok', error:null}, models:{...snapshot.models, status:'ok', error:null}, quota:{...snapshot.quota, status:'ok', error:null}});
   await page.setViewportSize({width:390,height:844});
   await page.goto('/?page=gateway');
-  await page.getByText('查看已报告用量',{exact:true}).click();
-  await expect(page.getByText('调用尝试',{exact:true})).toBeVisible();
+  await page.getByText('View reported usage',{exact:true}).click();
+  await expect(page.getByText('Call attempts',{exact:true})).toBeVisible();
   expect(methods.every(method => method === 'GET')).toBe(true);
   expect(urls.some(url => url.includes('/v1') || url.includes('/chat/completions'))).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= 390)).toBe(true);
 });
 
-// 真实浏览器 → Vite → FastAPI → 本机合成网关，不连接生产网关或模型。
-test('真实只读链路展示运行模型池且不转发平台凭据',async({page},testInfo)=>{
+// Real browser → Vite → FastAPI → local synthetic gateway; no production gateway or model is contacted.
+test('real read-only chain shows running pools without forwarding platform credentials',async({page},testInfo)=>{
   const calls:{path:string;method:string;authorization?:string;cookie?:string}[]=[];
   const server=createServer((req,res)=>{
     calls.push({path:req.url??'',method:req.method??'',authorization:req.headers.authorization,cookie:req.headers.cookie});
@@ -78,21 +78,21 @@ test('真实只读链路展示运行模型池且不转发平台凭据',async({pa
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(58766,'127.0.0.1',resolve);});
   try {
     await page.goto('/');
-    await page.getByRole('button',{name:'设置',exact:true}).click();
-    await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
-    await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
-    await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByLabel(/local platform access token/).fill('browser-integration-test-only');
+    await page.getByRole('button',{name:'Apply connection to this page',exact:true}).click();
+    await expect(page.getByText('Local platform connected',{exact:true})).toBeVisible();
     const response=page.waitForResponse(result=>new URL(result.url()).pathname==='/api/gateway');
-    await page.getByRole('button',{name:'网关',exact:true}).click();
+    await page.getByRole('button',{name:'Gateway',exact:true}).click();
     const data=await (await response).json();
     expect(data.status).toBe('online');
     expect(JSON.stringify(data)).not.toContain('not-for-the-page');
     await expect(page.locator('.gateway-pool')).toContainText('fixture-model');
-    await expect(page.getByText('未计量，无法判断额度',{exact:true})).toBeVisible();
+    await expect(page.getByText('Unmetered; quota cannot be determined',{exact:true})).toBeVisible();
     expect(calls.map(call=>call.path).sort()).toEqual(['/admin/health','/admin/model-config','/admin/quota']);
     expect(calls.every(call=>call.method==='GET'&&!call.authorization&&!call.cookie)).toBe(true);
     await expect(page.locator('.inspector')).toHaveCount(0);
-    await expect(page.getByRole('region',{name:'真实运行活动'})).toHaveCount(0);
+    await expect(page.getByRole('region',{name:'Actual run activity'})).toHaveCount(0);
     await page.setViewportSize({width:1440,height:1000});
     await page.screenshot({path:testInfo.outputPath('gateway-desktop.png')});
     await page.setViewportSize({width:390,height:844});

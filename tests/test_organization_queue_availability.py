@@ -1,4 +1,4 @@
-"""自动认领跳过尚不能安全接管的任务，不把任务锁当作角色或资源锁。"""
+"""Automatic claiming skips unsafe takeover candidates; Task locks are not Role/resource locks."""
 import pytest
 
 from praxismesh.sdk import Platform
@@ -11,11 +11,11 @@ def queue(tmp_path):
     with Platform(tmp_path / 'state') as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('队列可用性', workspace_id=workspace.id)
-        role = service.create_role(org.id, '交付')
+        org = service.create('Queue availability', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Delivery')
         agent = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, role.id)
-        work = service.create_task(role.id, workspace.id, '旧资源未停止', ('结果可核实',), priority=100)
+        work = service.create_task(role.id, workspace.id, 'Old resources not stopped', ('Verifiable result',), priority=100)
         execution = service.claim(lease.id, lease.token, work.id)
         service.checkpoint(execution.id, lease.token, {'artifacts': ['old-result.txt']})
         child = service.internal(execution.id, lease.token, 'old-native-child')
@@ -27,7 +27,7 @@ def queue(tmp_path):
 
 def test_default_claim_skips_only_task_with_unconfirmed_old_resources(queue):
     platform, service, workspace, _org, role, old_task, old_execution, child, lease = queue
-    ready = service.create_task(role.id, workspace.id, '独立可执行工作', ('结果可核实',))
+    ready = service.create_task(role.id, workspace.id, 'Independent executable work', ('Verifiable result',))
     selected = service.claim(lease.id, lease.token)
     assert selected.task_id == ready.id
     assert service.get_execution(old_execution.id).cleanup == 'unknown'
@@ -46,10 +46,10 @@ def test_no_available_task_returns_idle_without_creating_an_execution(queue):
 
 def test_explicit_unsafe_takeover_still_rejects_then_restores_checkpoint(queue):
     _platform, service, _workspace, _org, _role, task, old_execution, child, lease = queue
-    with pytest.raises(ValueError, match='清理'):
+    with pytest.raises(ValueError, match='cleanup'):
         service.claim(lease.id, lease.token, task.id)
     service.confirm_cleanup(old_execution.id, owner_stopped=True,
-                            evidence={'host': '测试宿主已核实旧资源退出'})
+                            evidence={'host': 'Test host verified prior resource exit'})
     selected = service.claim(lease.id, lease.token)
     assert selected.task_id == task.id
     assert selected.checkpoint == {'artifacts': ['old-result.txt']}
@@ -58,12 +58,12 @@ def test_explicit_unsafe_takeover_still_rejects_then_restores_checkpoint(queue):
 
 def test_unknown_external_effect_remains_available_for_investigation(queue):
     _platform, service, workspace, _org, role, _task, old_execution, _child, lease = queue
-    available = service.create_task(role.id, workspace.id, '核实已发生的外部动作', ('结果可核实',))
+    available = service.create_task(role.id, workspace.id, 'Verify actual external action', ('Verifiable result',))
     execution = service.claim(lease.id, lease.token, available.id)
-    service.prepare_effect(execution.id, lease.token, 'external-1', '只核实，不盲目重放')
+    service.prepare_effect(execution.id, lease.token, 'external-1', 'Verify only; never blindly replay')
     service.finish(execution.id, lease.token, 'interrupted')
     selected = service.claim(lease.id, lease.token)
     assert selected.task_id == available.id
-    with pytest.raises(ValueError, match='未知'):
-        service.prepare_effect(selected.id, lease.token, 'external-1', '禁止盲目重放')
+    with pytest.raises(ValueError, match='unknown'):
+        service.prepare_effect(selected.id, lease.token, 'external-1', 'No blind replay')
     assert service.get_execution(old_execution.id).cleanup == 'unknown'

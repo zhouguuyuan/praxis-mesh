@@ -1,4 +1,4 @@
-"""浏览器集成测试独有的本地服务，不读取生产数据或调用模型。"""
+"""Local service dedicated to browser integration tests; does not read production data or call models."""
 from contextlib import ExitStack
 from pathlib import Path
 import os
@@ -15,7 +15,7 @@ from praxismesh.runtime.claude_code import ClaudeCodeRuntime
 
 
 class BrowserAnalysisRuntime(ClaudeCodeRuntime):
-    """真实子进程只运行本仓合成输出脚本，不是 Claude 模型或 OS 沙箱验收。"""
+    """The real subprocess runs only this repository’s synthetic output script; it is not acceptance of a Claude model or OS sandbox."""
     name = "browser-analysis-fixture"
     supports_read_only = True
     supports_resume = False
@@ -26,7 +26,7 @@ class BrowserAnalysisRuntime(ClaudeCodeRuntime):
 
 
 class BrowserTaskDefinitionRuntime(BrowserAnalysisRuntime):
-    """只回报实际收到的 Task 定义，用于浏览器输入到原生请求的消费测试。"""
+    """Reports only the Task definition actually received, for testing consumption from browser input to native request."""
     name = "browser-definition-fixture"
 
     def command(self, request):
@@ -41,7 +41,7 @@ def browser_terminal(home, *, terminal=False):
 
         def start(self, request):
             if not terminal:
-                raise NotImplementedError("浏览器测试 PTY 需要显式 opt-in")
+                raise NotImplementedError("Browser PTY test requires explicit opt-in")
             return super().start(request)
 
     adapter = BrowserTerminal(home, native_runtime="custom", executable=sys.executable,
@@ -69,7 +69,7 @@ if __name__ == "__main__":
         if os.environ.get("PRAXISMESH_TEST_CONTEXT_INDEX") == "1":
             from praxismesh.vectors import QdrantMemoryIndex
             class BrowserEncoder:
-                # 仅验证浏览器消费真实本地索引，不是 BGE 质量实验。
+                # Verifies only that the browser consumes a real local index; this is not a BGE quality experiment.
                 dimension = 2
                 model_id = "browser-synthetic-2d"
                 def encode(self, texts):

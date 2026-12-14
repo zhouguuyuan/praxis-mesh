@@ -1,4 +1,4 @@
-"""已部署 Orchestra 的有界只读目录；不读取配置、不导入插件、不验证模型。"""
+"""Bounded read-only catalog for deployed Orchestra; never reads configuration, imports plugins or validates models."""
 from __future__ import annotations
 
 import json
@@ -16,9 +16,9 @@ SCHEMA = 'orchestra.execution-targets.v1'
 _ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z')
 _MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z')
 _REASONS = {
-    'executor_unavailable': '此目标尚不支持无头任务执行，可用于原生 Super 会话。',
-    'backend_plugin_disabled': '可选执行后端已停用，请在 Orchestra 中明确配置。',
-    'cli_unavailable': '未发现所需的本机执行程序，请先安装并配置。',
+    'executor_unavailable': 'This target does not support headless tasks yet; it can serve native Super sessions.',
+    'backend_plugin_disabled': 'Optional execution backend is disabled; explicitly configure it in Orchestra.',
+    'cli_unavailable': 'Required local executable not found; install and configure it first.',
 }
 
 
@@ -29,7 +29,7 @@ class TargetCatalogError(ValueError):
 
 
 def _invalid():
-    raise TargetCatalogError(502, '插件执行目录不兼容或不完整；请更新插件并刷新，不自动选择目标。')
+    raise TargetCatalogError(502, 'Plugin execution catalog is incompatible or incomplete; update the plugin and refresh, without automatic target selection.')
 
 
 def project(data):
@@ -52,7 +52,7 @@ def project(data):
                             'claude-official','codex-official','claude-native','codex-native',
                             'gateway','codex-gateway','seatmux'} else 'unknown',
                         'task_supported': row['task_supported'], 'available': available,
-                        'reason': None if available else _REASONS.get(code, '本地执行前提尚未满足，请在 Orchestra 控制台检查。'),
+                        'reason': None if available else _REASONS.get(code, 'Local execution prerequisites are unmet; inspect the Orchestra console.'),
                         'authentication_verified': False, 'generation_verified': False,
                         'served_model': None, 'selected_account': None})
     pool = data.get('default_pool')
@@ -71,14 +71,14 @@ def project(data):
 def describe(manager, plugin_id):
     from .plugins.deployment import REQUIRED_PERMISSIONS
     if plugin_id != 'orchestra':
-        raise TargetCatalogError(404, '此插件未声明受支持的执行目标目录。')
+        raise TargetCatalogError(404, 'This plugin declares no supported execution-target catalog.')
     plugin = manager.get(plugin_id)
     if not plugin['enabled'] or not plugin['compatible'] or not REQUIRED_PERMISSIONS <= set(plugin['granted_permissions']):
-        raise TargetCatalogError(403, '插件未启用、权限不足或版本不兼容；不会读取或执行插件代码。')
+        raise TargetCatalogError(403, 'Plugin disabled, permissions insufficient or version incompatible; plugin code will not be read or executed.')
     deployment = plugin['source'].get('deployment')
     state = deployment.get('service_state', {}) if deployment else {}
     if state.get('status') != 'ready' or not state.get('url'):
-        raise TargetCatalogError(409, '插件自有服务尚未就绪；请在扩展页启用服务并刷新状态。')
+        raise TargetCatalogError(409, 'Plugin-owned service is not ready; enable the service on the extensions page and refresh status.')
     try:
         url = validate_gateway_url(state['url'])
         return project(_get(url, '/v1/execution-targets'))
@@ -86,12 +86,12 @@ def describe(manager, plugin_id):
         raise
     except HTTPError as exc:
         if exc.code == 404:
-            raise TargetCatalogError(409, '当前插件版本不支持执行目录；请在插件市场升级后重试。') from exc
-        raise TargetCatalogError(503, '插件目录暂不可读取；未自动重试或选择其他服务。') from exc
+            raise TargetCatalogError(409, 'Current plugin version lacks execution-catalog support; upgrade through the marketplace before retrying.') from exc
+        raise TargetCatalogError(503, 'Plugin catalog is temporarily unreadable; no automatic retry or alternate service selection.') from exc
     except (URLError, TimeoutError, OSError) as exc:
-        raise TargetCatalogError(503, '无法连接插件自有服务；请检查扩展页状态后重试。') from exc
+        raise TargetCatalogError(503, 'Cannot connect to plugin-owned service; inspect its extensions-page status before retrying.') from exc
     except (ValueError, TypeError, KeyError) as exc:
-        raise TargetCatalogError(502, '插件目录地址或响应无效；未读取其他服务或本机配置。') from exc
+        raise TargetCatalogError(502, 'Invalid plugin catalog address/response; no other service or local configuration was read.') from exc
 
 
 NATIVE_TIMEOUT = 5
@@ -99,14 +99,14 @@ NATIVE_OUTPUT_LIMIT = 1024 * 1024
 
 
 def _native_catalog(deployment):
-    """隔离入口只做声明的能力发现；同时限制时间、两条输出流和自有后代。"""
+    """Isolated entry performs declared capability discovery only, bounding time, both output streams and owned descendants."""
     from .runtime.process import ProcessRuntime
     native = deployment['runtime']['native']
     command = [deployment['python'], '-I', '-m', native['module'], *native['discovery_arguments']]
     buffers = {'stdout': bytearray(), 'stderr': bytearray()}
     deadline = time.monotonic() + NATIVE_TIMEOUT
     log = Path(deployment['home']) / 'native-catalog.log'
-    # 私有日志拒绝链接，不把插件 stderr 或配置路径回显给 API 调用方。
+    # Private logs reject links; never echo plugin stderr or configuration paths to API callers.
     fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'wb') as stream:
         os.fchmod(stream.fileno(), 0o600)
@@ -121,7 +121,7 @@ def _native_catalog(deployment):
                 while selector.get_map():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise TargetCatalogError(503, '原生能力发现超时；未自动重试，请检查插件私有日志。')
+                        raise TargetCatalogError(503, 'Native capability discovery timed out; no automatic retry; inspect private plugin logs.')
                     for key, _ in selector.select(min(remaining, 0.1)):
                         chunk = os.read(key.fileobj.fileno(), 64 * 1024)
                         if not chunk:
@@ -130,13 +130,13 @@ def _native_catalog(deployment):
                         room = NATIVE_OUTPUT_LIMIT - sum(map(len, buffers.values()))
                         buffers[key.data].extend(chunk[:max(room, 0)])
                         if len(chunk) > room:
-                            raise TargetCatalogError(502, '原生能力目录输出超过预算；未尝试其他入口。')
+                            raise TargetCatalogError(502, 'Native capability catalog output exceeds budget; no other entry attempted.')
             try:
                 code = process.wait(timeout=max(0.001, deadline - time.monotonic()))
             except subprocess.TimeoutExpired as exc:
-                raise TargetCatalogError(503, '原生能力发现超时；未自动重试。') from exc
+                raise TargetCatalogError(503, 'Native capability discovery timed out; no automatic retry.') from exc
             if code:
-                raise TargetCatalogError(503, '原生能力发现失败；请检查插件私有日志，不自动登录或调用模型。')
+                raise TargetCatalogError(503, 'Native capability discovery failed; inspect private plugin logs; no automatic login or model calls.')
         finally:
             ProcessRuntime._terminate_group(process)
             process.stdout.close()
@@ -145,7 +145,7 @@ def _native_catalog(deployment):
     try:
         return json.loads(buffers['stdout'])
     except (ValueError, UnicodeError) as exc:
-        raise TargetCatalogError(502, '原生能力发现未返回有效 JSON；请检查插件版本和私有日志。') from exc
+        raise TargetCatalogError(502, 'Native capability discovery returned invalid JSON; inspect plugin version and private logs.') from exc
 
 
 def project_native(data, channels):
@@ -178,15 +178,15 @@ def project_native(data, channels):
 def describe_native(manager, plugin_id):
     from .plugins.deployment import REQUIRED_PERMISSIONS, _check_deployment
     if plugin_id != 'orchestra':
-        raise TargetCatalogError(404, '此插件未声明受支持的原生能力目录。')
+        raise TargetCatalogError(404, 'This plugin declares no supported native capability catalog.')
     plugin = manager.get(plugin_id)
     if not plugin['enabled'] or not plugin['compatible'] or not REQUIRED_PERMISSIONS <= set(plugin['granted_permissions']):
-        raise TargetCatalogError(403, '插件未启用、权限不足或版本不兼容；不会执行能力发现。')
+        raise TargetCatalogError(403, 'Plugin disabled, permissions insufficient or version incompatible; capability discovery will not execute.')
     deployment = plugin['source'].get('deployment')
     if not deployment or not deployment['runtime'].get('native'):
-        raise TargetCatalogError(409, '当前插件版本未声明原生任务；请在插件市场明确升级。')
+        raise TargetCatalogError(409, 'Current plugin version declares no native tasks; explicitly upgrade through the marketplace.')
     try:
         _check_deployment(manager, plugin, require_config=False)
         return project_native(_native_catalog(deployment), deployment['runtime']['native']['channels'])
     except OSError as exc:
-        raise TargetCatalogError(503, '原生能力发现无法启动；请检查已部署环境和私有日志。') from exc
+        raise TargetCatalogError(503, 'Cannot launch native capability discovery; inspect the deployed environment and private logs.') from exc

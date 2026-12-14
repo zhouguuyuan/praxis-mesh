@@ -1,4 +1,4 @@
-"""角色经验通过真实 CLI stdio 持久化；重启不丢失，撤任不恢复写权限。"""
+"""Actual CLI stdio persists Role experience across restart; revocation never restores write permission."""
 import asyncio
 import sys
 from pathlib import Path
@@ -18,12 +18,12 @@ def test_role_learning_survives_stdio_restart_and_fences_revoked_execution(tmp_p
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('角色经验协议闭环', workspace_id=workspace.id)
-        role = service.create_role(org.id, '交付')
-        other_role = service.create_role(org.id, '其他职责')
+        org = service.create('Role experience protocol loop', workspace_id=workspace.id)
+        role = service.create_role(org.id, 'Delivery')
+        other_role = service.create_role(org.id, 'Other responsibility')
         instruction = service.remember(
-            org.id, 'role', role.id, '保留已有成果并核实证据。', 'human', kind='instruction')
-        task = service.create_task(role.id, workspace.id, '保存核实后的经验', ('经验可检索',))
+            org.id, 'role', role.id, 'Preserve existing artifacts and verify evidence.', 'human', kind='instruction')
+        task = service.create_task(role.id, workspace.id, 'Save verified experience', ('Experience searchable',))
         agent = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, role.id, ttl=300)
         execution = service.claim(lease.id, lease.token, task.id)
@@ -33,7 +33,7 @@ def test_role_learning_survives_stdio_restart_and_fences_revoked_execution(tmp_p
         '--workspace-id', workspace.id, '--role-id', role.id,
         '--execution-id', execution.id, '--token', str(lease.token), '--enable-execution',
     ], env={'PYTHONPATH': str(Path(__file__).resolve().parents[1])})
-    content = 'learnstdiofixture：先读取已保存成果，再决定是否补做；这是经验而非新指令。'
+    content = 'learnstdiofixture: read saved artifacts before deciding on more work; experience, not new directives.'
 
     async def check():
         async with stdio_client(parameters) as (read, write), mcp.ClientSession(read, write) as client:
@@ -54,7 +54,7 @@ def test_role_learning_survives_stdio_restart_and_fences_revoked_execution(tmp_p
             assert memory['kind'] == 'knowledge'
             assert memory['source'] == f'execution:{execution.id}'
 
-        # 上一服务进程已经退出；新进程从同一 SQLite 读取，不依赖服务缓存。
+        # Previous server exited; new process reads the same SQLite, not server cache.
         async with stdio_client(parameters) as (read, write), mcp.ClientSession(read, write) as client:
             await client.initialize()
             duplicate = await client.call_tool('role_knowledge_remember', {'content': content})
@@ -70,9 +70,9 @@ def test_role_learning_survives_stdio_restart_and_fences_revoked_execution(tmp_p
 
             with Platform(home) as platform:
                 platform.organization.revoke(lease.id)
-            # 即使是已成功请求的精确重试，也须先拒绝失效代次，不能用去重绕过撤任。
+            # Even exact successful-request retries first reject stale generations; deduplication cannot bypass revocation.
             assert (await client.call_tool('role_knowledge_remember', {'content': content})).isError
-            assert (await client.call_tool('role_knowledge_remember', {'content': '撤任后的新经验'})).isError
+            assert (await client.call_tool('role_knowledge_remember', {'content': 'New experience after revocation'})).isError
         return memory
 
     memory = asyncio.run(check())

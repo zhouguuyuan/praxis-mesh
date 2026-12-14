@@ -1,4 +1,4 @@
-"""独立资源池/有界输出库的迁移契约；不占用宿主真实资源池。"""
+"""Independent resource-pool/bounded-output migration, without occupying actual host pools."""
 import fcntl
 import io
 import json
@@ -38,7 +38,7 @@ def test_snapshot_keeps_existing_locked_lease_visible_without_creating_new_pool(
     assert budget.snapshot(absent, _resources)['active_leases'] == []
     assert not absent.exists()
     lease = tmp_path / 'existing.lease'
-    # 合成的相同 flock/JSON 协议；新库必须消费旧持有者而非另建空池。
+    # Synthetic matching flock/JSON protocol; consume existing holders, never create an empty replacement pool.
     with lease.open('w+') as handle:
         json.dump({'cpu': 1, 'memory_mb': 512, 'cpu_ids': [0], 'pid': 999999,
                    'start_time': 'fixture-start', 'label': 'synthetic-holder'}, handle)

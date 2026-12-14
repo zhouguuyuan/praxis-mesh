@@ -7,9 +7,9 @@ import { join } from 'node:path';
 const headers = {Authorization: 'Bearer browser-integration-test-only'};
 
 async function connect(page: Page) {
-  await page.getByRole('button', {name: '设置', exact: true}).click();
-  await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
-  await page.getByRole('button', {name: '应用当前页面连接', exact: true}).click();
+  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  await page.getByLabel(/local platform access token/).fill('browser-integration-test-only');
+  await page.getByRole('button', {name: 'Apply connection to this page', exact: true}).click();
 }
 
 async function post(page: Page, path: string, data: unknown) {
@@ -23,16 +23,16 @@ async function seed(page: Page, root: string) {
   for (const path of paths) await mkdir(path);
   const workspaces = [];
   for (const path of paths) workspaces.push(await post(page, '/workspaces', {path, kind: 'persistent'}));
-  const org = await post(page, '/organizations', {name: '指令环境浏览器验收', workspace_id: workspaces[0].id});
+  const org = await post(page, '/organizations', {name: 'Directive environment browser acceptance', workspace_id: workspaces[0].id});
   await post(page, `/organizations/${org.id}/workspaces`, {workspace_id: workspaces[1].id});
-  const role = await post(page, `/organizations/${org.id}/roles`, {name: '持续研究'});
-  await page.getByRole('button', {name: '刷新数据', exact: true}).click();
-  await page.getByLabel('选择工作空间').selectOption(workspaces[0].id);
+  const role = await post(page, `/organizations/${org.id}/roles`, {name: 'Ongoing research'});
+  await page.getByRole('button', {name: 'Refresh data', exact: true}).click();
+  await page.getByLabel('Select workspace').selectOption(workspaces[0].id);
   await page.getByRole('button', {name: 'Agent', exact: true}).click();
   return {org, role, workspaces};
 }
 
-test('指令明确选择当前项目或跨环境，持久历史显示真实范围并在切换后重置', async ({page}, testInfo) => {
+test('directives explicitly choose the current project or cross-environment; persisted history shows the real scope and resets after switching', async ({page}, testInfo) => {
   const root = await mkdtemp(join(tmpdir(), 'praxismesh-directive-scope-'));
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -40,42 +40,42 @@ test('指令明确选择当前项目或跨环境，持久历史显示真实范�
     await page.goto('/');
     await connect(page);
     const {org, role, workspaces} = await seed(page, root);
-    const panel = page.getByRole('region', {name: '组织与任职', exact: true});
-    await panel.getByLabel('人类输入意图').selectOption('directive');
-    await expect(panel.getByLabel('指令工作环境范围')).toHaveValue('current');
-    await panel.getByLabel('原始内容', {exact: true}).fill('仅当前环境使用的数据约束');
+    const panel = page.getByRole('region', {name: 'Organization and assignments', exact: true});
+    await panel.getByLabel('Human input intent').selectOption('directive');
+    await expect(panel.getByLabel('Directive environment scope')).toHaveValue('current');
+    await panel.getByLabel('Original content', {exact: true}).fill('Data constraint for current environment only');
     const sent = page.waitForResponse(response => response.url().endsWith('/interact') && response.request().method() === 'POST');
-    await panel.getByRole('button', {name: '保存并交给此职责', exact: true}).click();
+    await panel.getByRole('button', {name: 'Save and send to this responsibility', exact: true}).click();
     const first = await (await sent).json();
     expect(first.workspace_id).toBe(workspaces[0].id);
     expect(first.role_id).toBe(role.id);
-    await expect(panel.getByRole('status').getByRole('region', {name: '已保存的指令范围'})).toContainText(workspaces[0].id);
+    await expect(panel.getByRole('status').getByRole('region', {name: 'Saved directive scope'})).toContainText(workspaces[0].id);
 
-    await panel.getByLabel('指令工作环境范围').selectOption('organization');
-    await panel.getByLabel('原始内容', {exact: true}).fill('同一职责跨环境保留真实错误');
+    await panel.getByLabel('Directive environment scope').selectOption('organization');
+    await panel.getByLabel('Original content', {exact: true}).fill('Same responsibility retains actual errors across environments');
     const secondSent = page.waitForResponse(response => response.url().endsWith('/interact') && response.request().method() === 'POST');
-    await panel.getByRole('button', {name: '保存并交给此职责', exact: true}).click();
+    await panel.getByRole('button', {name: 'Save and send to this responsibility', exact: true}).click();
     const second = await (await secondSent).json();
     expect(second.workspace_id).toBeNull();
     expect(second.role_id).toBe(role.id);
-    await expect(panel.getByRole('status').getByRole('region', {name: '已保存的指令范围'})).toContainText('同组织全部工作环境');
-    await expect(panel.getByLabel('指令工作环境范围')).toHaveValue('current');
+    await expect(panel.getByRole('status').getByRole('region', {name: 'Saved directive scope'})).toContainText('All working environments in this organization');
+    await expect(panel.getByLabel('Directive environment scope')).toHaveValue('current');
 
-    await panel.getByLabel('指令工作环境范围').selectOption('organization');
-    await page.getByLabel('选择工作空间').selectOption(workspaces[1].id);
-    // App 切换 Workspace 会重建工作台；重新选择意图，不把旧表单状态当持久数据。
-    await panel.getByLabel('人类输入意图').selectOption('directive');
-    await expect(panel.getByLabel('指令工作环境范围')).toHaveValue('current');
-    const history = panel.getByRole('region', {name: '角色历史指令', exact: true});
-    await expect(history.locator(`article[data-directive-id="${first.id}"]`)).toContainText('不适用于当前工作环境');
-    await expect(history.locator(`article[data-directive-id="${second.id}"]`)).toContainText('同组织全部工作环境');
+    await panel.getByLabel('Directive environment scope').selectOption('organization');
+    await page.getByLabel('Select workspace').selectOption(workspaces[1].id);
+    // App Switching Workspace rebuilds the workbench; intent is selected again and old form state is not treated as persisted data.
+    await panel.getByLabel('Human input intent').selectOption('directive');
+    await expect(panel.getByLabel('Directive environment scope')).toHaveValue('current');
+    const history = panel.getByRole('region', {name: 'Role directive history', exact: true});
+    await expect(history.locator(`article[data-directive-id="${first.id}"]`)).toContainText('does not apply to the current environment');
+    await expect(history.locator(`article[data-directive-id="${second.id}"]`)).toContainText('All working environments in this organization');
 
     await page.reload();
     await connect(page);
-    await page.getByLabel('选择工作空间').selectOption(workspaces[1].id);
+    await page.getByLabel('Select workspace').selectOption(workspaces[1].id);
     await page.getByRole('button', {name: 'Agent', exact: true}).click();
     await expect(history.locator(`article[data-directive-id="${first.id}"]`)).toContainText(workspaces[0].id);
-    await expect(history.locator(`article[data-directive-id="${first.id}"]`)).toContainText('不适用于当前工作环境');
+    await expect(history.locator(`article[data-directive-id="${first.id}"]`)).toContainText('does not apply to the current environment');
     const snapshot = await (await page.request.get(`/api/organizations/${org.id}/snapshot`, {headers})).json();
     expect(snapshot.directives).toHaveLength(2);
     expect(snapshot.agents).toEqual([]);
@@ -90,16 +90,16 @@ test('指令明确选择当前项目或跨环境，持久历史显示真实范�
   }
 });
 
-test('旧版响应缺失范围时显示未知，不将缺失字段冒充全环境指令', async ({page}) => {
+test('when a legacy response lacks scope, show unknown instead of passing the missing field off as an all-environment directive', async ({page}) => {
   const root = await mkdtemp(join(tmpdir(), 'praxismesh-directive-unknown-'));
   try {
     await page.goto('/');
     await connect(page);
     const {org, role} = await seed(page, root);
     const input = await post(page, `/organizations/${org.id}/intake`, {
-      content: '旧响应范围需核对', request_id: 'legacy-response', intent: 'directive', role_id: role.id,
+      content: 'Old response scope requires verification', request_id: 'legacy-response', intent: 'directive', role_id: role.id,
     });
-    // 仅模拟旧版传输缺失字段；数据库与指令来源仍由真实 API 保存。
+    // Only simulates fields missing from a legacy transport; the database and directive sources are still saved by the real API.
     await page.route(`**/api/organizations/${org.id}/snapshot`, async route => {
       const response = await route.fetch();
       const snapshot = await response.json();
@@ -108,11 +108,11 @@ test('旧版响应缺失范围时显示未知，不将缺失字段冒充全环�
       }
       await route.fulfill({response, json: snapshot});
     });
-    const panel = page.getByRole('region', {name: '组织与任职', exact: true});
-    await panel.getByRole('button', {name: '刷新组织状态', exact: true}).click();
-    const article = panel.getByRole('region', {name: '角色历史指令', exact: true}).locator(`article[data-directive-id="${input.id}"]`);
-    await expect(article).toContainText('未知：此响应未提供范围');
-    await expect(article).not.toContainText('同组织全部工作环境');
+    const panel = page.getByRole('region', {name: 'Organization and assignments', exact: true});
+    await panel.getByRole('button', {name: 'Refresh organization status', exact: true}).click();
+    const article = panel.getByRole('region', {name: 'Role directive history', exact: true}).locator(`article[data-directive-id="${input.id}"]`);
+    await expect(article).toContainText('Unknown: scope absent from this response');
+    await expect(article).not.toContainText('All working environments in this organization');
   } finally {
     await rm(root, {recursive: true, force: true});
   }

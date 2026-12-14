@@ -1,20 +1,20 @@
-# Agent 入口
+# Agent entry
 
-PraxisMesh 提供平台中立的 CLI、SDK 和本地 API；部署不要求某一种 Agent 客户端。仓库开发约束见 [CLAUDE.md](CLAUDE.md)，部署的参数、JSON 契约和失败恢复统一维护在 [Agent 部署说明](docs/AGENT_DEPLOYMENT.md)。
+PraxisMesh provides a platform-neutral CLI, SDK, and local API without requiring a particular agent client. See [CLAUDE.md](CLAUDE.md) for development boundaries. Deployment arguments, JSON contracts, and recovery procedures have one home in the [agent deployment guide](docs/AGENT_DEPLOYMENT.md).
 
-## 安装和运行
+## Install and run
 
-仅在当前任务已授权安装依赖、创建本地实例并启动服务时执行。在源码根目录，一条命令为：
+Run this only when the current task authorizes dependency installation, local instance creation, and service startup. From the source root:
 
 ```bash
 python3 scripts/bootstrap.py
 ```
 
-这是**前台服务**。Agent 使用自己的长任务／后台终端能力持有进程，解析 stdout 的 JSON，等待 `status=ready`；stderr 是日志。`--no-serve` 的 `installed` 不能当作服务成功。不要把日志中的进程退出或一次模型响应当作业务验收。
+This is a **foreground service**. Hold the process with the agent's long-running task or background terminal capability. Parse stdout JSON and wait for `status=ready`; stderr contains logs. `installed` with `--no-serve` does not establish service readiness. Process exit or one model response does not establish task acceptance.
 
-完整源码路径需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；拿到可信的含 UI wheel 时可用 `--wheel /path/to/package.whl`，无需 Node。只需 Core/API 时显式 `--api-only`。Orchestra 是[独立项目及市场可选集成](docs/PLUGINS.md#orchestra-可选插件)，不随平台安装。个人接入可在同一命令加 `--client claude-code --client-home "$HOME"`（Codex 改用 `--client codex`）；producer 一并部署对应 skill 和受支持 hooks，保留无关配置，下一会话加载。`client-home` 是用户 HOME／项目根，不是 `.claude` 子目录。具体目录、令牌与健康检查见部署说明，不复制维护另一套安装步骤。
+A full source installation requires Linux, Python ≥3.11 with venv, Node ≥22.12, and npm. With a trusted UI-inclusive wheel, use `--wheel /path/to/package.whl` without Node. For Core/API only, explicitly select `--api-only`. Orchestra is an independent project and optional marketplace integration described in [plugins](docs/PLUGINS.md); it is not installed with the platform. Personal integration may add `--client claude-code --client-home "$HOME"` to the same command (use `--client codex` for Codex). The producer installs the corresponding skill and supported hooks, preserves unrelated configuration, and loads on the next session. `client-home` is the user HOME or project root, not the `.claude` subdirectory. Refer to the deployment guide for directories, tokens, and health checks rather than maintaining duplicate installation steps.
 
-## 修改源码
+## Modify source
 
 ```bash
 python -m pip install -e '.[api,dev]'
@@ -22,8 +22,8 @@ python -m praxismesh --help
 python -m pytest tests/test_bootstrap.py tests/test_serve_credentials.py tests/test_health_api.py -q
 ```
 
-只运行与修改相关的测试，每批最多三个文件；重作业前测量资源。不默认调用真实模型、启用业务执行、修改用户设置或切换现有服务。生产授权与源码修改分开。
+Run only relevant tests, in batches of at most three files, and measure resources before heavy work. Do not call real models, enable business execution, modify user settings, or switch existing services by default. Production authorization is separate from source changes.
 
-- 产品和 Python 包均为 `praxismesh`；共享领域行为从 `Platform` 调用，不另建 CLI/API 专属状态。
-- [README](README.md) 给出产品与入口；[贡献指南](CONTRIBUTING.md) 给出开发流程；[组织说明](docs/ORGANIZATION.md) 解释 Agent／Role／Task 契约。
-- 原生 Runtime 的权限与审批继续生效；本文件不是跨工具的权限批准。
+- Both the product and Python package are named `praxismesh`. Call shared domain behavior through `Platform`; do not create CLI/API-specific state.
+- The [README](README.md) introduces the product and entry points; [contributing](CONTRIBUTING.md) describes development; the [organization guide](docs/ORGANIZATION.md) defines Agent/Role/Task contracts.
+- Native runtime permissions and approvals remain authoritative. This file does not grant cross-tool permission.

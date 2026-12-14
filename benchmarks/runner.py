@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""有界、显式执行的本机对照实验；独立验收，不提供 Agent 推理循环。"""
+"""Bounded explicit local comparisons with independent acceptance, without an Agent reasoning loop."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 
-# 源码脚本明确使用同一 checkout 的一方代码；不修改 PYTHONPATH 或原生子进程环境。
+# Source scripts use first-party code from the same checkout without changing PYTHONPATH/native subprocess environments.
 _source = Path(__file__).resolve().parents[1]
 if __name__ == "__main__" and (_source / "praxismesh" / "sdk.py").is_file():
     sys.path.insert(0, str(_source))
@@ -32,12 +32,12 @@ MAX_FIXTURE = 2 * 1024 * 1024
 
 def fixture_path(value):
     if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
-        raise ValueError("fixture 必须使用明确的相对 POSIX 文件路径")
+        raise ValueError("fixture requires explicit relative POSIX file paths")
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in {".", ".."} for part in value.split("/")) or not path.parts:
-        raise ValueError("fixture 路径不能逃逸工作目录")
+        raise ValueError("fixture paths must not escape the workspace")
     if path.parts[0] in {".git", ".agentos", ".praxismesh", ".claude", ".codex", ".opencode"} or path.name.startswith(".env"):
-        raise ValueError("fixture 不导入 Git/平台/原生权限配置或环境凭据")
+        raise ValueError("fixture cannot import Git/platform/native permission configuration or environment credentials")
     return path
 
 
@@ -53,32 +53,32 @@ class BenchmarkCase:
 
     def __post_init__(self):
         if not isinstance(self.id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", self.id):
-            raise ValueError("case id 必须是非敏感的简短标识")
+            raise ValueError("case id must be a short nonsensitive identifier")
         if not isinstance(self.goal, str) or not self.goal.strip() or len(self.goal) > 4000:
-            raise ValueError("goal 必须是 1–4000 字符的明确目标")
+            raise ValueError("goal must be an explicit1–4000-character outcome")
         if not isinstance(self.files, dict) or not 1 <= len(self.files) <= 128:
-            raise ValueError("每例需 1–128 个显式 fixture 文件，不自动复制业务仓库")
+            raise ValueError("Each case requires 1–128 explicit fixture files; business repositories are never copied automatically")
         total = 0
         for name, content in self.files.items():
             fixture_path(name)
             if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_FILE:
-                raise ValueError("fixture 内容须为不超过 256 KiB 的文本")
+                raise ValueError("fixture content must be text within 256 KiB")
             total += len(content.encode("utf-8"))
         if total > MAX_FIXTURE:
-            raise ValueError("单例 fixture 总预算为 2 MiB")
+            raise ValueError("Per-case fixture budget is2 MiB")
         if not isinstance(self.features, TaskFeatures):
-            raise ValueError("features 须为 TaskFeatures")
+            raise ValueError("features must be TaskFeatures")
         if isinstance(self.memories, str) or len(self.memories) > 10 or any(
             not isinstance(value, str) or not value.strip() or len(value) > 4000 for value in self.memories
         ):
-            raise ValueError("显式 seeded memories 最多十条，每条 1–4000 字符")
+            raise ValueError("Explicit seeded memories permit at most ten items, each 1–4000 characters")
         if self.handoff_goal is not None and (
             not isinstance(self.handoff_goal, str) or not self.handoff_goal.strip()
             or len(self.handoff_goal) > 4000 or self.handoff_goal.strip() == self.goal.strip()
         ):
-            raise ValueError("handoff_goal 须为 1–4000 字符的独立子目标，不能把重复原目标包装成协作")
+            raise ValueError("handoff_goal must be an independent 1–4000-character subgoal, not a repeated original goal presented as collaboration")
         if self.handoff_features is not None and not isinstance(self.handoff_features, TaskFeatures):
-            raise ValueError("handoff_features 须为显式 TaskFeatures 或 None")
+            raise ValueError("handoff_features must be explicit TaskFeatures or None")
         object.__setattr__(self, "files", dict(self.files))
         object.__setattr__(self, "memories", tuple(self.memories))
 
@@ -90,9 +90,9 @@ class Verification:
 
     def __post_init__(self):
         if type(self.goal_verified) not in (bool, type(None)):
-            raise ValueError("独立验收须明确 true/false/null")
+            raise ValueError("Independent acceptance must explicitly be true/false/null")
         if self.goal_verified is True and (not isinstance(self.evidence, str) or not self.evidence.strip()):
-            raise ValueError("验收成功需要独立事实证据，不接受退出码或 Agent 自报")
+            raise ValueError("Successful acceptance requires independent factual evidence, not exit codes or Agent self-reports")
 
 
 def private_json(path, value):
@@ -108,7 +108,7 @@ def append_json(path, value):
 
 
 def observations(result, home):
-    """只读取自有进程日志中的事实；不从 token、alias 或候选数量推导成本/复用。"""
+    """Read facts only from owned process logs; never infer costs/reuse from tokens, aliases or candidate counts."""
     observed = {"permission_denied": False, "usage": [], "native_receipt": None,
                 "reported_cost_usd": None, "observations_truncated": False, "events_complete": True}
     filename = result.get("events_path")
@@ -117,7 +117,7 @@ def observations(result, home):
         return observed
     path = Path(filename).resolve()
     if not path.is_relative_to(home.resolve()):
-        raise ValueError("原始事件路径不属于本实验状态目录")
+        raise ValueError("Raw event path is outside this experiment state directory")
     with path.open("rb") as stream:
         while line := stream.readline(4 * 1024 * 1024 + 1):
             if len(line) > 4 * 1024 * 1024:
@@ -159,7 +159,7 @@ def observe_safely(result, home):
 
 def collaborative_run(api, parent, case, workspace, *, runtime, model, timeout,
                       bindings, profiles, routed, handoff_verifier):
-    """显式两阶段宿主计划；真实验收后经现有 Task.complete/depend 交付，不生成规划循环。"""
+    """Explicit two-stage host plan; deliver through existing Task.complete/depend only after actual acceptance, without a planning loop."""
     stages, handoff, error, interrupted = [], None, None, None
     permission_denied = False
 
@@ -196,19 +196,19 @@ def collaborative_run(api, parent, case, workspace, *, runtime, model, timeout,
         observed = first["observations"]
         if (first["status"] != "succeeded" or observed.get("permission_denied")
                 or (first["native_started"] is not False and not observed.get("events_complete", False))):
-            raise ValueError("子阶段未获得可核实的成功 Run；保留事实，不启动协调阶段")
+            raise ValueError("Substage has no verifiable successful Run; preserve facts without starting coordination")
         verdict = handoff_verifier(case, workspace)
         if not isinstance(verdict, Verification):
-            raise ValueError("handoff_verifier 必须返回独立 Verification")
+            raise ValueError("handoff_verifier must return independent Verification")
         handoff = {"goal_verified":verdict.goal_verified, "evidence":verdict.evidence}
         if verdict.goal_verified is not True:
-            raise ValueError("委派工件尚未独立验收，不完成源 Task 或启动协调阶段")
+            raise ValueError("Delegated artifact lacks independent acceptance; source Task will not complete and coordination will not start")
         if len(verdict.evidence) > 4000:
-            raise ValueError("handoff 验收摘要不能超过 4000 字符，不截断或复制完整 transcript")
+            raise ValueError("handoff acceptance summary is limited to 4000 characters; never truncate/copy complete transcripts")
         api.tasks.complete(child.id, {"benchmark_handoff_artifacts":verdict.evidence})
         api.tasks.depend(parent.id, child.id, verdict.evidence)
         api.tasks.message(child.id, parent.id, verdict.evidence, operation="progress")
-        # Platform.run 构建上下文时真实读取依赖摘要；源 Task 已正式完成才可消费。
+        # Platform.run actually reads dependency summaries while building context, only after formal source Task completion.
         dispatch(parent, case.features, "coordinator")
     except BaseException as exc:
         error = {"type":type(exc).__name__, "message":str(exc)}
@@ -238,47 +238,47 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
                   execute=False, verifier=None, runtime_factory=None, timeout=30,
                   bindings=None, profiles=(), max_runs=5, handoff_verifier=None,
                   context_index_factory=None):
-    """默认只计划；每例各变体为预先声明的独立实验，不根据失败安排重试。"""
+    """Plan by default; variants are predeclared independent experiments, never retries scheduled in response to failure."""
     cases, variants, profiles = tuple(cases), tuple(variants), tuple(profiles)
     if type(execute) is not bool or type(max_runs) is not int or not 1 <= max_runs <= 25:
-        raise ValueError("execute 须明确 bool，max_runs 为 1–25")
+        raise ValueError("execute must be explicit bool; max_runs must be1–25")
     if not 1 <= len(cases) <= 3 or any(not isinstance(case, BenchmarkCase) for case in cases):
-        raise ValueError("每次先测 1–3 个显式 BenchmarkCase，再决定后续规模")
+        raise ValueError("Measure1–3 explicit BenchmarkCases first before sizing further work")
     if len({case.id for case in cases}) != len(cases):
-        raise ValueError("case id 重复")
+        raise ValueError("Duplicate case id")
     if not variants or len(set(variants)) != len(variants) or set(variants) - set(ALL_VARIANTS):
-        raise ValueError("variant 须是 native/platform/map/memory/routing/collaboration/full 的不重复子集")
+        raise ValueError("variant must be a unique subset of native/platform/map/memory/routing/collaboration/full")
     runs_per_variant = {variant:2 if variant in COLLABORATIVE_VARIANTS else 1 for variant in variants}
     planned_runs = len(cases) * sum(runs_per_variant.values())
     if planned_runs > max_runs:
-        raise ValueError("计划超出 max_runs；先缩小有界样本，不截断或隐藏样本")
+        raise ValueError("Plan exceeds max_runs; reduce the bounded sample, never truncate/hide cases")
     if not isinstance(runtime, str) or not runtime.strip():
-        raise ValueError("须明确选择 Runtime，不自动发现/接管原生会话")
+        raise ValueError("Explicit Runtime required; native sessions are never discovered/taken over automatically")
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 600:
-        raise ValueError("timeout 须为 0–600 秒之间的有限正数")
+        raise ValueError("timeout must be finite and positive, at most 600 seconds")
     if {"routing", "full"} & set(variants) and not bindings:
-        raise ValueError("routing/full 消融须明确提供执行绑定，不创建新模型池")
+        raise ValueError("routing/full ablation requires explicit execution bindings; no new model pools are created")
     if {"memory", "full"} & set(variants) and any(not case.memories for case in cases):
-        raise ValueError("memory/full 消融须明确提供 seeded memories，不伪造知识来源")
+        raise ValueError("memory/full ablation requires explicit seeded memories, never fabricated knowledge provenance")
     if context_index_factory is not None:
         if not callable(context_index_factory):
-            raise ValueError("context_index_factory 须为可信宿主 callback，不从配置导入代码")
+            raise ValueError("context_index_factory must be a trusted host callback; configuration cannot import code")
         if not {"memory", "full"} & set(variants):
-            raise ValueError("向量索引只用于显式 memory/full 消融，不改变其他基线")
+            raise ValueError("Vector indexing applies only to explicit memory/full ablation, leaving other baselines unchanged")
     collaborative = bool(set(variants) & set(COLLABORATIVE_VARIANTS))
     if collaborative and any(case.handoff_goal is None for case in cases):
-        raise ValueError("collaboration/full 需显式 handoff_goal，不自动生成子任务或复制原目标")
+        raise ValueError("collaboration/full requires explicit handoff_goal; no automatic subtasks or original-goal duplication")
     if collaborative and execute and not callable(handoff_verifier):
-        raise ValueError("协作执行需独立 handoff_verifier，不能用原生 success 冒充交付")
+        raise ValueError("Collaboration requires independent handoff_verifier; native success is not delivery")
     prepared_bindings = {}
     for tier, binding in (bindings or {}).items():
         if isinstance(binding, RuntimeBinding):
             options = dict(binding.options)
             selected_timeout = options.get("timeout", timeout)
             if type(selected_timeout) not in (int, float) or not math.isfinite(selected_timeout) or not 0 < selected_timeout <= timeout:
-                raise ValueError("路由绑定 timeout 不能超过本次评测的明确时限")
+                raise ValueError("Routing-binding timeout must not exceed the explicit experiment limit")
             if options.get("access", "read-write") != "read-write" or options.get("terminal", False):
-                raise ValueError("此对照只比较相同 read-write/batch 权限模式，不把 PTY 或权限改变混入消融")
+                raise ValueError("Compare identical read-write/batch permission modes; never confound ablations with PTY/permission changes")
             options["timeout"] = selected_timeout
             prepared_bindings[tier] = RuntimeBinding(binding.runtime, binding.model, binding.profile_id, options)
         else:
@@ -295,13 +295,13 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
     if not execute:
         return plan
     if not callable(verifier):
-        raise ValueError("执行前必须有可信宿主的独立验收 callback，不从配置导入代码")
+        raise ValueError("Execution requires a trusted host’s independent acceptance callback, never configuration-imported code")
     root = Path(output).expanduser().resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     private_json(root / "plan.json", plan)
     factory = runtime_factory or runtime_for
     records = []
-    stopped = False  # 权限与启动事实不明可能属于整个宿主，不跨 case 再次尝试。
+    stopped = False  # Unknown permission/launch facts may affect the whole host; never retry through another case.
     for case in cases:
         for variant in variants:
             if stopped:
@@ -332,7 +332,7 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
                     try:
                         request = RuntimeRequest("bench_"+uuid.uuid4().hex, case.goal, workspace, model=model, timeout=timeout)
                         setup_done = execution_started = time.monotonic()
-                        native_started = None  # start 抛错时不能猜测已经启动还是未启动。
+                        native_started = None  # If start raises, launch state remains unknown.
                         adapter.start(request)
                         native_started = True
                         result = adapter.wait(request.run_id).to_dict()
@@ -347,7 +347,7 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
                             resources.callback(index.close)
                         api = resources.enter_context(Platform(home, runtime_factory=factory, context_index=index))
                         selected = api.workspaces.attach(workspace)
-                        task = api.tasks.create(selected.id, case.goal, acceptance=["可信宿主在运行结束后独立验收实际产物"])
+                        task = api.tasks.create(selected.id, case.goal, acceptance=["Trusted host independently accepts actual deliverables after execution"])
                         if variant in {"map", "full"}:
                             api.scan(selected.id)
                         if variant in {"memory", "full"}:
@@ -358,9 +358,9 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
                             if index is not None:
                                 indexed = index.index(api.store, scope, record_ids)
                                 if not isinstance(indexed, dict) or type(indexed.get("indexed")) is not int or indexed["indexed"] != len(record_ids):
-                                    raise ValueError("context index 须确认所有显式 seeded memories 已索引")
+                                    raise ValueError("context index must confirm every explicitly seeded memory was indexed")
                                 if len(json.dumps(indexed, allow_nan=False).encode()) > 16_384:
-                                    raise ValueError("context index 收据超出 16 KiB，不启动 Runtime")
+                                    raise ValueError("context index receipt exceeds 16 KiB; Runtime will not start")
                                 vector_index["index_result"] = indexed
                         setup_done = execution_started = time.monotonic()
                         if variant in COLLABORATIVE_VARIANTS:
@@ -406,7 +406,7 @@ def run_benchmark(cases, output, *, runtime, model=None, variants=("native", "pl
                 try:
                     verdict = verifier(case, workspace)
                     if not isinstance(verdict, Verification):
-                        raise ValueError("verifier 必须返回 Verification，不接受 Agent 的 success 或退出码")
+                        raise ValueError("verifier must return Verification, not Agent success or an exit code")
                 except Exception as exc:
                     verdict = Verification(None)
                     verifier_error = {"type":type(exc).__name__, "message":str(exc)}
@@ -449,7 +449,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.manifest.stat().st_size > 4 * 1024 * 1024:
-            raise ValueError("manifest 超过 4 MiB；先缩小样本")
+            raise ValueError("manifest exceeds 4 MiB; reduce the sample first")
         document = json.loads(args.manifest.read_text(encoding="utf-8"))
         cases, expectations, handoff_expectations = [], {}, {}
         collaborative = bool(set(args.variant or ()) & set(COLLABORATIVE_VARIANTS))
@@ -459,30 +459,30 @@ def main(argv=None):
                 handoff_features=TaskFeatures(**item["handoff_features"]) if item.get("handoff_features") is not None else None))
             expected = item.get("expected", {})
             if not isinstance(expected, dict) or not expected:
-                raise ValueError("CLI 每例须有独立 expected 文件内容，不能只检验退出码")
+                raise ValueError("Each CLI case requires independent expected file content, not exit-code-only checks")
             for name, content in expected.items():
                 fixture_path(name)
                 if not isinstance(content, str) or len(content.encode()) > MAX_FILE:
-                    raise ValueError("expected 须是有界文件内容")
+                    raise ValueError("expected must be bounded file content")
             expectations[item["id"]] = expected
             if collaborative:
                 handoff_expected = item.get("handoff_expected")
                 if not isinstance(handoff_expected, dict) or not handoff_expected:
-                    raise ValueError("collaboration/full 每例需显式 handoff_expected 工件验收，不接受原生 success 代替")
+                    raise ValueError("collaboration/full requires explicit handoff_expected artifact acceptance, not native success")
                 for name, content in handoff_expected.items():
                     fixture_path(name)
                     if not isinstance(content, str) or len(content.encode()) > MAX_FILE:
-                        raise ValueError("handoff_expected 须是有界文件内容")
+                        raise ValueError("handoff_expected must be bounded file content")
                 handoff_expectations[item["id"]] = handoff_expected
         def verify_files(expected, directory):
             for name, content in expected.items():
                 path = directory.joinpath(*fixture_path(name).parts)
                 if not path.resolve().is_relative_to(directory.resolve()) or path.is_symlink() or not path.is_file():
-                    return Verification(False, f"缺失或逃逸的验收文件：{name}")
+                    return Verification(False, f"Missing or escaped acceptance file: {name}")
                 if path.stat().st_size > MAX_FILE or path.read_bytes() != content.encode():
-                    return Verification(False, f"文件内容不匹配：{name}")
-            return Verification(True, "宿主逐字节核对显式工件：" + json.dumps(list(expected), ensure_ascii=False)
-                                + "；实际数据在当前 workspace 工件中，验收答案不注入模型")
+                    return Verification(False, f"File content mismatched: {name}")
+            return Verification(True, "Host byte-for-byte inspection of explicit artifact:" + json.dumps(list(expected), ensure_ascii=False)
+                                + "; actual data remains in current workspace artifacts, without injecting acceptance answers into models")
         def verify(case, directory):
             return verify_files(expectations[case.id], directory)
         def verify_handoff(case, directory):
@@ -490,7 +490,7 @@ def main(argv=None):
         configured_bindings = {}
         for tier, item in document.get("bindings", {}).items():
             if set(item) - {"runtime", "model", "profile_id", "options"} or set(item.get("options", {})) - {"timeout", "access"}:
-                raise ValueError("CLI binding 只允许原生 Runtime/model/profile_id 与 timeout/access，不导入代码或 executable")
+                raise ValueError("CLI binding accepts native Runtime/model/profile_id and timeout/access only, not imported code/executables")
             configured_bindings[tier] = RuntimeBinding(**item)
         result = run_benchmark(cases, args.output, runtime=args.runtime, model=args.model,
             variants=args.variant or ("native", "platform"), execute=args.execute, verifier=verify,
@@ -500,7 +500,7 @@ def main(argv=None):
         print(json.dumps(result["plan"] if args.execute else result, ensure_ascii=False, allow_nan=False))
         return 0
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        parser.exit(2, f"评测未执行或失败，保留已有记录：{exc}\n")
+        parser.exit(2, f"Experiment was not executed or failed; existing records retained: {exc}\n")
 
 
 if __name__ == "__main__":

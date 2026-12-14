@@ -1,4 +1,4 @@
-"""跨角色请求通过真实 CLI stdio 重启继续消费，不能复活已撤任执行。"""
+"""Actual CLI stdio restarts retain cross-role requests without reviving revoked Executions."""
 import asyncio
 import sys
 from pathlib import Path
@@ -18,10 +18,10 @@ def test_collaboration_survives_stdio_restart_and_fences_revoked_source(tmp_path
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('真实协议协作', workspace_id=workspace.id)
-        source = service.create_role(org.id, '交付')
-        target = service.create_role(org.id, '专业支持')
-        task = service.create_task(source.id, workspace.id, '来源职责工作', ('核实交付',))
+        org = service.create('Actual protocol collaboration', workspace_id=workspace.id)
+        source = service.create_role(org.id, 'Delivery')
+        target = service.create_role(org.id, 'Specialist support')
+        task = service.create_task(source.id, workspace.id, 'Source Role work', ('Verify delivery',))
         agent = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, source.id)
         execution = service.claim(lease.id, lease.token, task.id)
@@ -31,7 +31,7 @@ def test_collaboration_survives_stdio_restart_and_fences_revoked_source(tmp_path
         '--workspace-id', workspace.id, '--role-id', source.id,
         '--execution-id', execution.id, '--token', str(lease.token), '--enable-execution',
     ], env={'PYTHONPATH': str(Path(__file__).resolve().parents[1])})
-    arguments = {'target_role_id': target.id, 'content': '只共享此专业问题',
+    arguments = {'target_role_id': target.id, 'content': 'Share this specialist question only',
                  'request_id': 'stdio-restart-request', 'mode': 'assistance'}
 
     async def check():
@@ -43,7 +43,7 @@ def test_collaboration_survives_stdio_restart_and_fences_revoked_source(tmp_path
             assert requested['status'] == 'requested'
             assert requested['source_task_id'] == task.id
 
-        # 真实 stdio 服务器已经退出。新进程必须消费 SQLite，而非前一服务的缓存。
+        # The actual stdio server exited; a new process must consume SQLite, not old-server caches.
         async with stdio_client(parameters) as (read, write), mcp.ClientSession(read, write) as client:
             await client.initialize()
             duplicate = await client.call_tool('organization_request', arguments)
@@ -55,7 +55,7 @@ def test_collaboration_survives_stdio_restart_and_fences_revoked_source(tmp_path
                 specialist = service.register(org.id, workspace.id, 'manual')
                 appointment = service.acquire(specialist.id, target.id)
                 actual = service.claim(appointment.id, appointment.token, requested['target_task_id'])
-                reply = service.reply(actual.id, appointment.token, requested['message_id'], '专业结果：已核实本地记录')
+                reply = service.reply(actual.id, appointment.token, requested['message_id'], 'Specialist result: local records verified')
             answered = await client.call_tool('organization_request_result', {'request_id': arguments['request_id']})
             assert not answered.isError
             assert answered.structuredContent['status'] == 'answered'

@@ -1,4 +1,4 @@
-"""插件生命周期唯一服务；Core/CLI/API只消费公开方法，不读取内部数据库。"""
+"""Single plugin lifecycle service; Core/CLI/API consume public methods, not internal databases."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -20,33 +20,33 @@ from .sources import (OWNER_MARKER, PackageLimits, copy_package, extract_github,
 def _safe_directory(path: Path):
     for candidate in (path, *path.parents):
         if candidate.is_symlink():
-            raise PluginError("unsafe_state", "插件状态路径不能包含符号链接")
+            raise PluginError("unsafe_state", "Plugin state path must not contain symbolic links")
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not path.is_dir():
-        raise PluginError("unsafe_state", "插件状态路径不是目录")
+        raise PluginError("unsafe_state", "Plugin state path is not a directory")
 
 
 class Registry:
-    """固定来源的插件索引数据；索引不是可信签名、权限批准或执行授权。"""
+    """Pinned-source plugin index data; an index is not a trusted signature, permission approval or execution authorization."""
 
     def __init__(self, document: dict):
         if (not isinstance(document, dict) or document.keys() != {"schema", "plugins"}
                 or document["schema"] != "agentos.plugin-index/1"
                 or not isinstance(document["plugins"], list) or len(document["plugins"]) > 256):
-            raise PluginError("invalid_registry", "不支持的插件索引结构")
+            raise PluginError("invalid_registry", "Unsupported plugin index schema")
         self._entries = {}
         for entry in document["plugins"]:
             required = {"id", "repository", "revision", "version", "description"}
             if (not isinstance(entry, dict) or not required <= entry.keys()
                     or entry.keys() - (required | {"subdirectory"})):
-                raise PluginError("invalid_registry", "索引条目须完整，仅可额外声明 subdirectory")
+                raise PluginError("invalid_registry", "Index entries must be complete; subdirectory is the only optional field")
             if "subdirectory" in entry:
                 if not isinstance(entry["subdirectory"], str):
-                    raise PluginError("invalid_subdirectory", "索引 subdirectory 须为相对目录字符串")
+                    raise PluginError("invalid_subdirectory", "Index subdirectory must be a relative directory string")
                 package_subdirectory(entry["subdirectory"])
             key = identifier(entry["id"])
             if key in self._entries or not isinstance(entry["description"], str) or len(entry["description"]) > 2000:
-                raise PluginError("invalid_registry", "索引条目重复或描述无效")
+                raise PluginError("invalid_registry", "Duplicate index entry or invalid description")
             github_source(entry["repository"], entry["revision"])
             self._entries[key] = {**entry, "version": version(entry["version"])}
 
@@ -55,20 +55,20 @@ class Registry:
         with Path(path).open("rb") as stream:
             raw = stream.read(256 * 1024 + 1)
         if len(raw) > 256 * 1024:
-            raise PluginError("invalid_registry", "索引超过 256 KiB")
+            raise PluginError("invalid_registry", "Index exceeds 256 KiB")
         try:
             return cls(json.loads(raw))
         except (ValueError, UnicodeError) as exc:
             if isinstance(exc, PluginError):
                 raise
-            raise PluginError("invalid_registry", "索引不是合法 JSON") from exc
+            raise PluginError("invalid_registry", "Index is not valid JSON") from exc
 
     def entries(self) -> list[dict]:
         return [deepcopy(row) for _, row in sorted(self._entries.items())]
 
     def get(self, plugin_id: str) -> dict:
         if plugin_id not in self._entries:
-            raise PluginError("not_found", "插件不在此索引中")
+            raise PluginError("not_found", "Plugin is not in this index")
         return deepcopy(self._entries[plugin_id])
 
 
@@ -87,9 +87,9 @@ class PluginManager:
             _safe_directory(path)
         self.database = self.root / "registry.sqlite3"
         if self.database.is_symlink():
-            raise PluginError("unsafe_state", "插件注册数据库不能是符号链接")
+            raise PluginError("unsafe_state", "Plugin registry database must not be a symbolic link")
         self.sdk = sdk or PluginSDK()
-        # 沙箱只能由可信宿主显式注入；Manifest、Profile 或权限勾选不能启用执行器。
+        # Only trusted hosts explicitly inject sandboxes; manifests, profiles and permission selections cannot enable executors.
         self.sandbox = sandbox
         self.limits = limits or PackageLimits()
         with self._transaction() as conn:
@@ -126,25 +126,25 @@ class PluginManager:
         path = self.packages / plugin_id / selected_version
         for candidate in (path, path.parent, self.packages):
             if candidate.is_symlink():
-                raise PluginError("unsafe_state", "插件快照路径不能是符号链接")
+                raise PluginError("unsafe_state", "Plugin snapshot path must not be a symbolic link")
         return path
 
     def _load(self, conn, plugin_id: str, selected_version: str | None = None):
         identifier(plugin_id)
         row = conn.execute("SELECT * FROM plugins WHERE id=?", (plugin_id,)).fetchone()
         if row is None:
-            raise PluginError("not_found", f"插件 {plugin_id!r} 未安装")
+            raise PluginError("not_found", f"Plugin {plugin_id!r} is not installed")
         selected_version = selected_version or row["selected_version"]
         installed = conn.execute("SELECT * FROM versions WHERE id=? AND version=?", (plugin_id, selected_version)).fetchone()
         if installed is None:
-            raise PluginError("not_found", "指定插件版本未安装")
+            raise PluginError("not_found", "Requested plugin version is not installed")
         manifest = Manifest.from_json(json.loads(installed["manifest_json"]))
         return row, installed, manifest
 
     def _support(self, extension, permissions=()):
         if extension.kind == "process" and self.sandbox is not None:
             if "network" in permissions:
-                return {"supported": False, "reason": "单进程沙箱不提供网络，不能共享宿主网络"}
+                return {"supported": False, "reason": "Single-process sandbox provides no network and cannot share host networking"}
             return self.sandbox.support()
         return self.sdk.support(extension)
 
@@ -175,23 +175,23 @@ class PluginManager:
     def _commit_install(self, snapshot: Path, *, source: dict, expected_id=None, expected_version=None) -> dict:
         manifest_path = snapshot / MANIFEST_FILE
         if not manifest_path.is_file() or manifest_path.is_symlink():
-            raise PluginError("manifest_missing", f"包根目录必须有 {MANIFEST_FILE}")
+            raise PluginError("manifest_missing", f"Package root must contain {MANIFEST_FILE}")
         with manifest_path.open("rb") as stream:
             manifest = Manifest.parse(stream.read(64 * 1024 + 1))
         if expected_id is not None and manifest.id != expected_id:
-            raise PluginError("identity_mismatch", "Manifest id 与索引条目不一致")
+            raise PluginError("identity_mismatch", "Manifest id differs from index entry")
         if expected_version is not None and manifest.version != version(expected_version):
-            raise PluginError("version_mismatch", "Manifest version 与明确请求的版本不一致")
+            raise PluginError("version_mismatch", "Manifest version differs from the explicitly requested version")
         if not manifest.compatible(self.platform_version):
-            raise PluginError("incompatible", f"插件需要 PraxisMesh {manifest.requires_praxismesh}，当前为 {self.platform_version}")
+            raise PluginError("incompatible", f"Plugin requires PraxisMesh {manifest.requires_praxismesh}; current version is {self.platform_version}")
         target = self._slot(manifest.id, manifest.version)
         moved = False
         try:
             with self._transaction() as conn:
                 if conn.execute("SELECT 1 FROM versions WHERE id=? AND version=?", (manifest.id, manifest.version)).fetchone():
-                    raise PluginError("already_installed", "此版本已安装；不会覆盖同版本快照")
+                    raise PluginError("already_installed", "This version is already installed; same-version snapshots will not be overwritten")
                 if target.exists():
-                    raise PluginError("unregistered_snapshot", "目标快照已存在但未登记；保留原件，不覆盖")
+                    raise PluginError("unregistered_snapshot", "Target snapshot exists but is unregistered; original retained without overwrite")
                 _safe_directory(target.parent)
                 (snapshot / OWNER_MARKER).write_text(json.dumps({"schema": 1, "id": manifest.id, "version": manifest.version}))
                 os.rename(snapshot, target)
@@ -219,13 +219,13 @@ class PluginManager:
                        downloader=None, network_proxy="http://127.0.0.1:7890", subdirectory=None) -> dict:
         url = github_source(repository, revision)
         subdirectory = package_subdirectory(subdirectory)
-        # 每次下载与解包独享新目录；编写的Python/脚本始终在源码目录，不从下载目录启动解释器。
+        # Each download/extraction gets a new directory; authored Python/scripts stay in source, never launching interpreters from downloads.
         with tempfile.TemporaryDirectory(prefix="github-", dir=self.staging) as temporary:
             root = Path(temporary)
             data = (downloader(url, self.limits.max_download_bytes) if downloader else
                     fetch_github(url, self.limits.max_download_bytes, proxy=network_proxy))
             if not isinstance(data, bytes) or len(data) > self.limits.max_download_bytes:
-                raise PluginError("download_limit", "下载器没有返回预算内的归档 bytes")
+                raise PluginError("download_limit", "Downloader returned no archive bytes within budget")
             (root / "download.tar.gz").write_bytes(data)
             extracted = root / "extracted"
             extracted.mkdir(mode=0o700)
@@ -242,15 +242,15 @@ class PluginManager:
     def install_from_registry(self, registry: Registry, plugin_id: str, **kwargs) -> dict:
         row = registry.get(plugin_id)
         if "subdirectory" in kwargs:
-            raise PluginError("source_mismatch", "索引安装不能覆盖条目绑定的 subdirectory")
+            raise PluginError("source_mismatch", "Index installation cannot override the entry-bound subdirectory")
         return self.install_github(row["repository"], row["revision"], expected_id=row["id"],
                                    expected_version=row["version"], subdirectory=row.get("subdirectory"), **kwargs)
 
     def _can_enable(self, manifest: Manifest, grants: frozenset[str]):
         if not manifest.compatible(self.platform_version):
-            raise PluginError("incompatible", "插件与当前平台版本不兼容")
+            raise PluginError("incompatible", "Plugin is incompatible with the current platform version")
         if not set(manifest.permissions) <= grants:
-            raise PluginError("permission_required", "插件请求了尚未明确授予的权限；不会自动放行")
+            raise PluginError("permission_required", "Plugin requests permissions not explicitly granted; they will not be authorized automatically")
         for extension in manifest.extensions:
             support = self._support(extension, manifest.permissions)
             if not support["supported"]:
@@ -261,7 +261,7 @@ class PluginManager:
         with self._transaction() as conn:
             row, _, manifest = self._load(conn, plugin_id)
             if not explicit <= set(manifest.permissions):
-                raise PluginError("invalid_permission", "不能授予 Manifest 未声明的权限")
+                raise PluginError("invalid_permission", "Cannot grant permissions absent from the manifest")
             grants = _permissions(json.loads(row["grants_json"])) | explicit
             self._can_enable(manifest, grants)
             conn.execute("UPDATE plugins SET enabled=1,grants_json=? WHERE id=?", (json.dumps(sorted(grants)), plugin_id))
@@ -280,9 +280,9 @@ class PluginManager:
             _, current, _ = self._load(conn, plugin_id)
             if (selected_version != row["selected_version"] and
                     any(json.loads(item["source_json"]).get("deployment") for item in (installed, current))):
-                raise PluginError("deployment_conflict", "已部署插件须使用 activate-version 切换，以确认服务停止、配置沿用与失败恢复")
+                raise PluginError("deployment_conflict", "Deployed plugins require activate-version to confirm service stop, configuration reuse and failure recovery")
             if not manifest.compatible(self.platform_version):
-                raise PluginError("incompatible", "目标版本与当前平台不兼容")
+                raise PluginError("incompatible", "Target version is incompatible with the current platform")
             grants = _permissions(json.loads(row["grants_json"])) & set(manifest.permissions)
             enabled = bool(row["enabled"])
             try:
@@ -298,15 +298,15 @@ class PluginManager:
         with self._transaction() as conn:
             row, _, manifest = self._load(conn, plugin_id)
             if not row["enabled"]:
-                raise PluginError("disabled", "插件未启用")
+                raise PluginError("disabled", "Plugin is disabled")
             grants = _permissions(json.loads(row["grants_json"])) & set(manifest.permissions)
             self._can_enable(manifest, grants)
             extension = next((item for item in manifest.extensions if item.id == extension_id), None)
             if extension is None:
-                raise PluginError("not_found", "插件没有此扩展")
+                raise PluginError("not_found", "Plugin does not provide this extension")
         arguments = {} if arguments is None else arguments
         if not isinstance(arguments, dict):
-            raise PluginError("invalid_data", "插件参数必须是对象")
+            raise PluginError("invalid_data", "Plugin arguments must be an object")
         invocation = Invocation(manifest.id, manifest.version, extension, _data(arguments), frozenset(grants))
         if extension.kind == "process":
             result = await self.sandbox.invoke(invocation, self._slot(manifest.id, manifest.version),
@@ -314,25 +314,25 @@ class PluginManager:
                                                protected=(self.root.parent,))
         else:
             if workspace is not None:
-                raise PluginError("invalid_access", "workspace 挂载参数只适用于显式进程沙箱")
+                raise PluginError("invalid_access", "workspace mount parameters apply only to explicit process sandboxes")
             result = await self.sdk.invoke(invocation, host)
         return {"plugin_id": manifest.id, "version": manifest.version, "extension_id": extension.id,
                 "instruction_priority": "data_only", "result": result}
 
     def apply_profile(self, name: str, *, custom: list[str] | None = None) -> dict:
         if not isinstance(name, str) or name.lower() not in PROFILES:
-            raise PluginError("invalid_profile", "Profile 必须是 Minimal/Developer/Team/Researcher/Automation/Custom")
+            raise PluginError("invalid_profile", "Profile must be Minimal/Developer/Team/Researcher/Automation/Custom")
         name = name.lower()
         if (name == "custom" and (not isinstance(custom, list) or any(not isinstance(item, str) for item in custom)
                                   or len(set(custom)) != len(custom))):
-            raise PluginError("invalid_profile", "Custom 必须显式提供不重复的插件ID数组")
+            raise PluginError("invalid_profile", "Custom requires an explicit array of unique plugin IDs")
         if name != "custom" and custom is not None:
-            raise PluginError("invalid_profile", "仅 Custom 接受自定义插件列表")
+            raise PluginError("invalid_profile", "Only Custom accepts a custom plugin list")
         result = {"profile": name, "enabled": [], "disabled": [], "blocked": []}
         with self._transaction() as conn:
             ids = [row["id"] for row in conn.execute("SELECT id FROM plugins ORDER BY id").fetchall()]
             if name == "custom" and not set(custom) <= set(ids):
-                raise PluginError("not_found", "Custom 包含未安装插件")
+                raise PluginError("not_found", "Custom contains uninstalled plugins")
             for plugin_id in ids:
                 row, _, manifest = self._load(conn, plugin_id)
                 selected = plugin_id in custom if name == "custom" else name in manifest.profiles if name != "minimal" else False
@@ -360,7 +360,7 @@ class PluginManager:
         if plugin["source"].get("deployment", {}).get("service"):
             from .deployment import control_service
             control_service(self, plugin_id, "off")
-        # 先检查真实目标与所有权，再移入自有临时区；事务失败时恢复，不触碰原始源码目录。
+        # Verify actual targets and ownership before moving snapshots into private temporary storage; restore on transaction failure without touching original source.
         moved = []
         temporary = Path(tempfile.mkdtemp(prefix="uninstall-", dir=self.staging))
         try:
@@ -372,13 +372,13 @@ class PluginManager:
                         path = self._slot(plugin_id, row["version"])
                         marker = path / OWNER_MARKER
                         if not path.is_dir() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 4096:
-                            raise PluginError("ownership_unknown", "快照不存在或所有权不明；拒绝删除")
+                            raise PluginError("ownership_unknown", "Snapshot is absent or ownership unknown; deletion refused")
                         try:
                             owner = json.loads(marker.read_text())
                         except (ValueError, OSError) as exc:
-                            raise PluginError("ownership_unknown", "安装所有权记录不可读；拒绝删除") from exc
+                            raise PluginError("ownership_unknown", "Installation ownership record is unreadable; deletion refused") from exc
                         if owner != {"schema": 1, "id": plugin_id, "version": row["version"]}:
-                            raise PluginError("ownership_unknown", "安装所有权记录不匹配；拒绝删除")
+                            raise PluginError("ownership_unknown", "Installation ownership record mismatched; deletion refused")
                         trash = Path(temporary) / str(index)
                         os.rename(path, trash)
                         moved.append((path, trash))
@@ -389,17 +389,17 @@ class PluginManager:
                 for path, trash in reversed(moved):
                     try:
                         if path.exists() or path.is_symlink():
-                            raise OSError("原位置已被其他内容占用")
+                            raise OSError("Original location is occupied by other content")
                         if trash.exists():
                             os.rename(trash, path)
                     except OSError as exc:
                         recovery_errors.append(type(exc).__name__)
                 if recovery_errors:
-                    raise PluginError("uninstall_recovery_required", f"恢复受阻，快照保留在 {temporary}；不得自动删除")
+                    raise PluginError("uninstall_recovery_required", f"Recovery blocked; snapshot retained at {temporary}; never delete automatically")
                 shutil.rmtree(temporary)
                 raise
-            # 只回收本方法实际移入的快照；失败时保留残件位置，不把未知清理报告为成功。
+            # Reclaim only snapshots actually moved by this method; preserve residual locations on failure and never report unknown cleanup as success.
             shutil.rmtree(temporary)
         except OSError as exc:
-            raise PluginError("uninstall_cleanup_failed", f"插件清理未完成，请检查保留目录 {temporary}") from exc
+            raise PluginError("uninstall_cleanup_failed", f"Plugin cleanup incomplete; inspect retained directory {temporary}") from exc
         return {"id": plugin_id, "uninstalled_versions": [row["version"] for row in versions], "source_deleted": False}

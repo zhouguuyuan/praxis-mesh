@@ -1,4 +1,4 @@
-"""按需执行环境；默认 Local，不联网、不拉镜像、不删除脏工作树。"""
+"""On-demand execution environments; default Local, without networking, image pulls or dirty-worktree deletion."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,9 +19,9 @@ def checked(argv, *, cwd=None):
 
 def valid_argv(argv):
     if not argv or any(not isinstance(arg, str) or "\x00" in arg for arg in argv):
-        raise ValueError("执行命令必须是非空参数列表")
+        raise ValueError("Execution command must be a nonempty argument list")
     if not argv[0] or argv[0].startswith("-"):
-        raise ValueError("可执行程序无效")
+        raise ValueError("Invalid executable")
 
 
 @dataclass
@@ -53,7 +53,7 @@ class LocalEnvironment:
         valid_argv(argv)
         root = Path(cwd).resolve(strict=True)
         if not root.is_dir():
-            raise ValueError("Local 工作目录必须存在")
+            raise ValueError("Local working directory must exist")
         return ExecutionPlan(list(argv), root, {"kind": self.name, "cwd": str(root)},
                              lambda: {"status": "not_needed"})
 
@@ -72,9 +72,9 @@ class WorktreeEnvironment:
         relative = cwd.relative_to(root)
         target = self.parent / ("worktree_" + uuid4().hex)
         if target.is_relative_to(root):
-            raise ValueError("隔离工作树必须位于源仓库之外，避免递归扫描和污染源码")
+            raise ValueError("Isolated worktree must be outside the source repository to avoid recursive scanning and source pollution")
         self.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # 只消费当前 HEAD，不复制未提交修改，也不提交／推送用户代码。
+        # Use only current HEAD; do not copy uncommitted changes or commit/push user code.
         checked(["git", "-C", str(root), "worktree", "add", "--detach", str(target), "HEAD"])
         initial_head = checked(["git", "-C", str(target), "rev-parse", "--verify", "HEAD"]).stdout.strip()
         metadata = {"kind": self.name, "source_root": str(root), "root": str(target),
@@ -82,21 +82,21 @@ class WorktreeEnvironment:
 
         def cleanup():
             if not self.remove_clean:
-                return {"status": "retained", "reason": "工作树默认保留，防止丢失未交付成果"}
+                return {"status": "retained", "reason": "Worktrees are retained by default to preserve undelivered work"}
             status = checked(["git", "-C", str(target), "status", "--porcelain=v1",
                               "--untracked-files=all", "--ignored=matching"]).stdout
             if status:
-                return {"status": "retained", "reason": "存在修改、未跟踪或忽略文件"}
+                return {"status": "retained", "reason": "Contains modified, untracked or ignored files"}
             head = checked(["git", "-C", str(target), "rev-parse", "--verify", "HEAD"]).stdout.strip()
             if head != initial_head:
-                return {"status": "retained", "reason": "工作树 HEAD 已变化，保留未交付提交成果", "head": head}
+                return {"status": "retained", "reason": "Worktree HEAD changed; retain undelivered commits", "head": head}
             checked(["git", "-C", str(root), "worktree", "remove", str(target)])
             return {"status": "removed_clean_worktree"}
 
         plan = ExecutionPlan(list(argv), target / relative, metadata, cleanup)
         if not plan.cwd.is_dir():
-            metadata["cleanup"] = {"status": "retained", "reason": "当前目录不在 HEAD 中"}
-            raise ValueError(f"工作目录不在已提交 HEAD 中；已创建工作树保留于 {target}")
+            metadata["cleanup"] = {"status": "retained", "reason": "Current directory is absent from HEAD"}
+            raise ValueError(f"Working directory is absent from committed HEAD; created worktree retained at {target}")
         return plan
 
 
@@ -105,27 +105,27 @@ class SSHEnvironment:
 
     def __init__(self, target, remote_cwd, *, executable="ssh", config_file=None):
         if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@:\[\]-]*", target):
-            raise ValueError("SSH target 必须是明确主机或 user@host，不能包含选项或控制字符")
+            raise ValueError("SSH target must be an explicit host or user@host without options/control characters")
         remote = PurePosixPath(remote_cwd)
         if not remote.is_absolute() or any(ord(char) < 32 for char in str(remote_cwd)):
-            raise ValueError("SSH 工作目录必须是无控制字符的远端绝对路径")
+            raise ValueError("SSH working directory must be an absolute remote path without control characters")
         self.target, self.remote_cwd, self.executable = target, str(remote), executable
         self.config_file = None
         if config_file is not None:
             if not isinstance(config_file, (str, Path)) or not str(config_file).strip() or any(
                 ord(char) < 32 or ord(char) == 127 for char in str(config_file)
             ):
-                raise ValueError("SSH 配置必须是明确的本机文件路径")
+                raise ValueError("SSH configuration must be an explicit local file path")
             selected = Path(config_file).expanduser().resolve(strict=True)
             if not selected.is_file():
-                raise ValueError("SSH 配置必须是普通文件")
+                raise ValueError("SSH configuration must be a regular file")
             self.config_file = selected
 
     def prepare(self, argv, cwd, access="read-write"):
         valid_argv(argv)
         if access == "read-only":
-            raise NotImplementedError("SSH 传输层不能保证远端只读；需要明确的远端隔离策略")
-        # OpenSSH 将远端命令交给 Shell，所有数据必须在这里逐项 quote。
+            raise NotImplementedError("SSH transport cannot guarantee remote read-only execution; explicit remote isolation policy required")
+        # OpenSSH delegates remote commands to a Shell; quote every data argument here.
         remote_command = f"cd -- {shlex.quote(self.remote_cwd)} && exec {shlex.join(argv)}"
         command = [self.executable, "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                    "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no"]
@@ -135,7 +135,7 @@ class SSHEnvironment:
         return ExecutionPlan(command, Path(cwd).resolve(strict=True), {
             "kind": self.name, "target": self.target, "remote_cwd": self.remote_cwd,
             "cancel_scope": "local_transport_only", "remote_exit_verified": False,
-        }, lambda: {"status": "remote_unknown", "reason": "断开 SSH 不能证明所有远端后代已终止"})
+        }, lambda: {"status": "remote_unknown", "reason": "SSH disconnection does not prove all remote descendants terminated"})
 
 
 class ContainerEnvironment:
@@ -145,24 +145,24 @@ class ContainerEnvironment:
     def __init__(self, image, *, executable="docker", memory_mb=512, cpus=1.0,
                  daemon_socket="/var/run/docker.sock"):
         if not isinstance(image, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*", image):
-            raise ValueError("必须提供明确容器镜像，不能是 CLI 选项")
+            raise ValueError("An explicit container image is required, not a CLI option")
         if type(memory_mb) is not int or memory_mb < 32:
-            raise ValueError("容器内存预算必须是至少 32 MiB 的整数")
+            raise ValueError("Container memory budget must be an integer of at least 32 MiB")
         if not math.isfinite(cpus) or cpus <= 0:
-            raise ValueError("容器 CPU 预算必须是有限正数")
+            raise ValueError("Container CPU budget must be finite and positive")
         socket = Path(daemon_socket).expanduser()
         if not socket.is_absolute() or any(ord(char) < 32 for char in str(socket)):
-            raise ValueError("容器 daemon 必须使用明确的本机绝对 socket 路径")
+            raise ValueError("Container daemon requires an explicit local absolute socket path")
         self.engine = [executable, f"--host=unix://{socket}"]
         self.image, self.executable, self.memory_mb, self.cpus = image, executable, memory_mb, cpus
 
     def prepare(self, argv, cwd, access="read-write"):
         valid_argv(argv)
         if access not in {"read-only", "read-write"}:
-            raise ValueError("未知容器访问策略")
+            raise ValueError("Unknown container access policy")
         root = Path(cwd).resolve(strict=True)
         if not root.is_dir() or "," in str(root) or any(ord(char) < 32 for char in str(root)):
-            raise ValueError("容器绑定目录必须存在，且不能含逗号或控制字符")
+            raise ValueError("Container bind directory must exist without commas or control characters")
         token = uuid4().hex
         name = "praxismesh-" + token
         label = "praxismesh.run-owner=" + token
@@ -190,10 +190,10 @@ class ContainerEnvironment:
             if inspection.returncode:
                 if "No such" in inspection.stderr:
                     return {"status": "not_present", "inspect_exit_code": inspection.returncode}
-                raise RuntimeError(f"无法检查本次容器，未尝试删除：{inspection.stderr.strip()}")
+                raise RuntimeError(f"Cannot inspect this container; no removal attempted:{inspection.stderr.strip()}")
             labels = json.loads(inspection.stdout)
             if not isinstance(labels, dict) or labels.get("praxismesh.run-owner") != token:
-                raise RuntimeError("容器归属标签不匹配，拒绝清理")
+                raise RuntimeError("Container ownership labels mismatch; cleanup rejected")
             result = checked([*self.engine, "container", "rm", "--force", name])
             return {"status": "removed_owned_container", "exit_code": result.returncode}
 

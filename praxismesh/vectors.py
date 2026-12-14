@@ -1,4 +1,4 @@
-"""可选本地 dense 检索；SQLite 始终拥有记忆内容、可见性与失效事实。"""
+"""Optional local dense retrieval; SQLite owns memory content, visibility and invalidation facts."""
 from __future__ import annotations
 
 import json
@@ -15,45 +15,45 @@ _NAMESPACE = uuid.UUID("8d0a5082-5f3b-4e8d-919a-2be5b44f150d")
 
 def _vectors(value, count, dimension):
     if not isinstance(value, list) or len(value) != count:
-        raise ValueError("Embedding 返回条数与输入不一致")
+        raise ValueError("Embedding result count differs from input")
     output = []
     for row in value:
         if not isinstance(row, list) or len(row) != dimension:
-            raise ValueError("Embedding 维度不匹配")
+            raise ValueError("Embedding dimensions mismatched")
         if any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) for item in row):
-            raise ValueError("Embedding 必须是有限数值")
+            raise ValueError("Embedding values must be finite numbers")
         if not any(row):
-            raise ValueError("零向量无法用于 cosine 检索")
+            raise ValueError("Zero vectors cannot support cosine retrieval")
         output.append([float(item) for item in row])
     return output
 
 
 class BGEM3Embedder:
-    """显式加载已有本地 BGE-M3 dense 权重；不下载、不执行模型目录里的自定义代码。"""
+    """Explicitly load existing local BGE-M3 dense weights without downloading or executing custom model-directory code."""
     dimension = 1024
     model_id = "BAAI/bge-m3:dense"
 
     def __init__(self, model_path, *, batch_size=2):
         path = Path(model_path).expanduser().resolve(strict=True)
         if not path.is_dir() or type(batch_size) is not int or not 1 <= batch_size <= 8:
-            raise ValueError("须提供已有本地模型目录，batch_size 为 1–8")
+            raise ValueError("Provide an existing local model directory and batch_size from 1 to 8")
         modules_path = path / "modules.json"
         if not modules_path.is_file() or modules_path.stat().st_size > 65536:
-            raise ValueError("需要有界的 SentenceTransformers modules.json，不自动下载或转换模型")
+            raise ValueError("Requires bounded SentenceTransformers modules.json; no automatic download or conversion")
         modules = json.loads(modules_path.read_text(encoding="utf-8"))
         allowed = {"sentence_transformers.models.Transformer", "sentence_transformers.models.Pooling",
                    "sentence_transformers.models.Normalize"}
         if (not isinstance(modules, list) or not 1 <= len(modules) <= 3
                 or any(not isinstance(item, dict) or item.get("type") not in allowed for item in modules)):
-            raise ValueError("仅支持标准 Transformer/Pooling/Normalize，不导入模型声明的自定义模块")
+            raise ValueError("Only standard Transformer/Pooling/Normalize modules are supported; custom model-declared modules are never imported")
         for item in modules:
             relative = item.get("path", "")
             if not isinstance(relative, str) or not (path / relative).resolve().is_relative_to(path):
-                raise ValueError("模型模块路径不得逃逸所选目录")
+                raise ValueError("Model module paths must not escape the selected directory")
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
-            raise ImportError("BGE-M3 需要可选 embeddings 依赖；Core 不安装 torch 或下载模型") from exc
+            raise ImportError("BGE-M3 requires optional embeddings dependencies; Core neither installs torch nor downloads models") from exc
         self.batch_size = batch_size
         self.model = SentenceTransformer(str(path), device="cpu", local_files_only=True,
                                          trust_remote_code=False, model_kwargs={"use_safetensors": True})
@@ -61,7 +61,7 @@ class BGEM3Embedder:
     def encode(self, texts):
         if (not isinstance(texts, list) or not 1 <= len(texts) <= 100
                 or any(not isinstance(text, str) or not text.strip() or len(text) > 64000 for text in texts)):
-            raise ValueError("Embedding 输入须为 1–100 段、每段 1–64000 字符的显式记忆")
+            raise ValueError("Embedding input requires 1–100 explicit memories, each1–64000 characters")
         value = self.model.encode(texts, batch_size=self.batch_size, show_progress_bar=False,
                                   normalize_embeddings=True, convert_to_numpy=True).tolist()
         return _vectors(value, len(texts), self.dimension)
@@ -71,7 +71,7 @@ _ONNX_REGISTRATION_LOCK = threading.Lock()
 
 
 class BGEM3ONNXEmbedder:
-    """官方 BGE-M3 ONNX dense；复用 FastEmbed 的 tokenizer／CLS／归一化，永不自动下载。"""
+    """Official BGE-M3 ONNX dense; reuse FastEmbed tokenizer/CLS/normalization without automatic downloads."""
     dimension = 1024
     model_id = "BAAI/bge-m3:onnx:dense"
     _registered_name = "praxismesh/bge-m3-dense-local"
@@ -80,7 +80,7 @@ class BGEM3ONNXEmbedder:
         path = Path(model_path).expanduser().resolve(strict=True)
         if (not path.is_dir() or type(batch_size) is not int or not 1 <= batch_size <= 8
                 or type(threads) is not int or not 1 <= threads <= 8):
-            raise ValueError("须提供已有本地 ONNX 模型目录，batch_size／threads 为 1–8")
+            raise ValueError("Provide an existing local ONNX directory with batch_size/threads from 1 to 8")
         required = {
             "config.json": 65536, "tokenizer_config.json": 65536,
             "special_tokens_map.json": 65536, "tokenizer.json": 32 * 1024 * 1024,
@@ -89,16 +89,16 @@ class BGEM3ONNXEmbedder:
         for relative, maximum in required.items():
             selected = (path / relative).resolve(strict=True)
             if not selected.is_relative_to(path) or not selected.is_file() or not 0 < selected.stat().st_size <= maximum:
-                raise ValueError(f"ONNX 模型文件必须位于所选目录且满足大小预算：{relative}")
+                raise ValueError(f"ONNX model must be within the selected directory and file-size budget: {relative}")
         try:
             import onnx
             from fastembed import TextEmbedding
             from fastembed.common.model_description import ModelSource, PoolingType
         except ImportError as exc:
-            raise ImportError("BGE-M3 ONNX 需要可选 embeddings-onnx 依赖；不安装 torch、不下载模型") from exc
+            raise ImportError("BGE-M3 ONNX requires optional embeddings-onnx dependencies; no torch installation or model download") from exc
         model = onnx.load(path / "onnx/model.onnx", load_external_data=False)
         if model.functions or model.training_info or "token_embeddings" not in {value.name for value in model.graph.output}:
-            raise ValueError("需要官方 BGE-M3 的标准 ONNX 推理图与 token_embeddings 输出")
+            raise ValueError("Requires official BGE-M3 standard ONNX graph and token_embeddings output")
         self._check_external_data(model.graph)
         with _ONNX_REGISTRATION_LOCK:
             if not any(item["model"].lower() == self._registered_name for item in TextEmbedding.list_supported_models()):
@@ -117,7 +117,7 @@ class BGEM3ONNXEmbedder:
     @classmethod
     def _check_external_data(cls, graph, depth=0):
         if depth > 32:
-            raise ValueError("ONNX 图嵌套超过预算")
+            raise ValueError("ONNX graph nesting exceeds budget")
         tensors = list(graph.initializer)
         sparse = list(graph.sparse_initializer)
         for node in graph.node:
@@ -138,35 +138,35 @@ class BGEM3ONNXEmbedder:
             if tensor.external_data:
                 locations = [item.value for item in tensor.external_data if item.key == "location"]
                 if locations != ["model.onnx_data"]:
-                    raise ValueError("ONNX 外部权重只能引用同目录 model.onnx_data，不能逃逸或访问其他文件")
+                    raise ValueError("ONNX external weights may reference same-directory model.onnx_data only, never other paths/files")
 
     def encode(self, texts):
         if (not isinstance(texts, list) or not 1 <= len(texts) <= 100
                 or any(not isinstance(text, str) or not text.strip() or len(text) > 64000 for text in texts)):
-            raise ValueError("Embedding 输入须为 1–100 段、每段 1–64000 字符的显式记忆")
+            raise ValueError("Embedding input requires 1–100 explicit memories, each1–64000 characters")
         value = [vector.tolist() for vector in self.model.embed(texts, batch_size=self.batch_size, parallel=None)]
         return _vectors(value, len(texts), self.dimension)
 
 
 class QdrantMemoryIndex:
-    """仅 Qdrant 本地模式；不接受 URL、API key 或自动模型推理配置。"""
+    """Qdrant local mode only; reject URLs, API keys and automatic model-inference configuration."""
     def __init__(self, path, embedder, *, collection="praxismesh_context_dense"):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", collection):
-            raise ValueError("无效 collection 名称")
+            raise ValueError("Invalid collection name")
         dimension, model_id = getattr(embedder, "dimension", None), getattr(embedder, "model_id", None)
         if type(dimension) is not int or not 1 <= dimension <= 8192:
-            raise ValueError("Embedding 必须声明 1–8192 的维度")
+            raise ValueError("Embedding dimensions must be explicitly1–8192")
         if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > 256:
-            raise ValueError("Embedding 必须明确 model_id，不能从向量维度猜模型")
+            raise ValueError("Embedding must specify model_id; never infer models from vector dimensions")
         try:
             from qdrant_client import QdrantClient, models
         except ImportError as exc:
-            raise ImportError("本地向量索引需要可选 vectors 依赖；默认仍可使用 SQLite FTS5") from exc
+            raise ImportError("Local vector indexes require optional vectors dependencies; SQLite FTS5 remains available by default") from exc
         directory = Path(path).expanduser().resolve()
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.embedder, self.dimension, self.model_id = embedder, dimension, model_id
         self.collection, self.models = collection, models
-        # 宿主可跨线程借用；所有编码与 client 操作由同一锁串行保护。
+        # Cross-thread host borrowing is allowed; serialize all encoding/client operations under one lock.
         self._lock = threading.RLock()
         self.client = QdrantClient(path=str(directory), force_disable_check_same_thread=True)
         try:
@@ -174,7 +174,7 @@ class QdrantMemoryIndex:
                 self.client.create_collection(collection, vectors_config=models.VectorParams(size=dimension, distance=models.Distance.COSINE))
             parameters = self.client.get_collection(collection).config.params.vectors
             if not isinstance(parameters, models.VectorParams) or parameters.size != dimension or parameters.distance != models.Distance.COSINE:
-                raise ValueError("已有 collection 维度或距离不匹配；选择新 collection，不覆盖索引")
+                raise ValueError("Existing collection dimensions/distance mismatched; select a new collection without overwriting the index")
         except BaseException:
             self.close()
             raise
@@ -198,7 +198,7 @@ class QdrantMemoryIndex:
         if scope == "task":
             task = engine.store.connection.execute("SELECT workspace_id,slice_id FROM tasks WHERE id=?", (owner,)).fetchone()
             if task is None:
-                raise ValueError("记忆的 Task 归属不存在")
+                raise ValueError("Memory Task owner does not exist")
             return "slice:" + task["workspace_id"] + ":" + task["slice_id"]
         return scope + ":" + owner
 
@@ -210,7 +210,7 @@ class QdrantMemoryIndex:
     def index(self, store, scope: ContextScope, record_ids):
         if (not isinstance(record_ids, list) or not 1 <= len(record_ids) <= 100
                 or any(not isinstance(item, str) for item in record_ids) or len(set(record_ids)) != len(record_ids)):
-            raise ValueError("每次索引须明确选择 1–100 个不同记忆 ID，不自动导入会话")
+            raise ValueError("Each indexing call requires 1–100 distinct memory IDs; sessions are not imported automatically")
         engine = ContextEngine(store)
         records = [engine.get(scope, record_id) for record_id in record_ids]
         payloads = [{"record_id": row["id"], "updated_at": row["updated_at"],
@@ -231,7 +231,7 @@ class _ScopedVectorSearch:
 
     def search(self, query, limit):
         if not isinstance(query, str) or not query.strip() or len(query) > 400 or type(limit) is not int or not 1 <= limit <= 200:
-            raise ValueError("向量查询须为 1–400 字符，limit 为 1–200")
+            raise ValueError("Vector query must be1–400 characters with limit1–200")
         self.engine._validate_scope(self.scope)
         keys = ["global:global", "workspace:" + self.scope.workspace_id]
         if self.scope.task_id:
@@ -256,7 +256,7 @@ class _ScopedVectorSearch:
                 current = self.engine.get(self.scope, record_id)
             except ValueError:
                 continue
-            # 旧索引不能以过时向量给已更新内容背书；FTS5 仍能检索当前内容。
+            # Stale vectors cannot endorse updated content; FTS5 still retrieves current content.
             if current["updated_at"] == payload.get("updated_at"):
                 output.append(record_id)
         return output

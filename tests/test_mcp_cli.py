@@ -1,4 +1,4 @@
-"""根 CLI 仅透传宿主 MCP 配置，不因存在路由绑定而授权执行。"""
+"""Root CLI forwards host MCP configuration; route bindings grant no execution authority."""
 import subprocess
 import sys
 from pathlib import Path
@@ -85,7 +85,7 @@ def test_mcp_module_host_lifecycle_covers_stdio_and_errors(tmp_path, monkeypatch
     assert result == (2 if failure else 0)
     assert events == (["open", "create", "close"] if failure == "create" else ["open", "create", "run", "close"])
     captured = capsys.readouterr()
-    assert captured.out == ""  # stdout 留给真实 MCP 协议，宿主日志不能混入。
+    assert captured.out == ""  # stdout belongs to actual MCP protocol, without host-log contamination.
     assert ("fixture" in captured.err) == bool(failure)
 
 
@@ -97,7 +97,7 @@ def test_mcp_module_host_lifecycle_covers_stdio_and_errors(tmp_path, monkeypatch
 def test_mcp_invalid_host_config_fails_before_creating_platform(tmp_path, monkeypatch, capsys, options):
     from praxismesh import mcp_server
     def forbidden(*args, **kwargs):
-        pytest.fail("非法宿主配置不得构造 MCP／Platform 或启动 stdio")
+        pytest.fail("Invalid host configuration must not construct MCP/Platform or start stdio")
     monkeypatch.setattr(mcp_server, "create_server", forbidden)
     home = tmp_path / "not-created"
     resolved = [value if value.startswith("--") else str(tmp_path / value) for value in options]

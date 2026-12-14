@@ -22,10 +22,10 @@ function DirectiveReference({input, roles, currentWorkspaceId}: {
 }) {
   return <><p>{input.content}</p><OrganizationDirectiveScope input={input} currentWorkspaceId={currentWorkspaceId}/>
     {!!input.targets?.length && <ul>{input.targets.map(target => <li key={`${target.role_id}/${target.task_id ?? ''}`}>
-      <strong>{roles.find(role => role.id === target.role_id)?.name ?? target.role_id}</strong>：{target.content}
-      <p className="hint">{target.workspace_id ? `仅工作环境 ${target.workspace_id}` : '同组织全部工作环境'}；
-        {target.task_id ? `仅任务 ${target.task_id}` : '职责持续条款'}。
-        {target.workspace_id && currentWorkspaceId && target.workspace_id !== currentWorkspaceId ? '不适用于当前工作环境。' : ''}
+      <strong>{roles.find(role => role.id === target.role_id)?.name ?? target.role_id}</strong>: {target.content}
+      <p className="hint">{target.workspace_id ? `Only working environment ${target.workspace_id}` : 'All working environments in this organization'};
+        {target.task_id ? `Only task ${target.task_id}` : 'Ongoing responsibility clause'}.
+        {target.workspace_id && currentWorkspaceId && target.workspace_id !== currentWorkspaceId ? 'Does not apply to the current working environment.' : ''}
       </p>
     </li>)}</ul>}
   </>;
@@ -50,29 +50,29 @@ export function OrganizationDirectiveReplacement({input, directives, roles, curr
   const previous = directives.find(item => item.id === input.supersedes);
   const candidates = directives.filter(item => item.id !== input.id && item.intent === 'directive' && item.status === 'active');
   const chosen = candidates.find(item => item.id === selected);
-  return <section aria-label="指令替代与前序">
+  return <section aria-label="Directive replacement and predecessor">
     {input.supersedes && <details>
-      <summary>查看被替代的前序指令</summary>
-      <p>此记录替代 <code>{input.supersedes}</code>。前序原文保留，不从新指令反推旧指令内容。</p>
+      <summary>View superseded predecessor directive</summary>
+      <p>This record supersedes <code>{input.supersedes}</code>. The predecessor text is retained, never inferred from the new directive.</p>
       {previous ? <DirectiveReference input={previous} roles={roles} currentWorkspaceId={currentWorkspaceId}/>
-        : <p className="hint">当前快照未加载前序原文，请刷新组织状态核对。</p>}
+        : <p className="hint">This snapshot has not loaded the predecessor text; refresh organization status to verify.</p>}
     </details>}
-    {input.status === 'active' && input.supersedes === undefined && <p className="hint">此响应未提供替代历史，请使用兼容后端核对；暂不开放替代操作。</p>}
+    {input.status === 'active' && input.supersedes === undefined && <p className="hint">This response does not include replacement history; check with a compatible backend. Replacement is unavailable for now.</p>}
     {input.status === 'active' && input.supersedes === null && candidates.length > 0 && <details>
-      <summary>用此指令替代旧指令</summary>
+      <summary>Use this directive to supersede an old directive</summary>
       <form onSubmit={event => {event.preventDefault(); if (chosen) replace.mutate(chosen.id);}}>
-        <p className="hint">只撤销你明确选择的旧指令；新指令按自身范围生效，不自动沿用旧职责或工作环境。</p>
-        <label>待替代的有效指令<select required value={selected} disabled={replace.isPending} onChange={event => {setSelected(event.target.value); replace.reset();}}>
-          <option value="">明确选择一条旧指令</option>
+        <p className="hint">Revokes only the old directives you explicitly select; the new directive applies within its own scope and does not inherit old responsibilities or working environments automatically.</p>
+        <label>Active directive to supersede<select required value={selected} disabled={replace.isPending} onChange={event => {setSelected(event.target.value); replace.reset();}}>
+          <option value="">Explicitly select an old directive</option>
           {candidates.map(item => <option key={item.id} value={item.id}>
-            {item.targets?.length ? '多个明确职责' : roles.find(role => role.id === item.role_id)?.name ?? (item.role_id || '组织级')}：{item.content.slice(0, 90)}（{item.id}）
+            {item.targets?.length ? 'Multiple explicit responsibilities' : roles.find(role => role.id === item.role_id)?.name ?? (item.role_id || 'Organization-level')}: {item.content.slice(0, 90)}({item.id})
           </option>)}
         </select></label>
-        {chosen && <section aria-label="待替代指令预览"><DirectiveReference input={chosen} roles={roles} currentWorkspaceId={currentWorkspaceId}/></section>}
-        <button className="secondary-button" disabled={!chosen || replace.isPending}>确认替代所选旧指令</button>
+        {chosen && <section aria-label="Preview directive to supersede"><DirectiveReference input={chosen} roles={roles} currentWorkspaceId={currentWorkspaceId}/></section>}
+        <button className="secondary-button" disabled={!chosen || replace.isPending}>Confirm superseding selected old directive</button>
       </form>
     </details>}
-    {replace.data && <p role="status">已记录对旧指令 {replace.data.id} 的替代，原文和前序关系保留。</p>}
-    {replace.error && <p className="error-box" role="alert">替代未确认：{replace.error.message}。请刷新组织状态核对；没有自动重试。</p>}
+    {replace.data && <p role="status">Recorded replacement of old directive {replace.data.id} ; original text and predecessor relationship retained.</p>}
+    {replace.error && <p className="error-box" role="alert">Replacement unconfirmed:{replace.error.message}. Refresh organization status to verify; no automatic retry.</p>}
   </section>;
 }

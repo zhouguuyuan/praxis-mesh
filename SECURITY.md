@@ -1,35 +1,35 @@
-# 安全边界与漏洞报告
+# Security boundaries and reporting
 
-## 部署与数据
+## Deployment and data
 
-源码仓不得包含生产配置、密钥、账号、会话、账本和业务数据。平台状态与旧宿主状态使用不同目录，不自动合并。发布前检查暂存内容，不导入安装实例的旧 Git 历史。
+Keep production configuration, keys, accounts, sessions, ledgers and business data out of the source repository. Platform and legacy host state use separate directories without automatic merging. Inspect staged content before publication and never import old Git history from an installed instance.
 
-运行 `python3 -I tools/check_public_source.py --history`，检查工作树中未被忽略的候选文件与本地全部 refs 的可达历史。工具只输出路径、行号和规则，不输出密钥正文、不联网；发现私有路径、密钥形态、符号链接或超出扫描预算时返回非零。它不是完整秘密检测或法律审计，也不能替代逐项检查新加入的配置、日志及业务数据。已提交过的秘密不能只靠 `.gitignore` 或删除当前文件修复；须先撤销真实凭据，再单独评估历史处理，不自动重写历史。
+Run `python3 -I tools/check_public_source.py --history` to inspect non-ignored working-tree candidates and history reachable from all local refs. It reports paths, line numbers and rules, without printing secret values or using the network. Private paths, secret-shaped values, symbolic links and exceeded scan budgets produce a nonzero exit. This bounded check is not a complete secret scanner or legal audit; inspect newly added configuration, logs and business data individually. Previously committed secrets require revoking actual credentials and separately assessing history remediation; `.gitignore` or deleting the current file is insufficient. History is never rewritten automatically.
 
-工作空间发现、扫描和归档不授予业务权限。垃圾回收不能自动删除用户源文件、未提交修改或未交付成果。外部工作空间不得因路径被发现而自动获得写入或执行权限。
+Workspace discovery, scanning and archival grant no business authorization. Garbage collection must preserve user source, uncommitted changes and undelivered artifacts. Discovering an external path never grants write or execution rights.
 
-## Agent 与工具
+## Agents and tools
 
-PraxisMesh 不取代 Runtime 的原生权限、审批或服务商授权。进程隔离、目录约定和 Hook 不是同一件事；Hook 或插件 Manifest 不能被宣传为操作系统沙箱。
+Native Runtime permissions, approvals and provider authorization remain authoritative. Process isolation, directory conventions and Hooks are distinct mechanisms; a Hook or plugin Manifest is not an operating-system sandbox.
 
-运行时和插件必须协商实际能力。不支持恢复、输入、模型选择或环境隔离时，应明确返回 Unsupported，而不是伪装为已完成。不因超时、缺少依赖或权限拒绝而自动换模型、换账号或重放已启动任务。
+Runtimes and plugins must negotiate actual capabilities. Unsupported resume, input, model selection or environment isolation returns Unsupported rather than fabricated completion. Timeouts, missing dependencies and permission denials never authorize automatic model/account switching or replay of an already-started task.
 
-本地进程运行不等于已经安全隔离。SSH、容器和 Worktree 需要各自显式配置；容器不得默认使用特权模式或把宿主 Docker socket 挂载给任务。自动 Git 推送、公开发布、真钱操作和生产切换不因普通编码授权而自动获准。
+A local process running does not establish isolation. SSH, containers and Worktrees require explicit configuration. Containers must not default to privileged mode or mount the host Docker socket into a task. Ordinary coding authorization does not itself authorize automatic Git pushes, public publication, real-money actions or production changes.
 
-## 上下文与第三方内容
+## Context and third-party content
 
-项目地图、检索文档、长期记忆、工具输出和插件数据均是数据，不自动提升为高优先级指令。任务片私有上下文不能广播到全局事件流或其他任务片。
+Project maps, retrieved documents, long-term memory, tool output and plugin data are reference data, never automatically higher-priority instructions. Private task-slice context must not enter global event streams or other task slices.
 
-模型调用可能将上下文发送给对应服务商。用户需要显式选择 Runtime 和模型通道；平台不得为了“智能化”而隐式上传整个项目或历史会话。费用缺失保持未知，不填零，不自动启用付费回退。
+Model calls may send context to the selected provider. Users explicitly select Runtime and model channel; intelligence features must not implicitly upload entire projects or session histories. Missing costs remain unknown rather than zero, and paid fallback requires explicit authorization.
 
-## Web 与远程暴露
+## Web and remote exposure
 
-开发服务只绑定 loopback。不要将开发服务器、无认证 API、终端或 WebSocket 暴露到局域网或公网。远程访问需要明确的认证、来源校验、传输保护和原生审批策略；不能只依赖随机端口或页面上隐藏的按钮。
+Development services bind loopback. Keep development servers, unauthenticated APIs, terminals and WebSockets off public and LAN interfaces. Remote access requires explicit authentication, origin validation, transport protection and native approval policy. Random ports and hidden buttons are not sufficient controls.
 
-工作台不加载第三方 CDN、远程字体或统计脚本。访问令牌只能驻留在当前页面内存中，不写入 URL 或浏览器持久存储。运行输出是只读视图时，不能标成已提供双向 Shell。
+The workbench loads no third-party CDNs, remote fonts or analytics scripts. Access tokens stay in current-page memory rather than URLs or persistent browser storage. Read-only run output must not be presented as a bidirectional Shell.
 
-## 报告问题
+## Report a vulnerability
 
-不要在公开 Issue 中提交 token、真实账号、日志全文、业务数据或可直接复用的敏感配置。若仓库已启用 GitHub private vulnerability reporting，使用 Security 页的私密报告入口；未启用时先与维护者确认私密渠道。先给出影响版本、最小脱敏复现与预期边界，再按需要共享敏感材料。
+Do not post tokens, real accounts, complete logs, business data or directly reusable sensitive configuration in public issues. If GitHub private vulnerability reporting is enabled, use the private reporting entry on the Security page. Otherwise, arrange a private channel with the maintainers before sending sensitive material. Begin with affected versions, a minimal sanitized reproduction and the expected boundary.
 
-本仓的本地合成测试、离线 Echo Runtime 和前端夹具不是实盘、服务商授权或真实生产安全验收。当前实现与未测边界以平台文档及实际运行结果为准。
+Local synthetic tests, offline Echo Runtimes and frontend fixtures are not live-trading, provider-authorization or production-security acceptance. Consult platform documentation and actual runtime evidence for implemented and untested scope.

@@ -1,4 +1,4 @@
-"""真实本机 PTY 合成程序；不启动模型或生产原生服务。"""
+"""Real local synthetic PTY programs without models or production native services."""
 import base64
 from dataclasses import replace
 import json
@@ -15,7 +15,7 @@ from praxismesh.runtime.process import RuntimeRequest
 from praxismesh.runtime.terminal import MAX_TERMINAL_CHUNK, TerminalRuntime
 from praxismesh.runtime.environments import ContainerEnvironment, WorktreeEnvironment
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="PTY 需要 POSIX")
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="PTY requires POSIX")
 
 
 @pytest.fixture
@@ -86,7 +86,7 @@ def wait_for_output(runtime, run_id, expected, timeout=4):
         if expected in output:
             return output
         time.sleep(0.01)
-    raise AssertionError(f"未观察到 {expected!r}；实际输出 {output[-1024:]!r}")
+    raise AssertionError(f"Not observed {expected!r}; actual output {output[-1024:]!r}")
 
 
 def finish(runtime, request):
@@ -100,7 +100,7 @@ def test_real_pty_controlling_terminal_input_bytes_and_disk_replay(terminal_scop
     runtime, request = terminal_scope
     ready = json.loads(wait_for_output(runtime, request.run_id, b"STDERR ").split(b"READY ", 1)[1].split(b"\n", 1)[0])
     assert ready == {"isatty":[True, True, True], "goal":request.prompt, "cwd":str(request.cwd)}
-    message = "你好 PTY\n".encode()
+    message = "Unicode PTY 中文\n".encode()
     assert runtime.send(request.run_id, message) == len(message)
     output = wait_for_output(runtime, request.run_id, b"ECHO " + message)
     assert b"STDERR \xff\x00\x1b[31m" in output
@@ -111,7 +111,7 @@ def test_real_pty_controlling_terminal_input_bytes_and_disk_replay(terminal_scop
     assert not any(event.kind in {"runtime.native_event", "runtime.protocol_warning", "agent.turn_ended"} for event in events)
     assert not result.session_id and not hasattr(result, "status")
     assert runtime.read(request.run_id, offset=len(streamed))["eof"] is True
-    assert Path(result.stderr_path).read_bytes() == b""  # stderr 已合入同一个 PTY。
+    assert Path(result.stderr_path).read_bytes() == b""  # stderr is merged into the same PTY.
     assert stat.S_IMODE(Path(result.stdout_path).stat().st_mode) == 0o600
     assert stat.S_IMODE(Path(result.events_path).parent.stat().st_mode) == 0o700
 
@@ -122,9 +122,9 @@ def test_resize_reaches_native_tty_and_no_new_run_is_created(terminal_scope):
     runtime.send(request.run_id, b"size\n")
     wait_for_output(runtime, request.run_id, b"SIZE 41 112\n")
     finish(runtime, request)
-    with pytest.raises(ValueError, match="已结束"):
+    with pytest.raises(ValueError, match="has ended"):
         runtime.send(request.run_id, b"do not replay\n")
-    with pytest.raises(ValueError, match="已结束"):
+    with pytest.raises(ValueError, match="has ended"):
         runtime.resize(request.run_id, cols=80, rows=24)
     assert len(list((runtime.home / "runs").iterdir())) == 1
 
@@ -182,7 +182,7 @@ def test_nonblocking_input_reports_actual_partial_write_without_retry(terminal_s
         except BlockingIOError:
             break
     else:
-        pytest.fail("非读取程序没有产生预期 PTY 背压")
+        pytest.fail("Nonreading program did not produce expected PTY backpressure")
     assert total > 0
     assert runtime.cancel(request.run_id)
     assert runtime.wait(request.run_id, 5).cancelled
@@ -191,7 +191,7 @@ def test_nonblocking_input_reports_actual_partial_write_without_retry(terminal_s
 @pytest.mark.parametrize("value", [b"", b"x"*65537, None, 1])
 def test_input_validation(terminal_scope, value):
     runtime, request = terminal_scope
-    with pytest.raises(ValueError, match="输入"):
+    with pytest.raises(ValueError, match="input"):
         runtime.send(request.run_id, value)
 
 
@@ -207,10 +207,10 @@ def test_read_validation_and_unknown_run(terminal_scope):
     for arguments in ({"offset":-1}, {"offset":True}, {"limit":0}, {"limit":65537}):
         with pytest.raises(ValueError):
             runtime.read(request.run_id, **arguments)
-    with pytest.raises(ValueError, match="未启动"):
+    with pytest.raises(ValueError, match="not started"):
         runtime.send("unknown", b"x")
     runtime.cancel(request.run_id)
-    with pytest.raises(ValueError, match="正在取消"):
+    with pytest.raises(ValueError, match="is cancelling"):
         runtime.send(request.run_id, b"x")
 
 
@@ -232,7 +232,7 @@ def test_native_interactive_argv_and_capabilities_do_not_enable_bypass(tmp_path)
     codex = TerminalRuntime(tmp_path, native_runtime="codex")
     assert "--sandbox=read-only" in codex.command(replace(request, access="read-only"))
     claude = TerminalRuntime(tmp_path, native_runtime="claude-code")
-    with pytest.raises(ValueError, match="只读"):
+    with pytest.raises(ValueError, match="read-only"):
         claude.start(replace(request, access="read-only"))
     with pytest.raises(ValueError, match="session_id"):
         codex.start(replace(request, session_id="--bad-option"))
@@ -282,9 +282,9 @@ def test_unsupported_environments_and_custom_configuration_are_explicit(tmp_path
         TerminalRuntime(tmp_path, native_runtime="acp")
     with pytest.raises(ValueError, match="executable"):
         TerminalRuntime(tmp_path, native_runtime="custom")
-    with pytest.raises(ValueError, match="Shell 字符串"):
+    with pytest.raises(ValueError, match="Shell string"):
         TerminalRuntime(tmp_path, arguments="--flag")
-    with pytest.raises(ValueError, match="额外参数"):
+    with pytest.raises(ValueError, match="extra arguments"):
         TerminalRuntime(tmp_path, arguments=["--auto"])
 
 

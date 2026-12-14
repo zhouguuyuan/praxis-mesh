@@ -1,4 +1,4 @@
-"""HTTP 回归：组织消息只投影可核实的历史发送任职身份。"""
+"""HTTP organization messages expose only verifiable historical sender appointments."""
 import json
 
 from fastapi.testclient import TestClient
@@ -32,12 +32,12 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
     with Platform(home) as platform:
         workspace = platform.workspaces.attach(project)
         service = platform.organization
-        org = service.create("HTTP 消息身份", workspace_id=workspace.id)
+        org = service.create("HTTP message identity", workspace_id=workspace.id)
         source_role = service.create_role(org.id, "Source")
         target_role = service.create_role(org.id, "Target")
         successor_role = service.create_role(org.id, "Successor")
-        source_task = service.create_task(source_role.id, workspace.id, "source goal", ["交付"])
-        sibling = service.create_task(target_role.id, workspace.id, "sibling secret", ["交付"])
+        source_task = service.create_task(source_role.id, workspace.id, "source goal", ["Delivery"])
+        sibling = service.create_task(target_role.id, workspace.id, "sibling secret", ["Delivery"])
         service.send(org.id, target_role.id, "sibling private message", kind="request",
                      task_id=sibling.id, slice_id=sibling.slice_id)
         source_agent = service.register(org.id, workspace.id, "manual")
@@ -55,7 +55,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
             json={
                 "token": source_appointment.token,
                 "target_role_id": target_role.id,
-                "content": "只共享这个问题",
+                "content": "Share this question only",
                 "request_id": "identity-http-1",
             },
         )
@@ -94,7 +94,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
             json={
                 "token": target_appointment.token,
                 "message_id": requested["message_id"],
-                "content": "实际 HTTP 专业回复",
+                "content": "Actual HTTP specialist reply",
             },
         )
         assert reply_response.status_code == 201, reply_response.text
@@ -124,7 +124,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
 
         human_response = client.post(
             f"/api/organizations/{org.id}/messages",
-            json={"role_id": target_role.id, "content": "普通人工通知"},
+            json={"role_id": target_role.id, "content": "Ordinary human notice"},
         )
         assert human_response.status_code == 201, human_response.text
         human_message = human_response.json()
@@ -137,7 +137,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
                 "role_id": target_role.id,
                 "task_id": target_task_id,
                 "sender": source_agent.id,
-                "content": "仅在 sender 字段冒充 Agent",
+                "content": "Impersonate Agent in sender field only",
                 "kind": "inform",
             },
         )
@@ -166,7 +166,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
             f"/api/roles/{source_role.id}/inbox",
             params={"slice_id": target_task.slice_id},
         ).json()["messages"] == []
-        # 任意片仍可见该职责的公共通知，但不能看到其他任务片消息。
+        # Any slice can see public Role notices, but not other slices’ messages.
         other_slice = client.get(
             f"/api/roles/{target_role.id}/inbox",
             params={"slice_id": source_task.slice_id},
@@ -186,7 +186,7 @@ def test_http_projects_historical_request_and_reply_identity(tmp_path):
             assert service.get_execution(source_execution.id).appointment_id == source_appointment.id
             assert service.get_appointment(source_appointment.id).role_id == source_role.id
 
-        # 重新打开平台后，历史消息仍使用发送时的 Role/Execution/Appointment。
+        # Reopen retains send-time Role/Execution/Appointment in historical messages.
         reopened = client.get(
             f"/api/roles/{target_role.id}/inbox",
             params={"slice_id": target_task.slice_id},

@@ -4,8 +4,8 @@ const WORKBENCH_HEADER = 'X-PraxisMesh-Workbench';
 const SESSION_HEADER = 'X-PraxisMesh-Session';
 const SESSION_STORAGE_KEY = 'praxismesh-workbench-session';
 const LOGIN_FRAGMENT = 'praxismesh-login';
-export const AUTHENTICATION_REQUIRED_MESSAGE = '请使用本机启动器 praxismesh open 自动登录工作台；无需手动输入长期 Bearer。';
-const LOGIN_FAILURE_MESSAGE = '本机登录链接已失效或无法使用，请通过 praxismesh open 重新打开工作台。';
+export const AUTHENTICATION_REQUIRED_MESSAGE = 'Use the local launcher praxismesh open to sign in to the workbench automatically; no long-lived Bearer token needs to be entered manually.';
+const LOGIN_FAILURE_MESSAGE = 'The local sign-in link has expired or cannot be used; reopen the workbench with praxismesh open.';
 
 let token = '';
 let session = '';
@@ -41,14 +41,14 @@ function setBrowserSession(value: string, expiresIn: number) {
   sessionExpiresAt = Date.now() + expiresIn * 1000;
   try {
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({value, expiresAt: sessionExpiresAt}));
-  } catch { /* 禁用 Web Storage 时保留当前页面内存中的短会话。 */ }
+  } catch { /* When Web Storage is disabled, keep the short session in this page’s memory. */ }
 }
 
 export function clearBrowserSession() {
   authenticationError = '';
   session = '';
   sessionExpiresAt = 0;
-  try { window.sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch { /* 存储不可用时无需清理。 */ }
+  try { window.sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch { /* No cleanup needed when storage is unavailable. */ }
 }
 
 function workbenchHeaders(init?: HeadersInit): Headers {
@@ -121,7 +121,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const body = await response.json();
       detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body);
-    } catch { /* 反向代理可能返回非 JSON 错误页，保留实际 HTTP 状态。 */ }
+    } catch { /* A reverse proxy may return a non-JSON error page; keep the actual HTTP status. */ }
     if (response.status === 401 && !token) detail = AUTHENTICATION_REQUIRED_MESSAGE;
     throw new Error(detail);
   }
@@ -134,7 +134,7 @@ export async function subscribeEvents(
   const headers = workbenchHeaders({Accept: 'text/event-stream'});
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(`/api/events/stream?${query}`, {headers, signal, credentials: 'same-origin'});
-  if (!response.ok || !response.body) throw new Error(`事件流不可用：HTTP ${response.status}`);
+  if (!response.ok || !response.body) throw new Error(`Event stream unavailable: HTTP ${response.status}`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -151,7 +151,7 @@ export async function subscribeEvents(
           .map(line => line.slice(5).trimStart()).join('\n');
         if (data) receive(JSON.parse(data) as ActivityEvent);
       }
-      if (buffer.length > 2_000_000) throw new Error('事件帧过大；已中断，历史记录仍保存在服务端');
+      if (buffer.length > 2_000_000) throw new Error('Event frame too large; disconnected, with history retained on the server');
     }
   } finally { await reader.cancel().catch(() => undefined); }
 }

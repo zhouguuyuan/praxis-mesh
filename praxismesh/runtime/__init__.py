@@ -1,4 +1,4 @@
-"""公开 Runtime 契约、可信宿主注册与内置适配器。"""
+"""Public Runtime contracts, trusted host registration and built-in adapters."""
 from .acp import ACPRuntime
 from .api import AgentRuntime, RuntimeRegistry
 from .claude_code import ClaudeCodeRuntime
@@ -19,10 +19,10 @@ __all__ = [
 def _native_factory(name, implementation):
     def factory(home, *, terminal=False, **options):
         if type(terminal) is not bool:
-            raise ValueError("terminal 必须是显式 bool")
+            raise ValueError("terminal must be an explicit bool")
         if terminal:
             if name not in {"claude-code", "codex", "opencode"}:
-                raise NotImplementedError(f"Runtime {name} 不支持 PTY 交互")
+                raise NotImplementedError(f"Runtime {name} PTY interaction unsupported")
             from .terminal import TerminalRuntime
             return TerminalRuntime(home, native_runtime=name, **options)
         return implementation(home, **options)
@@ -42,7 +42,7 @@ _DEFAULT_REGISTRY.register("seatmux", _seatmux, requires_configuration=True, bui
 
 
 def register_runtime(name, factory, *, requires_configuration=False):
-    """供可信 SDK 宿主注册第三方实现；不读取项目中的导入路径。"""
+    """Trusted SDK hosts may register third-party implementations; project import paths are never loaded."""
     _DEFAULT_REGISTRY.register(name, factory, requires_configuration=requires_configuration)
 
 
@@ -67,7 +67,7 @@ def runtime_for(name, home, **options):
 
 
 def discover_runtimes(home):
-    """只检查本机可执行程序和显式部署登记，不登录、不发模型请求、不改配置。"""
+    """Inspect local executables and explicit deployment records only; no login, model requests or configuration changes."""
     result = _DEFAULT_REGISTRY.discover(home, include_unconfigured=False)
     from ..plugins.deployment import deployed, runtime_for as deployed_runtime
     for plugin in deployed(home):

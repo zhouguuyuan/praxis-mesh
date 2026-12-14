@@ -1,4 +1,4 @@
-"""仅执行合成 CLI 子进程；不调用真实模型，也不绕过原生权限。"""
+"""Synthetic CLI processes only; no real models or native permission bypass."""
 from dataclasses import replace
 from pathlib import Path
 import signal
@@ -28,7 +28,7 @@ class FixtureRuntime(ClaudeCodeRuntime):
 def run_request(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    return RuntimeRequest("run_fixture", "真实测试输入\n第二行", project, timeout=5)
+    return RuntimeRequest("run_fixture", "Unicode input 中文\nSecond line", project, timeout=5)
 
 
 def fixture_runtime(tmp_path, code):
@@ -45,9 +45,9 @@ pathlib.Path("artifact.txt").write_text(prompt)
 print(json.dumps({"type":"system","subtype":"init","session_id":"native-session"}), flush=True)
 print(json.dumps({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"path":"artifact.txt"}}]}}), flush=True)
 print(json.dumps({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":False}]}}), flush=True)
-print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":"已写入"}]}}), flush=True)
+print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":"Written"}]}}), flush=True)
 print(json.dumps({"type":"result","subtype":"success","is_error":False,"usage":{"input_tokens":5}}), flush=True)
-print("stderr 保留", file=sys.stderr)
+print("stderr retained", file=sys.stderr)
 ''')
     with runtime:
         runtime.start(run_request)
@@ -62,7 +62,7 @@ print("stderr 保留", file=sys.stderr)
     assert "agent.turn_ended" in kinds and "usage.updated" in kinds
     assert not any("succeeded" in event.kind for event in events)
     assert "status" not in result.to_dict()
-    assert "stderr 保留" in Path(result.stderr_path).read_text()
+    assert "stderr retained" in Path(result.stderr_path).read_text()
     assert len(Path(result.stdout_path).read_text().splitlines()) == 5
     assert stat.S_IMODE(Path(result.events_path).stat().st_mode) == 0o600
     assert stat.S_IMODE(Path(result.events_path).parent.stat().st_mode) == 0o700
@@ -73,7 +73,7 @@ def test_nonzero_and_permission_denial_remain_unmodified(tmp_path, run_request):
     runtime = fixture_runtime(tmp_path, '''
 import json,sys
 print(json.dumps({"type":"result","subtype":"error_during_execution","is_error":True,"permission_denials":[{"tool_name":"Write"}]}))
-print("真实权限错误", file=sys.stderr)
+print("Actual permission error", file=sys.stderr)
 sys.exit(1)
 ''')
     with runtime:
@@ -83,7 +83,7 @@ sys.exit(1)
     assert result.process_exit_code == 1
     record = next(event.payload for event in events if event.kind == "agent.turn_ended")
     assert record["permission_denials"] == [{"tool_name": "Write"}]
-    assert "真实权限错误" in Path(result.stderr_path).read_text()
+    assert "Actual permission error" in Path(result.stderr_path).read_text()
     assert len([event for event in events if event.kind == "runtime.process_started"]) == 1
 
 
@@ -107,7 +107,7 @@ time.sleep(30)
     assert result.process_exit_code in (-signal.SIGTERM, -signal.SIGKILL)
     child = int((Path(run_request.cwd) / "child.pid").read_text())
     stat_path = Path(f"/proc/{child}/stat")
-    # 系统可能尚未回收僵尸；僵尸不再执行，也不持有运行资源。
+    # The system may not have reaped zombies yet; they no longer execute or own running resources.
     assert not stat_path.exists() or stat_path.read_text().split(") ", 1)[1].startswith("Z ")
 
 
@@ -194,7 +194,7 @@ for i in range(2000): print(json.dumps({"type":"counter","i":i}))
     with runtime:
         runtime.start(run_request)
         result = runtime.wait(run_request.run_id, 5)
-        # 先 wait 后消费也不能死锁或丢事件。
+        # Waiting before consuming must neither deadlock nor lose events.
         events = list(runtime.events(run_request.run_id))
     assert result.process_exit_code == 0
     native = [event.payload["i"] for event in events if event.kind == "runtime.native_event"]
@@ -250,10 +250,10 @@ def test_duplicate_run_and_send_never_replay(tmp_path, run_request):
         runtime.start(run_request)
         runtime.wait(run_request.run_id, 5)
         assert not runtime.cancel(run_request.run_id)
-        with pytest.raises(ValueError, match="重复"):
+        with pytest.raises(ValueError, match="already started"):
             runtime.start(run_request)
         with pytest.raises(NotImplementedError):
-            runtime.send(run_request.run_id, "不要自动重放")
+            runtime.send(run_request.run_id, "Do not automatically replay")
 
 
 def test_codex_events_preserve_unknown_usage(tmp_path):

@@ -1,4 +1,4 @@
-"""真实 HTTP 组织请求与角色回复共用同一 Task/Message 真源。"""
+"""Actual HTTP requests/Role replies share Task/Message truth."""
 from fastapi.testclient import TestClient
 
 from praxismesh.sdk import Platform
@@ -12,24 +12,24 @@ def test_http_request_reply_scope_and_stale_token(tmp_path):
     with Platform(home) as platform:
         service = platform.organization
         workspace = platform.workspaces.attach(project)
-        org = service.create('HTTP 协作', workspace_id=workspace.id)
+        org = service.create('HTTP collaboration', workspace_id=workspace.id)
         source = service.create_role(org.id, 'Developer')
         target = service.create_role(org.id, 'Specialist')
-        task = service.create_task(source.id, workspace.id, '私有来源目标', ['交付'], context='私有来源上下文')
+        task = service.create_task(source.id, workspace.id, 'Private origin goal', ['Delivery'], context='Private origin context')
         agent = service.register(org.id, workspace.id, 'manual')
         lease = service.acquire(agent.id, source.id)
         execution = service.claim(lease.id, lease.token, task.id)
     app = create_app(home, token='local-collaboration-fixture')
     with TestClient(app, base_url='http://127.0.0.1:8765', headers={'Authorization': 'Bearer local-collaboration-fixture'}) as client:
         endpoint = f'/api/executions/{execution.id}/requests'
-        arguments = {'token': lease.token, 'target_role_id': target.id, 'content': '只分享这个问题', 'request_id': 'http-1'}
+        arguments = {'token': lease.token, 'target_role_id': target.id, 'content': 'Share only this question', 'request_id': 'http-1'}
         response = client.post(endpoint, json=arguments)
         assert response.status_code == 201, response.text
         requested = response.json()
         assert requested['status'] == 'requested' and requested['native_permissions_changed'] is False
         repeated = client.post(endpoint, json=arguments)
         assert repeated.status_code == 201 and repeated.json()['message_id'] == requested['message_id']
-        conflict = client.post(endpoint, json={**arguments, 'content': '另一个问题'})
+        conflict = client.post(endpoint, json={**arguments, 'content': 'Another question'})
         assert conflict.status_code == 400
         forbidden_field = client.post(endpoint, json={**arguments, 'agent_id': 'forged'})
         assert forbidden_field.status_code == 422
@@ -41,7 +41,7 @@ def test_http_request_reply_scope_and_stale_token(tmp_path):
             specialist = service.register(org.id, workspace.id, 'manual')
             target_lease = service.acquire(specialist.id, target.id)
             target_execution = service.claim(target_lease.id, target_lease.token, requested['target_task_id'])
-        reply_body = {'token': target_lease.token, 'message_id': requested['message_id'], 'content': '实际 HTTP 专业回复'}
+        reply_body = {'token': target_lease.token, 'message_id': requested['message_id'], 'content': 'Actual HTTP specialist reply'}
         reply = client.post(f'/api/executions/{target_execution.id}/reply', json=reply_body)
         assert reply.status_code == 201, reply.text
         answered = client.post(endpoint + '/result', json=result_body)

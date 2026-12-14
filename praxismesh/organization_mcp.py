@@ -1,4 +1,4 @@
-"""固定职责与任职代次的可选 MCP 服务；不开放组织成员/角色注册或跨角色领工。"""
+"""Optional MCP service bound to one Role/appointment generation; no member/Role registration or cross-Role claims."""
 from __future__ import annotations
 
 import asyncio
@@ -15,21 +15,21 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
                   token=None, enable_execution=False, runtime_factory=None,
                   runtime_options=None, access="read-write", session_id=None, organization_index=None):
     if type(enable_execution) is not bool:
-        raise ValueError("enable_execution 必须是明确 bool，默认只读")
+        raise ValueError("enable_execution must be an explicit bool, default read-only")
     if (execution_id is None) != (token is None) or (token is not None and (type(token) is not int or token < 1)):
-        raise ValueError("预绑定 Execution 时必须同时提供有效 execution_id 和整数 token")
+        raise ValueError("Prebinding Execution requires both valid execution_id and integer token")
     if enable_execution and execution_id is None:
-        raise ValueError("执行模式必须由宿主预先绑定 Execution 和 token；工具不能自行选择角色")
+        raise ValueError("Execution mode requires host-bound Execution/token; tools cannot choose their own Role")
     if access not in {"read-only", "read-write"}:
-        raise ValueError("access 必须明确为 read-only 或 read-write，原生权限仍然有效")
+        raise ValueError("access must explicitly be read-only or read-write; native permissions remain authoritative")
     if not isinstance(runtime_options, (dict, type(None))):
-        raise ValueError("Runtime options 必须是宿主提供的明确对象")
+        raise ValueError("Runtime options must be an explicit host-provided object")
     options = dict(runtime_options or {})
     if not all(isinstance(key, str) for key in options):
-        raise ValueError("Runtime options 必须是宿主提供的明确对象")
+        raise ValueError("Runtime options must be an explicit host-provided object")
     reserved = {"task_id", "runtime", "model", "timeout", "session_id", "execution_id", "token", "access", "on_started"}
     if reserved.intersection(options):
-        raise ValueError("Runtime options 不能覆盖任务、Agent、任职、模型或访问模式")
+        raise ValueError("Runtime options cannot override task, Agent, appointment, model or access mode")
 
     with Platform(home, organization_index=organization_index) as platform:
         workspace = platform.workspaces.get(workspace_id)
@@ -44,14 +44,14 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
             task = platform.tasks.get(execution.task_id)
             if (appointment.role_id != role_id or task.owner_role_id != role_id or task.workspace_id != workspace_id
                     or appointment.token != token or execution.token != token):
-                raise PermissionError("Execution 不属于宿主固定的 Workspace/Role/任职代次")
+                raise PermissionError("Execution does not belong to the host-bound Workspace/Role/appointment generation")
             platform.organization.build_context(execution_id, token)
             task_id, slice_id = task.id, task.slice_id
 
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
-        raise ImportError("组织 MCP 需要官方可选 mcp extra；不会自动安装或联网") from exc
+        raise ImportError("Organization MCP requires the optional official mcp extra; no automatic installation or network access") from exc
 
     server = FastMCP("PraxisMesh Organization Role")
     run_lock = threading.Lock()
@@ -61,13 +61,13 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     def scoped_execution(api, *, active=False):
         if execution_id is None:
-            raise PermissionError("宿主没有绑定 Execution，不能访问任务私有上下文")
+            raise PermissionError("Host has no bound Execution; task-private context unavailable")
         execution = api.organization.get_execution(execution_id)
         appointment = api.organization.get_appointment(execution.appointment_id)
         task = api.tasks.get(execution.task_id)
         if (task.id != task_id or task.workspace_id != workspace_id or task.owner_role_id != role_id
                 or appointment.role_id != role_id or appointment.token != token or execution.token != token):
-            raise PermissionError("绑定的执行范围已变化，拒绝跨角色或跨工作空间访问")
+            raise PermissionError("Bound execution scope changed; cross-Role/Workspace access rejected")
         if active:
             api.organization._execution(execution_id, token)
         return execution
@@ -86,11 +86,11 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     def pagination(offset, limit):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("分页必须满足 offset>=0 和 1<=limit<=100")
+            raise ValueError("Pagination requires offset>=0 and 1<=limit<=100")
 
     @server.tool()
     async def capabilities_get() -> dict[str, Any]:
-        """报告真实固定范围；模型输出或内部 Subagent 不能扩大宿主预绑定权限。"""
+        """Report real fixed scope; model output/internal Subagents cannot expand host-bound permissions."""
         return {"workspace_id": workspace_id, "organization_id": org_id, "role_id": role_id,
                 "execution_id": execution_id, "execution_enabled": enable_execution,
                 "membership_tools": False, "role_acquisition_tools": False,
@@ -100,7 +100,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     @server.tool()
     async def organization_get() -> dict[str, Any]:
-        """只读组织与角色定义，不枚举其他工作空间、Agent 会话或任务私有上下文。"""
+        """Read Organization/Role definitions only, without other Workspaces, Agent sessions or private Task context."""
         with platform() as api:
             return {"organization": asdict(api.organization.get(org_id)),
                     "workspace": asdict(api.workspaces.get(workspace_id)),
@@ -109,14 +109,14 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     @server.tool()
     async def project_map_get() -> dict[str, Any]:
-        """读取固定工作空间已有 Project Map，不执行扫描或模型。"""
+        """Read the bound Workspace’s existing Project Map without scans or models."""
         with platform() as api:
             document = api.project_map(workspace_id)
             return {"map": document, "status": "missing" if document is None else document.get("status", "unknown")}
 
     @server.tool()
     async def role_queue(offset: int = 0, limit: int = 50) -> dict[str, Any]:
-        """当前 Workspace/Role 的任务概要；不返回其他任务片的 context/约束/检查点。"""
+        """Current Workspace/Role task summaries only, excluding other slices’ context/constraints/checkpoints."""
         pagination(offset, limit)
         with platform() as api:
             tasks = [task for task in api.organization.queue(role_id, refresh=False) if task["workspace_id"] == workspace_id]
@@ -126,7 +126,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     @server.tool()
     async def role_inbox(offset: int = 0, limit: int = 50) -> dict[str, Any]:
-        """读取本职责公开消息；仅预绑定任务片可以读取其片内消息。"""
+        """Read public Role messages; only the prebound task slice may access its private messages."""
         pagination(offset, limit)
         with platform() as api:
             messages = visible_messages(api)
@@ -134,14 +134,14 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
     @server.tool()
     async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
-        """检索公共知识；有效预绑定执行可另检索自己的 Task/Agent，不接受任意私有身份。"""
+        """Search public knowledge; valid bound execution may also search its own Task/Agent, never arbitrary private identities."""
         if not isinstance(query, str) or not query.strip() or len(query) > 400:
-            raise ValueError("查询须为 1–400 字符")
+            raise ValueError("query must contain 1–400 characters")
         pagination(0, limit)
         with platform() as api:
-            # ContextEngine 初始化包含自身兼容迁移，先完成它再进入范围校验事务。
+            # ContextEngine initializes compatibility migrations before entering the scope-validation transaction.
             engine = api.context(workspace_id=workspace_id)
-            # 私有范围验证与读取同事务，不能在撤任或任务迁移后读取新归属的资料。
+            # Validate private scope and read atomically; revocation/task transfer must not expose new-owner data.
             with (api.store.transaction() if execution_id is not None else nullcontext()):
                 scopes = [("organization", org_id), ("workspace", workspace_id), ("role", role_id)]
                 visibility = "organization_workspace_role_public"
@@ -152,20 +152,20 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
                 records = []
                 for scope, owner in scopes:
                     records.extend(asdict(item) for item in api.organization.memories(org_id, scope, owner, query=query))
-                # 旧平台仅补充公开知识；不按自报 Task/Slice 扩大其私有范围。
+                # Legacy platform adds public knowledge only, never wider private scope from self-reported Task/Slice.
                 records.extend(engine.search(engine.workspace_scope(workspace_id), query, limit=limit))
                 return {"records": records[:limit], "data_only": True, "scope": visibility}
 
     if execution_id is not None:
         @server.tool()
         async def execution_get() -> dict[str, Any]:
-            """读取唯一预绑定 Execution；工具参数不能另选身份或任务。"""
+            """Read the sole prebound Execution; tool arguments cannot choose another identity or task."""
             with platform() as api:
                 return asdict(scoped_execution(api))
 
         @server.tool()
         async def context_get() -> dict[str, Any]:
-            """加载本任职有效指令/任务与已有成果；旧代次被拒绝，不以 RAG 排名决定纪律。"""
+            """Load this appointment’s effective instructions/task/deliverables; reject stale generations without RAG-ranked authority."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 result = api.organization.build_context(execution_id, token)
@@ -175,7 +175,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
     if enable_execution:
         @server.tool()
         async def role_knowledge_remember(content: str, supersedes: str | None = None) -> dict[str, Any]:
-            """显式将可共享经验写入本职责知识；不保存整段私有上下文，不升级为指令。"""
+            """Explicitly save shareable experience as Role knowledge, never full private context or promoted instructions."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 memory = api.organization.learn(execution_id, token, content, supersedes=supersedes)
@@ -184,7 +184,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
         @server.tool()
         async def organization_request(target_role_id: str, content: str, request_id: str,
                                        mode: str = "assistance") -> dict[str, Any]:
-            """向其他职责投递显式请求及持久任务；不共享来源私有上下文、不替目标领工。"""
+            """Send an explicit request and durable task to another Role without private source context or acquiring its appointment."""
             from .organization_collaboration import OrganizationCollaboration
             with platform() as api:
                 scoped_execution(api, active=True)
@@ -193,7 +193,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
         @server.tool()
         async def organization_request_result(request_id: str) -> dict[str, Any]:
-            """仅读取本来源任务已发请求的实际关联回复，Task Done 不自动成为答案。"""
+            """Read actual linked replies to this source Task’s sent requests; Task Done is not an automatic answer."""
             from .organization_collaboration import OrganizationCollaboration
             with platform() as api:
                 scoped_execution(api, active=True)
@@ -201,47 +201,47 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
         @server.tool()
         async def message_reply(message_id: str, content: str) -> dict[str, Any]:
-            """以唯一绑定执行的真实 Agent 回复本职责/任务片消息；不能选择身份或扩大范围。"""
+            """Reply as the bound Execution’s actual Agent within its Role/slice; no identity selection or scope expansion."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 return asdict(api.organization.reply(execution_id, token, message_id, content))
 
         @server.tool()
         async def execution_checkpoint(data: dict[str, Any]) -> dict[str, Any]:
-            """持续保存本执行的实际进度；不依赖退出前交接。"""
+            """Persist actual execution progress continuously rather than relying on final handoff."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 return asdict(api.organization.checkpoint(execution_id, token, data))
 
         @server.tool()
         async def execution_finish(status: str, evidence: dict[str, str] | None = None) -> dict[str, Any]:
-            """结束本执行；Done 须逐项真实证据，原生退出不等于验收。"""
+            """Finish this Execution; Done requires actual evidence per criterion, not native exit alone."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 return asdict(api.organization.finish(execution_id, token, status, evidence=evidence))
 
         @server.tool()
         async def effect_prepare(operation_key: str, description: str) -> dict[str, Any]:
-            """记录本任务不可逆操作意图；未知结果禁止盲目重试，本工具不执行外部操作。"""
+            """Record irreversible-effect intent for this Task; unknown outcomes forbid blind retries and this tool performs no external action."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 return api.organization.prepare_effect(execution_id, token, operation_key, description)
 
         @server.tool()
         async def effect_resolve(operation_key: str, status: str, evidence: dict[str, Any]) -> dict[str, Any]:
-            """仅在已核实外部实际状态时登记 applied/not_applied 及证据。"""
+            """Record applied/not_applied and evidence only after verifying actual external state."""
             with platform() as api:
                 scoped_execution(api, active=True)
                 return api.organization.resolve_effect(execution_id, token, operation_key, status, evidence)
 
         def execute(timeout):
             if not run_lock.acquire(blocking=False):
-                raise ValueError("本服务已有 Runtime 调用；不排队或自动重放")
+                raise ValueError("This service already has a Runtime call; no queue or automatic replay")
             try:
                 with platform() as api:
                     execution = scoped_execution(api, active=True)
                     if execution.run_id is not None:
-                        raise ValueError("本 Execution 已有 Run；请由宿主核实结果并显式恢复，不自动重放")
+                        raise ValueError("This Execution already has a Run; the host must inspect and explicitly resume, never auto-replay")
                     return asdict(api.run_execution(execution_id, token, timeout=timeout,
                                                    session_id=session_id, access=access, **options))
             finally:
@@ -249,14 +249,14 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
 
         @server.tool()
         async def execution_run(timeout: float = 600) -> dict[str, Any]:
-            """显式启动预绑定 Agent 的 Runtime；不接受角色/模型/权限覆盖，保留原生审批。"""
+            """Explicitly start the bound Agent’s Runtime without Role/model/permission overrides, preserving native approvals."""
             if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 86400:
-                raise ValueError("timeout 须为 0–86400 之间的有限秒数")
+                raise ValueError("timeout must be finite seconds between 0 and 86400")
             return await asyncio.to_thread(execute, timeout)
 
         @server.tool()
         async def execution_cancel() -> dict[str, Any]:
-            """只取消本 Execution 实际登记的在途 Run；不根据旧 PID 杀进程。"""
+            """Cancel only this Execution’s registered in-flight Run, never processes from old PIDs."""
             with platform() as api:
                 execution = scoped_execution(api)
                 return {"cancelled": bool(execution.run_id and api.cancel(execution.run_id)),

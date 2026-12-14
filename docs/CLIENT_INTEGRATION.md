@@ -1,16 +1,14 @@
-# 客户端接入
+# Client integration
 
-PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本地配置动作。它把内置 `praxismesh` skill 和一个受限的 Claude Code SessionStart hook 接到指定客户端；不会替换客户端的原生审批、权限、模型或环境，也不会上传项目内容。
+Client integration is an explicit, previewable and reversible local configuration action. It connects the bundled `praxismesh` skill and a limited Claude Code SessionStart Hook to a selected client without changing native approvals, permissions, models or environment, or uploading project content.
 
-项目内的使用说明与客户端配置是两件事：持久项目可以显式使用 `workspace attach ... --kind persistent --onboard` 写入说明及 `AGENTS.md` 引用，也可选择一次 Agent 项目说明任务；该操作不安装 skill／Hook。预览、文件保护、参数及验收边界见[持久项目接入](PROJECT_ONBOARDING.md)。
+Project notes are separate from client configuration. Persistent projects may explicitly use `workspace attach ... --kind persistent --onboard` to write a guide and `AGENTS.md` reference, optionally creating one Agent explanation task. This installs no skill/Hook. See [project onboarding](PROJECT_ONBOARDING.md) for previews, file protection and acceptance boundaries.
 
-## 适用范围
+## Scope
 
-只有明确选择客户端和实例才会触碰客户端文件。平台默认安装、普通 `praxismesh` 使用和未指定 `integration` 的命令都不安装客户端接入。客户端接入不要求普通任务启用组织治理。
+Only an explicitly selected client and instance may have files changed. Default platform installation, ordinary use and commands outside `integration` install no integration and require no organization governance.
 
-接入可以提前部署配置，但不会安装或登录 Claude Code／Codex，不下载模型、不配置账号或授予工具权限。开始真实任务前，使用同一实例的 `praxismesh runtimes` 和客户端自己的安装／登录检查确认执行条件；配置已注册、CLI 存在或 Runtime 能力声明都不等于真实账号、配额和业务任务已经验收。
-
-当前契约为：
+Integration may prepare configuration before a client is ready, but installs/logs into neither Claude Code nor Codex, downloads no models and grants no accounts or tools. Before actual work, inspect `praxismesh runtimes` for the same instance and the native client’s installation/login state. Registration, executable presence and capability declarations do not establish account/quota/task acceptance.
 
 ```text
 praxismesh --data-home /instance/data integration plan|install|status|uninstall \
@@ -18,142 +16,136 @@ praxismesh --data-home /instance/data integration plan|install|status|uninstall 
   [--scope user|project] [--bundle platform|skills] [--apply]
 ```
 
-`--scope` 默认是 `user`。`plan` 和 `status` 只读；`install`、`uninstall` 不带 `--apply` 也只生成计划，不落库、不写配置。只有显式 `--apply` 才能执行安装或卸载。
+Default scope is `user`. `plan/status` are read-only. `install/uninstall` without `--apply` return plans without database/config writes. Only explicit `--apply` performs changes.
 
-示例中的 `/instance/data` 和 `/explicit/root` 必须替换为调用方明确选定的绝对路径。`--data-home` 决定绑定的 PraxisMesh 实例，`--client-home` 是用户目录或项目根，**不是** `.claude`／`.agents` 目录：用户级接入可传 `--client-home "$HOME"`，安装器自行添加客户端子目录，避免出现 `.claude/.claude`。它不会自动寻找其他安装或接管正在使用的实例。
+Replace example paths with caller-selected absolute paths. `--data-home` selects the bound instance; `--client-home` is the user directory or project root, **not** `.claude`/`.agents`. For user scope, `--client-home "$HOME"` lets the installer add the client subdirectory without creating `.claude/.claude`. It neither discovers other installs nor takes over active instances.
 
-## 最短安装路径
+## Install
 
-先做只读计划，确认目标、scope、文件动作和冲突结果：
+Preview target, scope, file actions and conflicts:
 
 ```bash
 praxismesh --data-home /instance/data integration plan \
   --client claude-code --client-home /explicit/root --scope user
 ```
 
-计划无冲突后再应用：
+Apply only after reviewing a conflict-free plan:
 
 ```bash
 praxismesh --data-home /instance/data integration install \
   --client claude-code --client-home /explicit/root --scope user --apply
 ```
 
-安装结果报告 `installed` 或 `unchanged`，并报告 `activation=next_session`。这只表示注册配置和自有资源已经写入或保持不变，不证明客户端已经加载 skill，也不证明 SessionStart 已经触发；应用后重新打开对应客户端会话。
+`installed/unchanged` with `activation=next_session` describes configuration/resources, not actual skill loading or a SessionStart event. Reopen the corresponding client session and verify native behavior.
 
-## Skills 与 Hooks：先发现，再接入
+## Skills and Hooks: discover before installing
 
-工作台的“扩展”页默认展示用户目录与当前工作空间中的技能，可按名称、用途、客户端和作用域筛选；Hooks 页列出事件、matcher、类型与来源，包含已声明启用插件的标准安装记录。不会返回 Hook command／prompt／URL／headers，也不会运行它们。插件仍由原生客户端和上游 producer 管理，不复制缓存、不接管 OMC 配置。
+The workbench Extensions page lists user/current-Workspace skills, filterable by name, purpose, client and scope. Hooks expose event/matcher/type/source, including standard installation records for declared-enabled plugins. Never return or execute Hook commands, prompts, URLs or headers. Native clients/upstream producers still own plugins; caches and OMC configuration are not copied or taken over.
 
-相同的只读 CLI，无需创建数据库或开启组织治理：
+The same read-only CLI needs no database or governance:
 
 ```bash
 praxismesh skills --project .
-# 检查另一明确客户端根目录，而不是扫描整机。
+# Inspect another explicit root, not the entire machine.
 praxismesh skills --user-home /explicit/home --project /explicit/project
 ```
 
-范围仅限 `.claude/skills`、`.agents/skills`、明确 settings 和启用插件安装记录指向的 `skills/`、`hooks/hooks.json`。允许标准技能目录链接；不递归 vendor 树，不读取会话、凭据或 Provider 配置。每个文件最多读取 256KiB，每个目录／配置列表最多 256 条，格式错误、不可读或截断会保留 `warnings`。只投影技能前言中的名称与用途，不返回技能正文。`client_loaded=unverified` 始终保留：不覆盖 managed／CLI 临时层，也不把静态声明当成运行验证。请在原生客户端实际调用技能、查看 `/hooks` 并验证行为。
+Discovery reads `.claude/skills`, `.agents/skills`, explicit settings and enabled-plugin records pointing to `skills/` or `hooks/hooks.json`. Standard skill-directory symlinks are allowed; vendor trees, transcripts, credentials and provider configuration are not scanned. Bound each file to 256 KiB and each directory/configuration list to 256 entries. Invalid, unreadable and truncated inputs retain `warnings`. Return frontmatter names/descriptions, not skill bodies. `client_loaded=unverified` stays explicit: static declarations do not resolve managed/temporary-CLI layers or prove runtime loading. Invoke skills and inspect `/hooks` in the native client.
 
-### 可单独安装的技能发现指南
+### Standalone skill-discovery guide
 
-`--bundle platform` 是原有默认接入；新增 `--bundle skills` **只部署 `/praxismesh-skills` 指南，不写 settings、不注册 Hook、不联网安装第三方包**。此指南教 Agent 先查本机已有能力，再按上游 Skills CLI 发现新技能，普通任务无需治理：
+Default `--bundle platform` installs the platform integration. `--bundle skills` installs only `/praxismesh-skills`: no settings, Hook, network or third-party package installation. It teaches local reuse before upstream Skills CLI discovery, without governance for ordinary work.
 
 ```bash
 praxismesh --data-home /instance/data integration plan \
   --client claude-code --client-home /explicit/project --scope project --bundle skills
 praxismesh --data-home /instance/data integration install \
   --client claude-code --client-home /explicit/project --scope project --bundle skills --apply
-# 回退只移除这份自有指南，不影响平台 Hook 或上游技能。
+# Remove only this owned guide, not platform Hooks or upstream skills.
 praxismesh --data-home /instance/data integration uninstall \
   --client claude-code --client-home /explicit/project --scope project --bundle skills --apply
 ```
 
-路径为客户端标准技能目录的 `praxismesh-skills/SKILL.md`，所有权记录为 `.praxismesh-skills.json`。两种 bundle 可共存、分别预览、升级和卸载，沿用已有内容漂移保护与本地 Git 忽略机制。`status`／`uninstall` 必须选择同一 `--bundle`。工作台同样提供预览→确认流程，项目级目标只能是已登记的所选工作空间，用户级目标固定为当前 HOME，不接受任意写入路径。未点击确认不写入；写入成功仍须重开客户端验证。
+The standard skill path ends in `praxismesh-skills/SKILL.md`; ownership is `.praxismesh-skills.json`. Bundles coexist with independent preview/upgrade/uninstall and existing drift/Git-ignore protection. Select the same bundle for status/removal. Workbench actions also require preview then confirmation: project targets are selected registered Workspaces, user targets are current HOME, never arbitrary write paths. Successful writes still require a fresh native session check.
 
-### find-skills 和本机实用能力的上游入口
+### Upstream discovery entries
 
-“发现更多”提供 `find-skills`、`frontend-design`、OMC 的官方源码、说明与可复制命令；已发现同名声明时提示优先复用，不重复部署。推荐不是许可或安全背书，不编造安装热度。上游 `/find-skills` 与平台指南 `/praxismesh-skills` 是两个独立技能。
+Discover more links to official `find-skills`, `frontend-design` and OMC sources, documentation and copyable commands. Existing same-name declarations favor reuse, not redeployment. Recommendations are neither license/security endorsements nor invented popularity metrics. Upstream `/find-skills` and platform `/praxismesh-skills` are distinct skills.
 
-在所选项目根手动安装上游 `find-skills` 的示例：
+Manual upstream example from a selected project root:
 
 ```bash
 npx skills add vercel-labs/skills --skill find-skills -a claude-code
-# Codex 使用 -a codex；只有明确要用户级安装时才加 -g。
+# For Codex use -a codex; add -g only for an explicitly intended user-level install.
 npx skills find testing
 ```
 
-首次 `npx` 会下载并执行软件，应先审阅上游代码、SKILL.md、脚本、许可和具体 revision，按客户端原生权限批准联网／执行。不自动安装整个技能包，不使用 `--all` 或 `--bypass-audit`。Hook 修改应先明确事件／matcher／命令／作用域、保留已有配置，在临时输入上验证，不新增默认 Stop 门禁。
+First `npx` downloads/executes software. Inspect upstream code, SKILL.md, scripts, license and revision first; obtain native network/execution approvals. Do not auto-install whole bundles or use `--all`/`--bypass-audit`. Hook edits require explicit event/matcher/command/scope, preservation of existing settings and temporary-input verification, not a new default Stop gate.
 
-取舍：复用 [Vercel Skills CLI](https://github.com/vercel-labs/skills) 与 [skills.sh](https://skills.sh/) 作为发现生态，避免再造远程市场／下载执行器；[frontend-design 官方插件](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design) 保持其原生分发和许可；[OMC 官方参考](https://github.com/Yeachan-Heo/oh-my-claudecode/blob/main/docs/REFERENCE.md) 继续拥有自己的 skills 与 hooks。只提供入口和只读 metadata，不把本机安装当作源码或许可证来源。
+Reuse [Vercel Skills CLI](https://github.com/vercel-labs/skills)/[skills.sh](https://skills.sh/) rather than another remote market/downloader. [Official frontend-design](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design) retains native distribution/licensing; [OMC](https://github.com/Yeachan-Heo/oh-my-claudecode/blob/main/docs/REFERENCE.md) owns its skills/hooks. Local installations are neither canonical source nor license provenance.
 
-## 写入边界
+## Write boundaries
 
 ### Claude Code
 
-- `user` scope 使用 `<client-home>/.claude/settings.json`，并安装 `<client-home>/.claude/skills/praxismesh/SKILL.md`。
-- `project` scope 的设置文件仅为目标项目的 `.claude/settings.local.json`，不写项目 `settings.json`；skill 放在该项目标准的 `.claude/skills/praxismesh/SKILL.md`。
-- 只合并一条既有能力的 `SessionStart` hook：调用已存在的 `praxismesh hook --client claude-code`，由原生 stdin 提供 `cwd` 并注册 Workspace。
-- 不添加 `PreToolUse`、`Stop`、自动审批、自动付费或回放逻辑，也不伪造 Claude hooks。
+- User scope: `<client-home>/.claude/settings.json` and `.claude/skills/praxismesh/SKILL.md`.
+- Project scope: only `.claude/settings.local.json`, never shared project `settings.json`; the project’s standard skill directory holds the guide.
+- Merge one existing-capability SessionStart Hook invoking `praxismesh hook --client claude-code`; native stdin supplies `cwd` for Workspace registration.
+- No PreToolUse/Stop, automatic approvals/spending/replay or fabricated hooks.
 
-项目级接入还保护本机生成文件不被普通 Git 暂存误收集：Git 项目向本地 `info/exclude` 追加精确规则；非 Git 项目只向客户端目录的 `.gitignore` 追加同样窄的规则，之后 `git init` 仍有效。不忽略其他技能或共享 `settings.json`，不覆盖已有忽略规则。若目标机器文件已被 Git 跟踪，安装会拒绝，因为忽略规则不能保护索引中的文件；调用方须先保留内容并明确处理索引。敏感设置备份、锁和机器绑定规则在卸载后仍受这些规则保护，避免卸载反而暴露备份；这不代表仍有客户端 Hook 在运行。
+Project integration narrowly protects generated machine files from ordinary Git staging. Git projects append exact local `info/exclude` rules; non-Git projects append equally narrow client-directory `.gitignore` rules that survive later `git init`. Never hide other skills/shared settings or overwrite existing ignores. Tracked machine files cause rejection because ignore rules cannot protect the index; preserve their contents and explicitly resolve tracking first. Backups/locks/binding files remain ignored after uninstall so removal does not expose them; this is not evidence that a Hook still runs.
 
 ### Codex
 
-- 标准 skill 路径为 `<client-home>/.agents/skills/praxismesh/SKILL.md`。
-- 本轮不为 Codex 伪造 Claude Code hooks；Codex 接入只安装标准 skill。
+The standard path is `<client-home>/.agents/skills/praxismesh/SKILL.md`. Install only the standard skill; do not invent Claude Code Hooks for Codex.
 
-写入时保留其他 settings、权限、model、env 和 hooks。只读计划不创建数据库；实际修改前检查所有权与内容漂移，并用客户端目录中的专用锁协调本安装器。替换设置前保留权限为 `0600` 的原字节备份，路径出现在 `settings_backups`；中途失败只对仍等于本次写入的文件作条件补偿，外部新增修改不会被旧备份覆盖。该补偿不是跨文件事务，也不声称能隔离任意同 UID 外部写者。JSON 重复键、格式错误和符号链接不会被静默规范化或覆盖。
+Preserve other settings, permissions, model, environment and Hooks. Read-only plans create no database. Check ownership/drift before writes and coordinate this installer through a dedicated client-directory lock. Before settings replacement, retain original-byte backups (`0600`) listed in `settings_backups`. On failure, conditionally compensate only files still equal to this operation’s writes; external edits are not overwritten by old backups. This is not a cross-file transaction or isolation from arbitrary same-UID writers. Reject duplicate JSON keys, invalid structures and symlinks without silent normalization/overwrite.
 
-SessionStart 注册 Workspace 不代表 Agent 已任职、任务已完成、真实客户端已加载或某个事件已发生。Hook 不读取 transcript，不复制凭据。在 HOME、文件系统根或与平台数据目录重叠的位置启动会话时，自动 Hook 正常跳过登记，不阻断普通会话；进入项目后照常登记。显式 `workspace attach` 仍拒绝这些目录，其他真实输入或登记错误不会被跳过处理掩盖。
+SessionStart Workspace registration proves no appointment, task completion, native loading or observed event. Hooks read no transcripts/copy no credentials. Sessions started in HOME, filesystem root or overlapping platform data safely skip automatic registration without blocking ordinary sessions; normal projects still register. Explicit `workspace attach` rejects those directories, and other real registration/input errors are not hidden by skip handling.
 
-## 验证、升级与卸载
+## Verify, upgrade and uninstall
 
-应用后先查看只读状态：
+Read status, then check native skill discovery, `/hooks` and a new session:
 
 ```bash
 praxismesh --data-home /instance/data integration status \
   --client claude-code --client-home /explicit/root --scope user
 ```
 
-再在客户端原生界面检查已发现的 skill 和 hooks，并重开会话；注册状态不能替代客户端自己的加载或事件证据。无法承诺跨所有 managed、global 或 plugin 层发现冲突，必要时以客户端原生 `/hooks`、插件查看和新会话结果为准。
+Registration is not native loading/event evidence. Conflicts cannot be promised detectable across every managed/global/plugin layer; native views and fresh-session behavior remain authoritative.
 
-使用同一个 `--data-home` 再次安装是幂等升级：已有且未漂移的自有资源返回 `unchanged`，内容更新只在资源仍由本接入拥有时进行。若要改变绑定实例，先对旧接入显式卸载，再对新实例执行计划和安装；不要直接覆盖旧绑定。
-
-卸载先计划，再应用：
+Reinstalling with the same instance is idempotent: unchanged owned resources return `unchanged`; upgrade only resources still owned and unmodified. To rebind, explicitly uninstall the old instance first, then plan/install the new one—never overwrite another binding.
 
 ```bash
 praxismesh --data-home /instance/data integration uninstall \
   --client claude-code --client-home /explicit/root --scope user
-
 praxismesh --data-home /instance/data integration uninstall \
   --client claude-code --client-home /explicit/root --scope user --apply
 ```
 
-卸载只删除本接入创建且仍未漂移的 skill、hook 和所有权记录；不按旧备份整份恢复 settings。用户修改过的自有文件会导致冲突并保留现场，用户新增内容、同一分组的其他 Hook、其他 settings/权限以及平台业务数据均不删除。为便于排错，原设置备份、空配置文件和安装器锁文件可保留，它们不是另一套运行框架。停止对应客户端接入**不等于删除 Workspace、Task、Run、Role、记忆或其他平台业务数据**。
+Remove only unchanged owned skill/Hook/ownership records; never restore an entire old settings backup. Modified owned files cause conflict and preserve the scene. Keep user additions, sibling Hooks, other settings/permissions and platform business data. Original backups, empty settings and installer locks may remain for diagnosis; they are not another running framework. Integration removal never deletes Workspaces, Tasks, Runs, Roles or memory.
 
-## 冲突处理
+## Resolve conflicts
 
-遇到以下任一情况，计划或应用必须拒绝而不是覆盖：
+Reject rather than overwrite when:
 
-- 目标配置绑定了不同的 PraxisMesh 实例；
-- 存在未知来源的同名 `praxismesh` skill；
-- 本接入拥有的 skill、配置片段或 hook 已被修改；
-- 已启用同名插件、已知重复平台 Hook，或尚未退役的旧 `agentos ... hook`；
-- 配置显式禁用 Hook 或只允许管理端／插件定制，不自动改变这些策略。
+- Configuration binds another instance.
+- A same-name `praxismesh` skill has unknown ownership.
+- An owned skill/configuration fragment/Hook changed.
+- A same-name native plugin, duplicate platform Hook or unretired `agentos ... hook` exists.
+- Client policy disables Hooks or restricts customization to managed/plugin sources.
 
-旧 Hook 与旧环境路径的退役属于已有安装的迁移操作，必须由其拥有者显式处理和验证；普通新接入不通过字符串全局替换或删除未知命令来“解决”冲突。
+The original owner must explicitly retire/verify old Hooks and environment paths. New integration does not globally replace strings or delete unknown commands. Preserve files/settings, inspect read-only status and native ownership, repair without permission bypass, then plan again before `--apply`.
 
-先保留原文件和其他设置，使用只读状态与客户端原生检查确定归属；不要用覆盖、删除用户内容或改全局设置来绕过冲突。冲突修复后重新运行 `plan`，确认结果后再加 `--apply`。
+## Research decisions
 
-## 研究取舍
+Use standard Agent Skills `SKILL.md` plus one conservative existing SessionStart capability. Skills route on demand; the Hook deterministically registers Workspaces; native clients retain approvals. Lightweight integration does not require a marketplace/plugin lifecycle. Codex uses its own standard skill directory.
 
-本实现采用 Agent Skills 开放格式的标准 `SKILL.md`，并保守复用一条已有的 Claude Code `SessionStart` hook。这样轻量 CLI 不必强制引入 marketplace 或插件生命周期：skill 负责按需路由，hook 只做确定性的 Workspace 注册，原生审批和权限仍由客户端负责。Codex 同样使用标准 skills 目录，不伪造另一客户端的 hook 机制。
+Official references:
 
-参考的官方资料：
+- [Claude Code skills](https://code.claude.com/docs/en/skills): YAML-frontmatter discovery/loading.
+- [Claude Code hooks](https://code.claude.com/docs/en/hooks): native lifecycle; prompt text is not enforced permission isolation.
+- [Plugin components](https://code.claude.com/docs/en/plugins/components): skills/Hooks may live in plugins without making this integration a marketplace installer.
+- [OpenAI CLI reference](https://developers.openai.com/api/reference/cli/index.md): native CLI reference, not a reason to copy client-specific hooks.
 
-- [Claude Code skills](https://code.claude.com/docs/en/skills)：skill 是带 YAML 前言的 `SKILL.md`，按需发现和加载。
-- [Claude Code hooks](https://code.claude.com/docs/en/hooks)：hooks 绑定客户端生命周期；本接入只使用 SessionStart，不把提示文本当作强制权限边界。
-- [Claude Code plugin components](https://code.claude.com/docs/en/plugins/components)：插件可以承载 skills 和 hooks，但本轮不把轻量客户端接入升级为插件安装与 marketplace 生命周期。
-- [OpenAI CLI reference](https://developers.openai.com/api/reference/cli/index.md)：作为 Codex 官方 CLI 入口参考；本轮沿用其标准 skills 目录约定，而不是复制 Claude 专属 hooks。
-
-这些资料不足以证明所有 managed、global、plugin 层都已被扫描，也不足以证明真实客户端加载或事件触发；因此安装输出只承诺写入结果和 `activation=next_session`，验证仍需客户端原生查看并重开会话。
+These sources prove neither exhaustive managed/global/plugin scanning nor actual loading/events. Installation promises write outcomes and `activation=next_session`; verify native behavior separately.

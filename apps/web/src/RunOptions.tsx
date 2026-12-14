@@ -29,13 +29,13 @@ export function useRunOptions(runtime:string,taskId:string,connectionRevision:nu
   const timeoutError=seconds!==undefined&&(!Number.isFinite(seconds)||(mode==='native'?(seconds<1||seconds>3600):(seconds<=0||seconds>86400)));
   const target=catalog.data?.targets.find(item=>item.id===model);
   const nativeChannel=nativeCatalog.data?.channels.find(item=>item.id===channel);
-  const blocker=timeoutError?(mode==='native'?'原生模式超时须在 1 到 3600 秒之间。':'超时须大于 0 且不超过 86400 秒。')
-    : model.startsWith('-')||/[\u0000-\u001f\u007f]/.test(model)?'模型或目标标识不能包含命令选项或控制字符。'
+  const blocker=timeoutError?(mode==='native'?'Native mode timeout must be between 1 and 3600 seconds.':'Timeout must be greater than 0 and no more than 86400 seconds.')
+    : model.startsWith('-')||/[\u0000-\u001f\u007f]/.test(model)?'Model or target IDs must not contain command options or control characters.'
     : runtime==='orchestra'?(mode==='native'
-      ?(!nativeSupported?'当前插件不再声明原生任务能力；不会自动切换到托管模式，请检查插件版本。':nativeCatalog.isPending?'正在读取免网关原生渠道。':nativeCatalog.isError?'无法读取原生渠道；请刷新重试。'
-        : !nativeChannel?.task_supported||!nativeChannel.available?'请选择一个本地执行前提满足的原生渠道。':'')
-      :(catalog.isPending?'正在读取插件运行中的执行目标。':catalog.isError?'无法读取执行目标；请检查插件服务并刷新。'
-        : !target?.task_supported||!target.available?'请选择一个本地执行前提满足的任务目标。':'')):'';
+      ?(!nativeSupported?'The current plugin no longer declares native task support; it will not switch to managed mode automatically. Check the plugin version.':nativeCatalog.isPending?'Reading gateway-free native channels.':nativeCatalog.isError?'Unable to read native channels; refresh and retry.'
+        : !nativeChannel?.task_supported||!nativeChannel.available?'Select a native channel with local prerequisites satisfied.':'')
+      :(catalog.isPending?'Reading execution targets from the running plugin.':catalog.isError?'Unable to read execution targets; check the plugin service and refresh.'
+        : !target?.task_supported||!target.available?'Select a task target with local prerequisites satisfied.':'')):'';
   const parameters={
     ...(runtime==='orchestra'&&mode==='native'?{execution_mode:'native' as const,...(channel?{channel}:{})}:{}),
     ...(model?{model}:{}),
@@ -49,34 +49,34 @@ export function RunOptions({runtime,state,disabled}:{runtime:string;state:Return
   const {value,mode,nativeSupported,change,catalog,nativeCatalog}=state;
   return <div className="execution-options">
     {runtime==='orchestra'?<div>
-      <label>执行模式<select aria-label="执行模式" value={mode} disabled={disabled} onChange={event=>change('mode',event.target.value)}>
-        <option value="managed">托管网关目标（需 Orchestra 服务）</option>
-        {(nativeSupported||mode==='native')&&<option value="native" disabled={!nativeSupported}>免网关原生（无需 Orchestra 服务）</option>}
+      <label>Execution mode<select aria-label="Execution mode" value={mode} disabled={disabled} onChange={event=>change('mode',event.target.value)}>
+        <option value="managed">Managed gateway target (requires Orchestra service)</option>
+        {(nativeSupported||mode==='native')&&<option value="native" disabled={!nativeSupported}>Gateway-free native (no Orchestra service required)</option>}
       </select></label>
-      {!nativeSupported&&<p className="hint">当前 Orchestra 版本未报告免网关原生任务能力；如需免网关原生执行，请先在扩展页升级 Orchestra。</p>}
+      {!nativeSupported&&<p className="hint">The current Orchestra version does not report gateway-free native task support; to run natively without the gateway, upgrade Orchestra on the Extensions page first.</p>}
       {mode==='native'?<>
-        <label>原生渠道<select aria-label="原生渠道" value={value.channel} disabled={disabled||nativeCatalog.isPending||nativeCatalog.isError} onChange={event=>change('channel',event.target.value)}>
-          <option value="">选择免网关原生渠道</option>
-          {nativeCatalog.data?.channels.map(ch=><option key={ch.id} value={ch.id} disabled={!ch.task_supported||!ch.available}>{ch.id}{!ch.task_supported?'（不支持任务）':!ch.available?'（本地前提未满足）':''}</option>)}
+        <label>Native channel<select aria-label="Native channel" value={value.channel} disabled={disabled||nativeCatalog.isPending||nativeCatalog.isError} onChange={event=>change('channel',event.target.value)}>
+          <option value="">Select gateway-free native channel</option>
+          {nativeCatalog.data?.channels.map(ch=><option key={ch.id} value={ch.id} disabled={!ch.task_supported||!ch.available}>{ch.id}{!ch.task_supported?' (tasks unsupported)':!ch.available?' (local prerequisites unmet)':''}</option>)}
         </select></label>
-        <label>原生模型（可选）<input maxLength={200} value={value.model} disabled={disabled} onChange={event=>change('model',event.target.value)} placeholder="留空保留本机原生默认"/></label>
-        <p className="hint">免网关原生直接调用本机原生 CLI，无需启动 Orchestra 服务。目录只检查 CLI 本地前提；账号认证、额度、原生权限和模型任务均未由目录验证。</p>
+        <label>Native model (optional)<input maxLength={200} value={value.model} disabled={disabled} onChange={event=>change('model',event.target.value)} placeholder="Leave blank to keep native local defaults"/></label>
+        <p className="hint">Gateway-free native mode calls the local native CLI directly without starting the Orchestra service. The catalog checks only local CLI prerequisites; account authentication, quota, native permissions and model tasks are not verified by the catalog.</p>
         {nativeCatalog.isError&&<p className="error-box" role="alert">{nativeCatalog.error.message}</p>}
-        {nativeCatalog.isSuccess&&!nativeCatalog.data.channels.some(ch=>ch.task_supported&&ch.available)&&<p className="hint">尚无满足本地执行前提的原生渠道。请检查本机原生 CLI 安装后刷新。</p>}
-        <button className="quiet-button" type="button" disabled={disabled||nativeCatalog.isFetching} onClick={()=>void nativeCatalog.refetch()}>刷新原生渠道</button>
-        {nativeCatalog.data?.channels.filter(ch=>!ch.available).map(ch=><p className="hint" key={ch.id}>{ch.id}：{ch.reason??'此渠道当前不可用于任务。'}</p>)}
+        {nativeCatalog.isSuccess&&!nativeCatalog.data.channels.some(ch=>ch.task_supported&&ch.available)&&<p className="hint">No native channel meets the local execution prerequisites yet. Check the local native CLI installation and refresh.</p>}
+        <button className="quiet-button" type="button" disabled={disabled||nativeCatalog.isFetching} onClick={()=>void nativeCatalog.refetch()}>Refresh native channels</button>
+        {nativeCatalog.data?.channels.filter(ch=>!ch.available).map(ch=><p className="hint" key={ch.id}>{ch.id}: {ch.reason??'This channel is currently unavailable for tasks.'}</p>)}
       </>:<>
-        <label>执行目标<select aria-label="执行目标" value={value.model} disabled={disabled||catalog.isPending||catalog.isError} onChange={event=>change('model',event.target.value)}>
-          <option value="">选择已配置的任务执行目标</option>
-          {catalog.data?.targets.map(target=><option key={target.id} value={target.id} disabled={!target.task_supported||!target.available}>{target.id} · {target.model}{!target.task_supported?'（不支持任务）':!target.available?'（本地前提未满足）':''}</option>)}
+        <label>Execution target<select aria-label="Execution target" value={value.model} disabled={disabled||catalog.isPending||catalog.isError} onChange={event=>change('model',event.target.value)}>
+          <option value="">Select a configured task execution target</option>
+          {catalog.data?.targets.map(target=><option key={target.id} value={target.id} disabled={!target.task_supported||!target.available}>{target.id} · {target.model}{!target.task_supported?' (tasks unsupported)':!target.available?' (local prerequisites unmet)':''}</option>)}
         </select></label>
-        <p className="hint">选择的是目标 ID，不是模型名。目录只描述运行配置与本地前提；账号认证、额度、原生权限和模型任务均未由目录验证。</p>
+        <p className="hint">You are selecting a target ID, not a model name. The catalog describes only running configuration and local prerequisites; account authentication, quota, native permissions and model tasks are not verified by the catalog.</p>
         {catalog.isError&&<p className="error-box" role="alert">{catalog.error.message}</p>}
-        {catalog.isSuccess&&!catalog.data.targets.some(target=>target.task_supported&&target.available)&&<p className="hint">尚无满足本地执行前提的任务目标。请从扩展页打开 Orchestra 控制台，配置目标并按其发布流程生效后刷新；候选不等于运行配置。</p>}
-        <button className="quiet-button" type="button" disabled={disabled||catalog.isFetching} onClick={()=>void catalog.refetch()}>刷新执行目标</button>
-        {catalog.data?.targets.filter(target=>!target.available).map(target=><p className="hint" key={target.id}>{target.id}：{target.reason??'此目标当前不可用于任务。'}</p>)}
+        {catalog.isSuccess&&!catalog.data.targets.some(target=>target.task_supported&&target.available)&&<p className="hint">No task target meets the local execution prerequisites yet. Open the Orchestra console from the Extensions page, configure a target, apply it through its release flow and refresh; a candidate is not the running configuration.</p>}
+        <button className="quiet-button" type="button" disabled={disabled||catalog.isFetching} onClick={()=>void catalog.refetch()}>Refresh execution targets</button>
+        {catalog.data?.targets.filter(target=>!target.available).map(target=><p className="hint" key={target.id}>{target.id}: {target.reason??'This target is currently unavailable for tasks.'}</p>)}
       </>}
-    </div>:<label>模型或别名（可选）<input maxLength={200} value={value.model} disabled={disabled} onChange={event=>change('model',event.target.value)} placeholder="留空沿用项目或 Runtime 配置"/></label>}
-    <label>本次超时（秒，可选）<input type="number" min={mode==='native'?'1':'0.001'} max={mode==='native'?'3600':'86400'} step="any" value={value.timeout} disabled={disabled} onChange={event=>change('timeout',event.target.value)} placeholder="留空沿用配置，不修改默认值"/></label>
+    </div>:<label>Model or alias (optional)<input maxLength={200} value={value.model} disabled={disabled} onChange={event=>change('model',event.target.value)} placeholder="Leave blank to use project or Runtime configuration"/></label>}
+    <label>Timeout for this run (seconds, optional)<input type="number" min={mode==='native'?'1':'0.001'} max={mode==='native'?'3600':'86400'} step="any" value={value.timeout} disabled={disabled} onChange={event=>change('timeout',event.target.value)} placeholder="Leave blank to use configuration without changing defaults"/></label>
   </div>;
 }

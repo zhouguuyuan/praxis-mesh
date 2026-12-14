@@ -1,4 +1,4 @@
-"""临时本机 HTTP 网关 → 只读投影 → 受认证 API；不访问生产网关。"""
+"""Temporary local HTTP gateway → read-only projection → authenticated API, not production."""
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -83,7 +83,7 @@ def test_gateway_url_requires_explicit_local_root(value):
 
 
 def test_gateway_url_refuses_generated_test_credentials():
-    # 凭据仅在测试进程生成，仍覆盖同时含用户名与密码的拒绝分支。
+    # Credentials generate within the test process, still covering user/password URL rejection.
     value = urlunsplit(("http", f"fixture:{secrets.token_urlsafe(12)}@localhost:8000", "", "", ""))
     with pytest.raises(ValueError):
         gateway_view.validate_gateway_url(value)
@@ -140,7 +140,7 @@ def test_gateway_api_retains_platform_auth_and_read_only_boundary(tmp_path):
             response = client.get("/api/gateway", headers={"Authorization": "Bearer fixture-platform-token"})
             assert response.status_code == 200 and response.json()["status"] == "online"
             assert "fixture-platform-token" not in response.text and SECRET not in response.text
-            # 框架版本可能由 method router 或 catch-all 拒绝；任一写方法均不得到达上游。
+            # Router/catch-all versions may reject differently; no write method may reach upstream.
             for method in ("POST", "PUT", "PATCH", "DELETE"):
                 denied = client.request(method, "/api/gateway", headers={"Authorization": "Bearer fixture-platform-token"})
                 assert denied.status_code in {404, 405}

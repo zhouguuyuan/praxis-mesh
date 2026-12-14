@@ -1,4 +1,4 @@
-"""工作台的本地 API；所有领域行为委托 Platform，不接管原生 Runtime 权限。"""
+"""Local workbench API; delegate domain behavior to Platform without taking over native runtime permissions."""
 from __future__ import annotations
 
 import asyncio
@@ -82,7 +82,7 @@ class RunInput(BaseModel):
 
 class RecoverInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    # 只接受调用方明确确认原宿主已停止；缺省或 false 均拒绝。
+    # Accept explicit caller confirmation that the original host stopped; absent/false confirmation is rejected.
     owner_stopped: Literal[True]
 
 
@@ -198,7 +198,7 @@ def _origin(value: str) -> tuple[str, str, int]:
     if (parsed.scheme not in {"http", "https"} or parsed.hostname not in _LOCAL
             or parsed.username or parsed.password or parsed.path not in {"", "/"}
             or parsed.query or parsed.fragment):
-        raise ValueError("仅允许明确的本机 HTTP(S) Origin")
+        raise ValueError("Only explicit local HTTP(S) origins are allowed")
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
 
 
@@ -216,7 +216,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                gateway_url: str | None = None) -> FastAPI:
     access_token = token if token is not None else secrets.token_urlsafe(32)
     if not access_token or access_token.strip() != access_token:
-        raise ValueError("API Bearer token 不能为空或包含首尾空白")
+        raise ValueError("API Bearer token must be nonempty without surrounding whitespace")
     permitted_origins = {_origin(origin) for origin in allowed_origins}
     app = FastAPI(title="PraxisMesh Local API", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.access_token = access_token
@@ -259,7 +259,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     app.state.browser_sessions = browser_sessions
     browser_sessions.install(app)
 
-    # 每个同步调用在同一线程内构造、消费、关闭 Platform，避免跨线程共享 SQLite。
+    # Construct, consume and close Platform on the same thread for each synchronous call; never share SQLite connections across threads.
     def platform():
         from .sdk import Platform
         return Platform(home, context_index=context_index, organization_index=organization_index)
@@ -276,7 +276,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         except ModuleNotFoundError as exc:
             if exc.name != "packaging":
                 raise
-            raise HTTPException(503, "插件服务需要安装 PraxisMesh 的 plugins extra") from exc
+            raise HTTPException(503, "Plugin services require the PraxisMesh plugins extra") from exc
         with platform() as service:
             return PluginManager(service.store.home)
 
@@ -288,15 +288,15 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         try:
             host = request.url.hostname
             if host not in _LOCAL:
-                return JSONResponse({"detail": "仅接受本机 Host，拒绝 DNS rebinding"}, status_code=403)
+                return JSONResponse({"detail": "Local Host required; DNS rebinding rejected"}, status_code=403)
             origin = request.headers.get("origin")
             if origin:
                 supplied = _origin(origin)
                 own = _origin(str(request.base_url))
                 if supplied != own and supplied not in permitted_origins:
-                    return JSONResponse({"detail": "Origin 未获允许"}, status_code=403)
+                    return JSONResponse({"detail": "Origin is not allowed"}, status_code=403)
         except ValueError:
-            return JSONResponse({"detail": "Host 或 Origin 无效"}, status_code=403)
+            return JSONResponse({"detail": "Invalid Host or Origin"}, status_code=403)
         if request.url.path.startswith("/api/"):
             authorization = request.headers.get("authorization", "")
             scheme, _, supplied_token = authorization.partition(" ")
@@ -304,14 +304,14 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             exchange = request.url.path == "/api/auth/exchange"
             session_ok = not authorization and browser_sessions.authenticated(request)
             if not exchange and not bearer_ok and not session_ok:
-                return JSONResponse({"detail": "请通过本机 praxismesh open 打开工作台自动登录；无需手填 Bearer"},
+                return JSONResponse({"detail": "Open the workbench with local praxismesh open for automatic login; no manual Bearer entry needed"},
                                     status_code=401, headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
             request.state.auth_kind = "bearer" if bearer_ok else "session" if session_ok else "exchange"
             body = bytearray()
             async for chunk in request.stream():
                 body.extend(chunk)
                 if len(body) > _MAX_BODY:
-                    return JSONResponse({"detail": "请求体超过 256 KiB"}, status_code=413)
+                    return JSONResponse({"detail": "Request body exceeds 256 KiB"}, status_code=413)
             request._body = bytes(body)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -342,7 +342,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
     @app.get("/api/health")
     def health():
-        # 经过与其他 API 相同的认证；真实打开持久库，不把进程存活当作可用。
+        # Apply normal API authentication and actually open persistent state; process liveness alone is not readiness.
         from . import __version__
         with platform() as service:
             service.store.connection.execute("SELECT 1").fetchone()
@@ -357,7 +357,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/workspaces", status_code=201)
     def attach(body: WorkspaceInput):
         if body.kind not in {"temporary", "persistent", "external"}:
-            raise HTTPException(422, "kind 须为 temporary/persistent/external")
+            raise HTTPException(422, "kind must be temporary/persistent/external")
         with platform() as service:
             return _data(service.workspaces.attach(body.path, kind=body.kind))
 
@@ -379,7 +379,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             code = result["error"]["code"]
             return {"status": "not_repository" if code == "not_repository" else "unavailable",
                     "files": [], "truncated": False, "untracked": "not_enumerated",
-                    "reason": f"Git 状态不可用（{code}）"}
+                    "reason": f"Git status unavailable ({code})"}
         rows = result["tracked_changes"]
         files = [{"path": row["path"], "index_status": row["status"][0], "worktree_status": row["status"][1],
                   **({"previous_path": row["original_path"]} if "original_path" in row else {})}
@@ -394,7 +394,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             try:
                 result = service.git(workspace_id).diff(path)
             except GitError as exc:
-                raise HTTPException(400, {"message": "只读差异不可读取；请检查所选相对路径、文件类型与预算", "code": exc.code}) from exc
+                raise HTTPException(400, {"message": "Cannot read the read-only diff; inspect relative path, file type and budget", "code": exc.code}) from exc
         return {"status": "binary" if result["binary"] else "available", "path": result["path"],
                 "text": result["patch"] or "", "truncated": result["truncated"],
                 "basis": result["comparison"], "reason": result.get("reason"),
@@ -457,7 +457,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             cancelled = service.cancel(run_id)
             if not cancelled:
-                raise HTTPException(409, "此进程没有可取消的活跃 Runtime；不会伪造取消成功")
+                raise HTTPException(409, "This process owns no cancellable active Runtime; cancellation success cannot be invented")
             return {"run_id": run_id, "cancel_requested": True}
 
     @app.get("/api/runtimes")
@@ -476,7 +476,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
         budget = SemanticBudget(max_sub_calls=body.max_sub_calls, max_request_bytes=8000,
                                 max_response_bytes=16000, call_timeout_seconds=body.timeout)
-        # 与 CLI 相同：整个同步消费留在此请求线程，不把 SQLite 连接交给其他线程。
+        # As in CLI, consume synchronously within this request thread; never transfer SQLite connections across threads.
         with platform() as service:
             try:
                 return asyncio.run(semantic_service(
@@ -493,7 +493,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             service.workspaces.get(workspace_id)
             result = service.project_map(workspace_id)
             if result is None:
-                raise HTTPException(404, "还没有项目地图；运行结构扫描即可，地图缺失不阻止任务")
+                raise HTTPException(404, "No project map yet; run a structure scan. Missing maps do not block tasks")
             return result
 
     @app.post("/api/workspaces/{workspace_id}/scan")
@@ -507,7 +507,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             if task_id:
                 task = service.tasks.get(task_id)
                 if task.workspace_id != workspace_id:
-                    raise ValueError("Task 不属于此工作空间")
+                    raise ValueError("Task does not belong to this workspace")
             return service.events(workspace_id, task_id=task_id, after=after, limit=limit)
 
     @app.get("/api/events")
@@ -518,7 +518,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.get("/api/events/stream")
     async def stream(request: Request, workspace_id: str, task_id: str | None = None,
                      after: int = Query(0, ge=0), once: bool = False):
-        # 在发送 HTTP 200 前完成身份与查询校验；SQLite 连接从不跨 yield 保留。
+        # Validate identity/query before sending HTTP200; never retain SQLite connections across yield.
         first = await asyncio.to_thread(read_events, workspace_id, task_id, after, 100)
 
         async def frames():
@@ -553,27 +553,27 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         try:
             record = engine.get(scope, memory_id)
         except ValueError as exc:
-            raise HTTPException(404, "工作空间记忆不存在、已失效或不可编辑") from exc
+            raise HTTPException(404, "Workspace memory is absent, stale or not editable") from exc
         if record["scope"] != "workspace" or record["owner_id"] != workspace_id:
-            raise HTTPException(404, "工作空间记忆不存在、已失效或不可编辑")
+            raise HTTPException(404, "Workspace memory is absent, stale or not editable")
         return engine, scope
 
     @app.post("/api/workspaces/{workspace_id}/memory/index")
     def memory_index(workspace_id: str, body: MemoryIndexInput):
         if context_index is None:
-            raise HTTPException(409, "宿主未配置本地向量索引；默认 SQLite FTS5 仍可使用")
+            raise HTTPException(409, "Host has no local vector index configured; default SQLite FTS5 remains available")
         if len(set(body.record_ids)) != len(body.record_ids):
-            raise ValueError("记忆 ID 不能重复")
+            raise ValueError("Memory IDs must be unique")
         with platform() as service:
-            # 先验证整批当前空间记录，再调用模型；不索引全局或私有任务记忆。
+            # Validate the whole current-workspace batch before model calls; never index global/private task memories.
             for record_id in body.record_ids:
                 workspace_memory(service, workspace_id, record_id)
             engine = service.context(workspace_id=workspace_id)
             try:
                 return context_index.index(service.store, engine.workspace_scope(workspace_id), body.record_ids)
             except Exception as exc:
-                # 保留 SQLite 正文与 FTS；不把模型／索引错误中的本机路径暴露给客户端。
-                raise HTTPException(503, "本地向量索引失败；SQLite 记忆与 FTS5 保留，请检查宿主模型和索引配置") from exc
+                # Retain SQLite content and FTS; do not expose local paths from model/index errors to clients.
+                raise HTTPException(503, "Local vector indexing failed; SQLite memory/FTS5 retained. Inspect host model/index configuration") from exc
 
     @app.post("/api/workspaces/{workspace_id}/memory", status_code=201)
     def memory_write(workspace_id: str, body: MemoryWriteInput):
@@ -586,7 +586,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def memory_update(workspace_id: str, memory_id: str, body: MemoryUpdateInput):
         values = body.model_dump(exclude_unset=True, exclude_none=True)
         if not values:
-            raise ValueError("须明确提供更新的 content 或 source")
+            raise ValueError("Explicitly provide updated content or source")
         with platform() as service:
             engine, scope = workspace_memory(service, workspace_id, memory_id)
             return engine.update(scope, memory_id, **values)
@@ -612,7 +612,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def automation_create(body: AutomationInput):
         with platform() as service:
             if body.run.session_id is not None or body.run.terminal:
-                raise HTTPException(422, "自动化创建新 Task，不恢复其他任务 Session，也不自动打开交互终端")
+                raise HTTPException(422, "Automation creates new Tasks without restoring other sessions or automatically opening interactive terminals")
             config = {**body.task.model_dump(exclude={"workspace_id"}, exclude_none=True), **body.run.model_dump(exclude={"session_id", "terminal"})}
             return automation(service).create_job(body.id, workspace_id=body.task.workspace_id,
                 callback="agent_task", trigger=body.trigger, config=config,
@@ -642,12 +642,12 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             service.tasks.get(task_id)
             if service.tasks.get_run(run_id).task_id != task_id:
-                raise PermissionError("Run 不属于所选 Task")
+                raise PermissionError("Run does not belong to the selected Task")
             return getattr(service, operation)(run_id, **arguments)
 
     @app.post("/api/tasks/{task_id}/runs/{run_id}/recover")
     def recover_run(task_id: str, run_id: str, body: RecoverInput):
-        # 与 CLI recover 同一实现：本服务仍持有时拒绝；不杀进程、不重放，只把孤儿 Run 标为 Unknown。
+        # Share CLI recover: reject while this service owns the run; never kill/replay processes, only mark orphan Runs Unknown.
         return _data(terminal_call(task_id, run_id, "recover", owner_stopped=body.owner_stopped))
 
     @app.get("/api/tasks/{task_id}/runs/{run_id}/logs")
@@ -656,9 +656,9 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         try:
             return terminal_call(task_id, run_id, "run_logs", stream=stream, offset=offset, limit=limit)
         except PermissionError as exc:
-            raise HTTPException(403, "无权读取此 Run 日志，或日志不是独立普通文件") from exc
+            raise HTTPException(403, "Unauthorized Run log or log is not an independent regular file") from exc
         except OSError as exc:
-            raise HTTPException(409, "无法安全读取此 Run 日志；请检查宿主日志文件") from exc
+            raise HTTPException(409, "Cannot safely read this Run log; inspect the host log file") from exc
 
     @app.get("/api/tasks/{task_id}/runs/{run_id}/terminal")
     def terminal_capabilities(task_id: str, run_id: str):
@@ -666,15 +666,15 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
 
     @app.websocket("/api/tasks/{task_id}/runs/{run_id}/terminal")
     async def terminal_socket(socket: WebSocket, task_id: str, run_id: str):
-        # 浏览器会话使用 HttpOnly cookie 与首帧独立 nonce；旧 Bearer 首帧仍兼容，均不进入 URL。
+        # Browser sessions use HttpOnly cookies and independent first-frame nonces; legacy Bearer first frames remain compatible, never in URLs.
         try:
             if socket.url.hostname not in _LOCAL or socket.url.query:
-                raise ValueError("终端只接受明确本机 Host，不接受 URL 参数")
+                raise ValueError("Terminal requires explicit local Host and accepts no URL parameters")
             origin = _origin(socket.headers.get("origin", ""))
             scheme = "https" if socket.url.scheme == "wss" else "http"
             own = _origin(str(socket.url.replace(scheme=scheme, path="/", query="")))
             if origin != own and origin not in permitted_origins:
-                raise ValueError("终端 Origin 未获允许")
+                raise ValueError("Terminal Origin is not allowed")
         except ValueError:
             await socket.close(code=1008)
             return
@@ -691,10 +691,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                 raise WebSocketDisconnect(frame.get("code", 1000))
             raw = frame.get("text")
             if raw is None or len(raw.encode("utf-8")) > 65_536:
-                raise ValueError("终端须使用不超过 64 KiB 的 JSON 文本帧")
+                raise ValueError("Terminal requires JSON text frames within 64 KiB")
             document = json.loads(raw)
             if not isinstance(document, dict):
-                raise ValueError("终端帧必须是 JSON object")
+                raise ValueError("Terminal frame must be a JSON object")
             return document
 
         tasks = []
@@ -712,10 +712,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                 return
             cursor = auth.get("offset", 0)
             if type(cursor) is not int or not 0 <= cursor < 2**63:
-                raise ValueError("终端 offset 必须是非负字节偏移")
+                raise ValueError("Terminal offset must be a nonnegative byte offset")
             capabilities = await asyncio.to_thread(terminal_call, task_id, run_id, "terminal_capabilities")
             if not capabilities.get("terminal"):
-                raise NotImplementedError("此 Run 未显式启用原生 PTY；不能打开任意 Shell")
+                raise NotImplementedError("This Run did not explicitly enable native PTY; arbitrary Shell access is forbidden")
             await send({"type": "ready", "run_id": run_id, "task_id": task_id,
                         "capabilities": capabilities, "offset": cursor})
 
@@ -740,12 +740,12 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                     if kind == "input" and not message.keys() - {"type", "data", "encoding"}:
                         data = message.get("data")
                         if not isinstance(data, str):
-                            raise ValueError("终端 input.data 必须是字符串")
+                            raise ValueError("Terminal input.data must be a string")
                         encoding = message.get("encoding", "utf-8")
                         if encoding == "base64":
                             data = base64.b64decode(data, validate=True)
                         elif encoding != "utf-8":
-                            raise ValueError("终端输入仅接受 utf-8 或 base64")
+                            raise ValueError("Terminal input accepts utf-8 or base64 only")
                         requested = len(data.encode("utf-8") if isinstance(data, str) else data)
                         written = await asyncio.to_thread(terminal_call, task_id, run_id, "run_send", data=data)
                         await send({"type": "input_ack", "requested": requested, "written": written,
@@ -753,12 +753,12 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
                     elif kind == "resize" and not message.keys() - {"type", "rows", "cols"}:
                         rows, cols = message.get("rows"), message.get("cols")
                         if any(type(value) is not int or not 1 <= value <= 1000 for value in (rows, cols)):
-                            raise ValueError("终端 rows/cols 须为 1–1000 的整数")
+                            raise ValueError("Terminal rows/cols must be integers from 1 to 1000")
                         resized = await asyncio.to_thread(terminal_call, task_id, run_id, "run_resize",
                                                           rows=rows, cols=cols)
                         await send({"type": "resize_ack", "resized": resized, "rows": rows, "cols": cols})
                     else:
-                        raise ValueError("终端仅支持 input/resize；断开连接不代表取消 Run")
+                        raise ValueError("Terminal supports input/resize only; disconnection does not cancel the Run")
 
             tasks = [asyncio.create_task(output()), asyncio.create_task(input_messages())]
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -769,10 +769,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             pass
         except (ValueError, OSError, NotImplementedError, asyncio.TimeoutError, binascii.Error) as exc:
             await send({"type": "error", "code": "unsupported" if isinstance(exc, NotImplementedError) else "terminal_error",
-                        "detail": str(exc) or "终端认证超时", "automatic_retry": False})
+                        "detail": str(exc) or "Terminal authentication timed out", "automatic_retry": False})
             await socket.close(code=1008)
         finally:
-            # 只清理这条传输连接，不取消、重放或重开原生 Run。
+            # Clean this transport connection only; never cancel, replay or reopen the native Run.
             for task in tasks:
                 if not task.done():
                     task.cancel()
@@ -865,15 +865,15 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             declared = dict(service.capabilities())
         declared.update({
-            "model_management": {"enabled": False, "reason": "不读取或修改生产模型配置；公开模型目录尚未接入此 API"},
-            "model_requirements": {"enabled": True, "reason": "纯能力需求建议，不选择账号、调用模型或启动重放"},
-            "semantic_analysis": {"enabled": True, "reason": "显式选择 Sub/Super Runtime 和有界预算；默认不执行、不选择账号、不自动重放"},
-            "memory_management": {"enabled": True, "reason": "仅当前 Workspace 显式写入、更新或失效；不永久删除、不扩大指令优先级"},
+            "model_management": {"enabled": False, "reason": "Production model configuration is neither read nor modified; public model catalog is not connected to this API yet"},
+            "model_requirements": {"enabled": True, "reason": "Capability recommendations only; no account selection, model calls or replay"},
+            "semantic_analysis": {"enabled": True, "reason": "Explicit Sub/Super Runtime selection and bounded budgets; no default execution, account selection or automatic replay"},
+            "memory_management": {"enabled": True, "reason": "Explicit writes/updates/invalidation within the current Workspace only; no permanent deletion or higher instruction priority"},
             "web_workbench": app.state.web_workbench,
-            "automation_management": {"enabled": True, "reason": "持久队列与显式 tick；默认 disabled，没有后台守护进程"},
-            "client_capabilities": {"enabled": True, "reason": "有界只读 Skills/Hooks 发现；接入写入复用显式 integration producer，不证明当前会话加载"},
-            "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "声明式插件管理；第三方进程没有 OS 沙箱时仍 Unsupported"},
-            "interactive_terminal": {"enabled": True, "reason": "显式选择支持 PTY 的 Runtime；按 Task/Run 鉴权的 WebSocket，不创建任意 Shell；断连不取消或重放"},
+            "automation_management": {"enabled": True, "reason": "Persistent queue with explicit tick; disabled by default, without a background daemon"},
+            "client_capabilities": {"enabled": True, "reason": "Bounded read-only Skills/Hooks discovery; integration writes reuse explicit producers and do not prove current-session loading"},
+            "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "Declarative plugin management; third-party processes remain Unsupported without an OS sandbox"},
+            "interactive_terminal": {"enabled": True, "reason": "Explicit PTY-capable Runtime selection; Task/Run-authorized WebSocket without arbitrary Shell creation; disconnection neither cancels nor replays"},
         })
         return {"capabilities": declared}
 

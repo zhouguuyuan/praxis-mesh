@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""无交互安装并以前台进程运行本地实例；stdout 只输出 JSON 状态，日志写 stderr。"""
+"""Noninteractive installation with a foreground local instance; stdout is JSON status, logs go to stderr."""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +36,7 @@ def interrupted(signum, frame):
 
 
 def run(command, *, cwd=None):
-    # 仅管理本次创建的构建进程组，取消或超时不会遗留 npm/pip 子进程。
+    # Own only this invocation’s build process group; cancellation/timeouts reclaim npm/pip descendants.
     child = subprocess.Popen(command, cwd=cwd, stdout=sys.stderr, stderr=sys.stderr,
                              stdin=subprocess.DEVNULL, start_new_session=True)
     try:
@@ -54,20 +54,20 @@ def run(command, *, cwd=None):
 
 
 def claim_prefix(prefix):
-    """专有目录标记只防止误接管用户目录；锁防止安装覆盖正在使用的实例。"""
+    """Private-directory markers prevent accidental takeover; locks prevent installation over an active instance."""
     for path in (prefix, *prefix.parents):
         if path.is_symlink():
-            raise BootstrapError(f"实例路径不能经过符号链接：{path}")
+            raise BootstrapError(f"Instance path must not traverse symbolic links: {path}")
     try:
         prefix.mkdir(parents=True, mode=0o700)
     except FileExistsError:
         metadata = prefix.stat()
         if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid()
                 or metadata.st_mode & 0o077):
-            raise BootstrapError("已有 prefix 不是当前用户的私有目录；请选择新的空路径")
+            raise BootstrapError("Existing prefix is not a private current-user directory; choose a new empty path")
         marker = prefix / ".praxismesh-bootstrap"
         if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != MARKER.encode():
-            raise BootstrapError("拒绝接管未由 bootstrap 创建的目录；请选择新的 prefix")
+            raise BootstrapError("Directory was not created by bootstrap; takeover refused. Choose a new prefix")
     else:
         fd = os.open(prefix / ".praxismesh-bootstrap", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as stream:
@@ -76,21 +76,21 @@ def claim_prefix(prefix):
     lock = os.fdopen(fd, "r+")
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         lock.close()
-        raise BootstrapError("实例锁不是普通文件")
+        raise BootstrapError("Instance lock is not a regular file")
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
         lock.close()
-        raise BootstrapError("实例正在安装或前台运行；先停止自己启动的实例，不会自动接管") from exc
+        raise BootstrapError("Instance is installing or running in foreground; stop your own instance first, without automatic takeover") from exc
     for name in ("venv", "data", "api-token"):
         if (prefix / name).is_symlink():
             lock.close()
-            raise BootstrapError(f"拒绝使用符号链接实例文件：{name}")
+            raise BootstrapError(f"Symbolic-link instance file refused: {name}")
     return lock
 
 
 def source_candidate(destination, *, api_only):
-    """只复制打包和 UI 所需输入，不复制 .git、安装实例、环境文件或用户状态。"""
+    """Copy packaging/UI inputs only, excluding .git, installations, environment files and user state."""
     destination.mkdir()
     for name in ("pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(SOURCE / name, destination / name)
@@ -99,7 +99,7 @@ def source_candidate(destination, *, api_only):
     if api_only:
         return destination
     if not shutil.which("npm"):
-        raise BootstrapError("完整工作台需要 Node >=22.12 和 npm；安装它们后重试，或显式 --api-only")
+        raise BootstrapError("Complete workbench requires Node >=22.12 and npm; install them or explicitly choose --api-only")
     web = destination / "apps" / "web"
     web.mkdir(parents=True)
     original = SOURCE / "apps" / "web"
@@ -133,7 +133,7 @@ def install(prefix, *, wheel=None, api_only=False):
     python = environment / "bin" / "python"
     if environment.exists():
         if not (environment / "pyvenv.cfg").is_file() or not python.is_file():
-            raise BootstrapError("实例 venv 不完整；保留了现场，请选择新 prefix 后重试")
+            raise BootstrapError("Instance venv is incomplete; evidence retained. Choose a new prefix before retrying")
     else:
         venv.EnvBuilder(with_pip=False).create(environment)
     run([str(python), "-I", "-m", "ensurepip", "--upgrade"], cwd=prefix)
@@ -143,12 +143,12 @@ def install(prefix, *, wheel=None, api_only=False):
              "--no-input", "--force-reinstall", f"{candidate}[api]"], cwd=scratch)
     result = inspect_install(python)
     if not api_only and not result["workbench_bundled"]:
-        raise BootstrapError("安装包不含完整工作台；请选择包含工作台的 wheel，或显式 --api-only")
+        raise BootstrapError("Package lacks a complete workbench; select a bundled-workbench wheel or explicitly choose --api-only")
     return result
 
 
 def install_client(prefix, *, client, client_home, scope):
-    """客户端安装由平台唯一 producer 合并；bootstrap 不另写 settings 或权限。"""
+    """The platform’s sole producer merges client installation; bootstrap writes no separate settings/permissions."""
     command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
                "--data-home", str(prefix / "data"), "integration", "install", "--client", client,
                "--client-home", str(client_home), "--scope", scope, "--apply"]
@@ -157,10 +157,10 @@ def install_client(prefix, *, client, client_home, scope):
     try:
         metadata = json.loads(result.stdout)
     except ValueError as exc:
-        raise BootstrapError("客户端安装未返回 JSON；检查 stderr，未记为接入成功") from exc
+        raise BootstrapError("Client installation returned no JSON; inspect stderr. Integration is not reported successful") from exc
     if result.returncode or metadata.get("status") not in {"installed", "unchanged"}:
-        raise BootstrapError(f"客户端接入失败：exit={result.returncode}，status={metadata.get('status')}；"
-                             "请用 integration plan/status 检查冲突，不会覆盖其他接入")
+        raise BootstrapError(f"Client integration failed: exit={result.returncode},status={metadata.get('status')};"
+                             "Inspect conflicts through integration plan/status; other integrations will not be overwritten")
     return metadata
 
 
@@ -169,34 +169,34 @@ def choose_port(port):
         try:
             probe.bind(("127.0.0.1", port))
         except OSError as exc:
-            raise BootstrapError(f"端口 {port} 不可用；不会停止已有服务，请选其他 --port（0 表示自动）") from exc
+            raise BootstrapError(f"Port {port} is unavailable; existing services will not be stopped. Choose another --port, with 0 for automatic selection") from exc
         return probe.getsockname()[1]
 
 
 def await_ready(child, url, token_file, *, require_web, timeout=30):
-    # 回环访问明确绕过代理，不能把本机凭证发送到外部 HTTP 代理。
+    # Explicit loopback access bypasses proxies so local credentials cannot reach external HTTP proxies.
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if child.poll() is not None:
-            raise BootstrapError(f"服务在就绪前退出，exit={child.returncode}；检查 stderr，未记为部署成功")
+            raise BootstrapError(f"Service exited before readiness, exit={child.returncode}; inspect stderr. Deployment is not reported successful")
         try:
             token = token_file.read_text(encoding="ascii").strip()
             request = Request(url + "/api/health", headers={"Authorization": "Bearer " + token})
             with opener.open(request, timeout=1) as response:
                 health = json.load(response)
             if health.get("status") != "ready" or health.get("database") != "ok":
-                raise BootstrapError("健康响应未确认持久库就绪")
+                raise BootstrapError("Health response did not confirm persistent database readiness")
             if require_web:
                 if not health.get("workbench_bundled"):
-                    raise BootstrapError("API 可用但工作台未随包安装；未记为完整部署成功")
+                    raise BootstrapError("API is available but the workbench is not installed; complete deployment is not reported successful")
                 with opener.open(url + "/", timeout=1) as response:
                     if response.status != 200 or "text/html" not in response.headers.get("Content-Type", ""):
-                        raise BootstrapError("工作台 HTTP 检查失败")
+                        raise BootstrapError("Workbench HTTP check failed")
             return health
         except (OSError, URLError):
             time.sleep(0.1)
-    raise BootstrapError("服务 30 秒内未通过认证就绪检查；检查 stderr，不会接管已有服务")
+    raise BootstrapError("Service failed authenticated readiness within 30 seconds; inspect stderr without taking over existing services")
 
 
 def open_browser(prefix, url):
@@ -206,13 +206,13 @@ def open_browser(prefix, url):
     result = subprocess.run(command, check=False, cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
                             text=True, timeout=15)
     if result.returncode:
-        raise BootstrapError("无法打开本机浏览器；请在桌面终端使用实例的 praxismesh open，认证不会关闭")
+        raise BootstrapError("Cannot open local browser; use the instance’s praxismesh open in a desktop terminal. Authentication remains enabled")
     try:
         metadata = json.loads(result.stdout)
     except ValueError as exc:
-        raise BootstrapError("浏览器启动器未返回有效结果") from exc
+        raise BootstrapError("Browser launcher returned no valid result") from exc
     if not isinstance(metadata, dict) or metadata.get("opened") is not True:
-        raise BootstrapError("浏览器启动器未确认打开；不会输出自动登录成功")
+        raise BootstrapError("Browser launcher did not confirm opening; automatic login success will not be reported")
     return metadata
 
 
@@ -228,7 +228,7 @@ def serve(prefix, port, *, api_only, installed, client=None, client_home=None, c
     try:
         health = await_ready(child, url, token_file, require_web=not api_only)
         if health["version"] != installed["version"]:
-            raise BootstrapError("服务版本与独立安装检查不一致；未记为部署成功")
+            raise BootstrapError("Service version differs from independent installation check; deployment is not reported successful")
         if client:
             installed["client"] = install_client(prefix, client=client, client_home=client_home, scope=client_scope)
         if open_workbench:
@@ -252,33 +252,33 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
     parser.add_argument("--prefix", type=Path, default=base / "praxismesh" / "instances" / "local",
-                        help="专有实例目录；拒绝接管未知目录，默认与现有平台 data-home 分离")
-    parser.add_argument("--port", type=int, default=0, help="只监听 127.0.0.1；默认自动选择空闲端口")
-    parser.add_argument("--wheel", type=Path, help="显式可信的本地发行 wheel；无需 Node，不自动下载发行物")
-    parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
-    parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
-    parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
-    parser.add_argument("--client", choices=["claude-code", "codex"], help="同时部署所选客户端的 skill/受支持 hooks；不指定则不修改客户端")
-    parser.add_argument("--client-home", type=Path, help="显式用户 HOME 或项目根；producer 自动加 .claude/.agents，--client 必填")
+                        help="Private instance directory; unknown directories are never taken over, separate from existing platform data-home by default")
+    parser.add_argument("--port", type=int, default=0, help="Listen on 127.0.0.1 only; automatically select a free port by default")
+    parser.add_argument("--wheel", type=Path, help="Explicit trusted local release wheel; no Node requirement or automatic release download")
+    parser.add_argument("--api-only", action="store_true", help="Explicit Core/API-only installation without workbench requirement")
+    parser.add_argument("--no-serve", action="store_true", help="Installation verification only; report installed, never service ready")
+    parser.add_argument("--open-browser", action="store_true", help="Open the authenticated local workbench after service readiness, without manual Bearer entry")
+    parser.add_argument("--client", choices=["claude-code", "codex"], help="Install selected-client skills/supported hooks too; omission leaves clients unchanged")
+    parser.add_argument("--client-home", type=Path, help="Explicit user HOME/project root; producer adds .claude/.agents, and --client is required")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
     args = parser.parse_args(argv)
     previous = signal.signal(signal.SIGTERM, interrupted)
     try:
         if sys.version_info < (3, 11) or sys.platform != "linux":
-            raise BootstrapError("当前 bootstrap 支持 Linux / Python >=3.11；其他系统请按 README 手动安装")
+            raise BootstrapError("Current bootstrap supports Linux/Python >=3.11; use README manual installation for other systems")
         if args.open_browser and (args.no_serve or args.api_only):
-            raise BootstrapError("--open-browser 需要启动包含工作台的服务，不能与 --no-serve 或 --api-only 一起使用")
+            raise BootstrapError("--open-browser requires a workbench service and cannot combine with --no-serve or --api-only")
         if not 0 <= args.port <= 65535:
-            raise BootstrapError("端口须在 0–65535")
+            raise BootstrapError("Port must be within 0–65535")
         if bool(args.client) != bool(args.client_home) or (not args.client and args.client_scope != "user"):
-            raise BootstrapError("客户端接入须同时显式指定 --client 与 --client-home；项目作用域另加 --client-scope project")
+            raise BootstrapError("Client integration requires explicit --client and --client-home; project scope also requires --client-scope project")
         client_home = args.client_home.expanduser().absolute() if args.client_home else None
         if client_home is not None and not client_home.is_dir():
-            raise BootstrapError("--client-home 须为已存在的用户 HOME 或项目根；不会猜测或创建新的客户端用户")
+            raise BootstrapError("--client-home must be an existing user HOME/project root; no guessed/new client users")
         prefix = args.prefix.expanduser().absolute()
         wheel = args.wheel.expanduser().absolute() if args.wheel else None
         if wheel and (not wheel.is_file() or wheel.suffix != ".whl"):
-            raise BootstrapError("--wheel 须为显式选择的现存可信 .whl 文件")
+            raise BootstrapError("--wheel must be an explicitly selected existing trusted .whl file")
         if not args.no_serve:
             choose_port(args.port)
         with claim_prefix(prefix):
@@ -295,7 +295,7 @@ def main(argv=None):
         emit(status="stopped")
         return 130
     except (BootstrapError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        emit(status="error", error=str(exc), next="检查 stderr 与 --help；保留已有数据，不自动重试或接管服务")
+        emit(status="error", error=str(exc), next="Inspect stderr/--help; retain existing data without automatic retry or service takeover")
         return 2
     finally:
         signal.signal(signal.SIGTERM, previous)

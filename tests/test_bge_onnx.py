@@ -1,4 +1,4 @@
-"""离线 ONNX 适配；微型合成图验证真实库接线，不冒充 BGE-M3 语义效果。"""
+"""Offline ONNX: tiny synthetic graphs verify actual library connections, not BGE-M3 quality."""
 import json
 import math
 from pathlib import Path
@@ -23,7 +23,7 @@ def placeholders(tmp_path):
 @pytest.mark.parametrize('options', [dict(batch_size=0), dict(batch_size=9), dict(batch_size=True),
                                      dict(threads=0), dict(threads=9), dict(threads=True)])
 def test_onnx_budget_rejected_before_dependency_or_inference(placeholders, options):
-    with pytest.raises(ValueError, match='1–8'):
+    with pytest.raises(ValueError, match='from 1 to 8'):
         BGEM3ONNXEmbedder(placeholders, **options)
 
 
@@ -39,7 +39,7 @@ def test_onnx_model_file_cannot_escape_directory(placeholders, tmp_path_factory)
     path = placeholders / 'onnx/model.onnx_data'
     path.unlink()
     path.symlink_to(outside)
-    with pytest.raises(ValueError, match='所选目录'):
+    with pytest.raises(ValueError, match='selected directory'):
         BGEM3ONNXEmbedder(placeholders)
     assert outside.read_text() == 'unrelated data'
 
@@ -81,13 +81,13 @@ def tiny_model(tmp_path):
 
 def test_actual_fastembed_cpu_offline_cls_and_normalization(tiny_model, monkeypatch):
     def forbidden(*args, **kwargs):
-        raise AssertionError('显式本地模型不得联网')
+        raise AssertionError('Explicit local models must not access the network')
     monkeypatch.setattr(socket.socket, 'connect', forbidden)
     embedder = BGEM3ONNXEmbedder(tiny_model, threads=1, batch_size=1)
     vectors = embedder.encode(['hello world', 'world'])
     assert len(vectors) == 2 and all(len(row) == 1024 for row in vectors)
     assert all(math.isclose(sum(item * item for item in row), 1, rel_tol=1e-5) for row in vectors)
-    # 合成图在 CLS 位置的 token id 是 2；计算独立逐维参考，不把这当作语义检索成绩。
+    # Synthetic CLS token ID is 2; compute independent per-dimension references, not semantic scores.
     expected = [2 + (0.001 + i * 0.999 / 1023) for i in range(1024)]
     length = math.sqrt(sum(item * item for item in expected))
     assert vectors[0] == pytest.approx([item / length for item in expected], rel=1e-5)
@@ -103,8 +103,8 @@ def test_external_weight_reference_rejected_before_runtime(tiny_model, location,
     graph = onnx.load(path, load_external_data=False)
     next(item for item in graph.graph.initializer[0].external_data if item.key == 'location').value = location
     path.write_bytes(graph.SerializeToString())
-    monkeypatch.setattr(TextEmbedding, '__init__', lambda *args, **kwargs: pytest.fail('图路径无效，不得初始化 Runtime'))
-    with pytest.raises(ValueError, match='外部权重'):
+    monkeypatch.setattr(TextEmbedding, '__init__', lambda *args, **kwargs: pytest.fail('Invalid graph paths must not initialize Runtime'))
+    with pytest.raises(ValueError, match='external weights'):
         BGEM3ONNXEmbedder(tiny_model)
 
 
@@ -115,7 +115,7 @@ def test_nested_constant_external_path_is_checked(tiny_model):
     tensor.data_location = onnx.TensorProto.EXTERNAL
     tensor.external_data.add(key='location', value='../unrelated')
     graph.node.append(onnx.helper.make_node('Constant', [], ['unused'], value=tensor))
-    with pytest.raises(ValueError, match='外部权重'):
+    with pytest.raises(ValueError, match='external weights'):
         BGEM3ONNXEmbedder._check_external_data(graph)
 
 
@@ -123,6 +123,6 @@ def test_nested_constant_external_path_is_checked(tiny_model):
 def test_onnx_encode_rejects_invalid_input_before_inference(texts):
     embedder = BGEM3ONNXEmbedder.__new__(BGEM3ONNXEmbedder)
     embedder.batch_size = 1
-    embedder.model = SimpleNamespace(embed=lambda *args, **kwargs: pytest.fail('无效输入不得推理'))
-    with pytest.raises(ValueError, match='Embedding 输入'):
+    embedder.model = SimpleNamespace(embed=lambda *args, **kwargs: pytest.fail('Invalid input must not infer'))
+    with pytest.raises(ValueError, match='Embedding input'):
         embedder.encode(texts)

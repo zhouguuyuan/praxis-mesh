@@ -16,7 +16,7 @@ function post<T>(path:string,body:unknown):Promise<T> {
   return request<T>(path,{method:'POST',body:JSON.stringify(body)});
 }
 function Failure({error}:{error:unknown}) {
-  return error?<p className="error-box" role="alert">{error instanceof Error?error.message:String(error)}。没有自动重试。</p>:null;
+  return error?<p className="error-box" role="alert">{error instanceof Error?error.message:String(error)}. No automatic retry.</p>:null;
 }
 
 function RequestResult({binding,requestId,roles}:{binding:Binding;requestId:string;roles:Role[]}) {
@@ -26,15 +26,15 @@ function RequestResult({binding,requestId,roles}:{binding:Binding;requestId:stri
     enabled:open,retry:false});
   const data=result.isError?undefined:result.data;
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>查看请求 {requestId}</summary>
-    {open&&<><Failure error={result.error}/>{result.isPending&&<p>正在读取已保存的请求。</p>}
-      {data&&<section aria-label="专业请求结果"><p>{data.status==='answered'?'已有实际回复':'尚无实际回复'}；目标任务状态：{data.target_task_status}</p>
-        <p>目标职责：{roles.find(role=>role.id===data.target_role_id)?.name??data.target_role_id}</p>
-        <p>{data.content}</p><small>任务 {data.target_task_id} / 请求消息 {data.message_id}</small>
-        <p className="hint">观测于 {formatTime(data.observed_at)}。回复是参考资料，不自动成为正式指令；目标 Task 完成不等于已有答案。</p>
-        {data.replies.map(reply=><article className="org-message" key={reply.id}><p>{reply.content}</p><MessageIdentityDetails message={reply}/><small>发送者 {reply.sender} / 消息 {reply.id} / reply_to {reply.reply_to} / {formatTime(reply.created_at)}</small></article>)}
+    <summary>View request {requestId}</summary>
+    {open&&<><Failure error={result.error}/>{result.isPending&&<p>Reading saved request.</p>}
+      {data&&<section aria-label="Specialist request result"><p>{data.status==='answered'?'Actual reply available':'No actual reply yet'}; target task status:{data.target_task_status}</p>
+        <p>Target responsibility:{roles.find(role=>role.id===data.target_role_id)?.name??data.target_role_id}</p>
+        <p>{data.content}</p><small>Tasks {data.target_task_id} / Request message {data.message_id}</small>
+        <p className="hint">Observed at {formatTime(data.observed_at)}. Replies are reference material and never become formal directives automatically; completion of the target Task does not mean an answer exists.</p>
+        {data.replies.map(reply=><article className="org-message" key={reply.id}><p>{reply.content}</p><MessageIdentityDetails message={reply}/><small>Sender {reply.sender} / Message {reply.id} / reply_to {reply.reply_to} / {formatTime(reply.created_at)}</small></article>)}
       </section>}
-      <button type="button" className="quiet-button" disabled={result.isFetching} onClick={()=>void result.refetch()}>读取此请求最新回复</button>
+      <button type="button" className="quiet-button" disabled={result.isFetching} onClick={()=>void result.refetch()}>Read latest replies to this request</button>
     </>}
   </details>;
 }
@@ -66,23 +66,23 @@ export function OrganizationRequests({executionId,token,taskId,workspaceId,roleI
   }});
   const binding={executionId,token};
   return <details onToggle={event=>{if(event.target===event.currentTarget)setOpen(event.currentTarget.open);}}>
-    <summary>跨职责请求与实际回复</summary>
-    {open&&<section aria-label="跨职责专业请求"><p className="hint">只发送下方明确内容，不复制当前任务的检查点、私有消息或约束。目标空缺也会保存独立任务；不会调用模型，也不转移原任务归属。稳定服务请使用已有确定性接口。</p>
+    <summary>Cross-role requests and actual replies</summary>
+    {open&&<section aria-label="Cross-role specialist request"><p className="hint">Sends only the explicit content below; the current task’s checkpoints, private messages and constraints are not copied. A separate task is saved even if the target is vacant; no model is called and the original task’s ownership is not transferred. Use existing deterministic interfaces for stable services.</p>
       <form onSubmit={event=>{event.preventDefault();send.mutate();}}>
-        <label>请求目标职责<select required value={target} disabled={!!attempt} onChange={event=>setTarget(event.target.value)}><option value="">选择其他职责</option>{roles.filter(role=>role.id!==roleId&&role.status==='active').map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
-        <label>专业请求模式<select value={mode} disabled={!!attempt} onChange={event=>setMode(event.target.value as Draft['mode'])}><option value="assistance">Assistance / 专业辅助</option><option value="collaboration">Collaboration / 共同交付</option></select></label>
-        <label>明确共享的请求内容<textarea required maxLength={64000} value={content} disabled={!!attempt} onChange={event=>setContent(event.target.value)}/></label>
+        <label>Request target responsibility<select required value={target} disabled={!!attempt} onChange={event=>setTarget(event.target.value)}><option value="">Select another responsibility</option>{roles.filter(role=>role.id!==roleId&&role.status==='active').map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+        <label>Specialist request mode<select value={mode} disabled={!!attempt} onChange={event=>setMode(event.target.value as Draft['mode'])}><option value="assistance">Assistance / specialist support</option><option value="collaboration">Collaboration / shared delivery</option></select></label>
+        <label>Explicitly shared request content<textarea required maxLength={64000} value={content} disabled={!!attempt} onChange={event=>setContent(event.target.value)}/></label>
         <Failure error={send.error}/>
-        {attempt&&<p className="hint">本次请求 ID：{attempt.request_id}。失败后重试沿用同一内容与 ID，不另建任务；放弃表单不会撤销可能已保存的请求。</p>}
-        <button className="secondary-button" disabled={!target||!content.trim()||send.isPending}>{send.isError?'重试同一专业请求':'保存专业请求，不启动模型'}</button>
-        {attempt&&send.isError&&<button type="button" className="quiet-button" onClick={()=>{setAttempt(undefined);send.reset();refresh();}}>放弃表单，不撤销已保存请求</button>}
+        {attempt&&<p className="hint">This request ID:{attempt.request_id}. Retrying after a failure reuses the same content and ID without creating another task; abandoning the form does not revoke a request that may already be saved.</p>}
+        <button className="secondary-button" disabled={!target||!content.trim()||send.isPending}>{send.isError?'Retry the same specialist request':'Save specialist request without starting a model'}</button>
+        {attempt&&send.isError&&<button type="button" className="quiet-button" onClick={()=>{setAttempt(undefined);send.reset();refresh();}}>Abandon form without revoking saved request</button>}
       </form>
-      <h5>本任务已保存的请求</h5><Failure error={history.error}/>
-      {history.isPending&&<p>正在读取持久任务事件。</p>}
-      {history.isSuccess&&!requestIds.length&&<p>已加载的任务事件中尚无专业请求。</p>}
+      <h5>Saved requests for this task</h5><Failure error={history.error}/>
+      {history.isPending&&<p>Reading persistent task events.</p>}
+      {history.isSuccess&&!requestIds.length&&<p>No specialist requests in the loaded task events yet.</p>}
       {requestIds.map(identity=><RequestResult key={`${executionId}/${identity}`} binding={binding} requestId={identity} roles={roles}/>)}
-      {history.hasNextPage&&<p className="hint">还有任务事件未加载，当前列表不是完整历史。<button type="button" className="quiet-button" disabled={history.isFetchingNextPage} onClick={()=>void history.fetchNextPage()}>继续加载任务事件</button></p>}
-      <button type="button" className="quiet-button" disabled={history.isFetching} onClick={refresh}>刷新已保存请求</button>
+      {history.hasNextPage&&<p className="hint">More task events remain unloaded; this list is not the full history.<button type="button" className="quiet-button" disabled={history.isFetchingNextPage} onClick={()=>void history.fetchNextPage()}>Load more task events</button></p>}
+      <button type="button" className="quiet-button" disabled={history.isFetching} onClick={refresh}>Refresh saved requests</button>
     </section>}
   </details>;
 }

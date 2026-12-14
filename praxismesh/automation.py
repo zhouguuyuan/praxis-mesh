@@ -1,4 +1,4 @@
-"""显式 tick 的持久触发队列；只分发给注册的平台 callback，不自建 Agent 管理器。"""
+"""Persistent explicit-tick trigger queue; dispatch only to registered platform callbacks, never a new Agent manager."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,27 +35,27 @@ CREATE INDEX IF NOT EXISTS automation_queue ON automation_triggers(state,created
 
 def text(value, name):
     if not isinstance(value, str) or not value.strip() or len(value) > 256:
-        raise ValueError(f"{name} 必须是 1–256 字符的明确标识")
+        raise ValueError(f"{name} must be an explicit identifier of1–256 characters")
     if any(ord(char) < 32 for char in value):
-        raise ValueError(f"{name} 不能包含控制字符")
+        raise ValueError(f"{name} must not contain control characters")
     return value
 
 
 def finite(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(f"{name} 必须是有限数值")
+        raise ValueError(f"{name} must be a finite number")
     return float(value)
 
 
 def payload_json(value):
     if not isinstance(value, dict):
-        raise ValueError("触发数据必须是 JSON object")
+        raise ValueError("Trigger data must be a JSON object")
     try:
         encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
     except (ValueError, TypeError, RecursionError) as exc:
-        raise ValueError("触发数据不是可序列化 JSON") from exc
+        raise ValueError("Trigger data is not serializable JSON") from exc
     if len(encoded.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        raise ValueError("触发数据超过 1 MiB")
+        raise ValueError("Trigger data exceeds 1 MiB")
     return encoded
 
 
@@ -78,7 +78,7 @@ class AutomationEvent:
 
 @dataclass(frozen=True)
 class DispatchResult:
-    """仅表示 callback 已把工作交给现存平台 Task／Run，不表示其目标完成。"""
+    """Callback handed work to an existing platform Task/Run; this does not mean its goal is complete."""
     task_id: str
     run_id: str
 
@@ -92,7 +92,7 @@ class AutomationService:
         self.authorize_high_risk = authorize_high_risk
         self.owner_id = new_id("automation")
         self.callbacks: dict[str, Callable] = {}
-        # 已有完整 schema 时构造服务只读；外层回滚后按数据库事实重新检查。
+        # Construction is read-only when schema exists; recheck database facts after outer rollback.
         required = {"automation_jobs": "table", "automation_triggers": "table",
                     "automation_due": "index", "automation_queue": "index"}
         existing = dict(self.store.connection.execute(
@@ -100,7 +100,7 @@ class AutomationService:
             tuple(required),
         ))
         if existing != required:
-            # 自有扩展表，不改变 Core 版本；逐条执行避免 executescript 提交外层事务。
+            # Own extension tables without changing Core version; execute individually to avoid executescript committing outer transactions.
             with self.store.schema_transaction() as db:
                 for statement in SCHEMA.split(';'):
                     if statement.strip():
@@ -108,11 +108,11 @@ class AutomationService:
 
     @staticmethod
     def disable_workspace_jobs(db, workspace_id, *, now) -> list[str]:
-        """在回收所属的现有事务内停用 jobs；未启用自动化时不创建扩展表。"""
+        """Disable jobs inside the existing reclamation transaction; create no extension tables when automation is unused."""
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_jobs'").fetchone():
             return []
         if not db.in_transaction:
-            raise ValueError("工作空间 job 停用须与回收处于同一现有事务")
+            raise ValueError("Workspace jobs must be disabled in the same existing reclamation transaction")
         now = finite(now, "now")
         ids = [row[0] for row in db.execute(
             "SELECT id FROM automation_jobs WHERE workspace_id=? AND enabled=1 ORDER BY id", (workspace_id,)
@@ -128,37 +128,37 @@ class AutomationService:
     def register(self, name: str, callback: Callable):
         text(name, "callback name")
         if not callable(callback):
-            raise ValueError("callback 必须是可信的已注册 Python callable，不能是命令字符串")
+            raise ValueError("callback must be a trusted registered Python callable, never a command string")
         if name in self.callbacks:
-            raise ValueError("callback 已登记，不能隐式替换")
+            raise ValueError("callback already registered; implicit replacement is forbidden")
         self.callbacks[name] = callback
 
     def create_job(self, job_id, *, workspace_id, callback, trigger="manual", config=None,
                    interval_seconds=None, next_due_at=None, risk="normal"):
         text(job_id, "job id")
         if callback not in self.callbacks:
-            raise ValueError("callback 未注册；不会从配置导入代码或执行 Shell")
+            raise ValueError("callback is unregistered; configuration cannot import code or execute Shell")
         if trigger not in TRIGGERS:
-            raise ValueError("未知触发类型")
+            raise ValueError("Unknown trigger type")
         if risk not in {"normal", "high"}:
-            raise ValueError("risk 只能是 normal 或 high")
+            raise ValueError("risk must be normal or high")
         now = finite(self.clock(), "clock")
         if trigger == "interval":
             interval_seconds = finite(interval_seconds, "interval_seconds")
             if interval_seconds <= 0:
-                raise ValueError("interval_seconds 必须为正数")
+                raise ValueError("interval_seconds must be positive")
             next_due_at = finite(next_due_at if next_due_at is not None else now + interval_seconds,
                                  "next_due_at")
             if next_due_at + interval_seconds <= next_due_at:
-                raise ValueError("interval_seconds 小于该时点的可表示精度")
+                raise ValueError("interval_seconds is below representable precision at this time")
         elif interval_seconds is not None or next_due_at is not None:
-            raise ValueError("只有 interval job 可以设置到期时间")
+            raise ValueError("Only interval jobs may set due times")
         encoded = payload_json(config if config is not None else {})
         with self.store.transaction() as db:
             if not db.execute("SELECT id FROM workspaces WHERE id=?", (workspace_id,)).fetchone():
-                raise ValueError("工作空间尚未登记")
+                raise ValueError("Workspace is not registered")
             if db.execute("SELECT id FROM automation_jobs WHERE id=?", (job_id,)).fetchone():
-                raise ValueError("job id 已存在；不能因重启重复创建或覆盖配置")
+                raise ValueError("job id already exists; restart must not duplicate jobs or overwrite configuration")
             db.execute("INSERT INTO automation_jobs(id,workspace_id,callback,trigger_kind,config_json,"
                        "risk,interval_seconds,next_due_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                        (job_id, workspace_id, callback, trigger, encoded, risk,
@@ -170,7 +170,7 @@ class AutomationService:
     def job(self, job_id):
         row = self.store.connection.execute("SELECT * FROM automation_jobs WHERE id=?", (job_id,)).fetchone()
         if not row:
-            raise ValueError("自动化 job 不存在")
+            raise ValueError("Automation job does not exist")
         result = dict(row)
         result["config"] = json.loads(result.pop("config_json"))
         result["enabled"] = bool(result["enabled"])
@@ -178,14 +178,14 @@ class AutomationService:
 
     def jobs(self, workspace_id):
         if not self.store.connection.execute("SELECT id FROM workspaces WHERE id=?", (workspace_id,)).fetchone():
-            raise ValueError("工作空间尚未登记")
+            raise ValueError("Workspace is not registered")
         rows = self.store.connection.execute("SELECT id FROM automation_jobs WHERE workspace_id=? "
                                              "ORDER BY created_at,id", (workspace_id,)).fetchall()
         return [self.job(row[0]) for row in rows]
 
     def set_enabled(self, job_id, enabled: bool):
         if type(enabled) is not bool:
-            raise ValueError("enabled 必须是明确 bool")
+            raise ValueError("enabled must be an explicit bool")
         job = self.job(job_id)
         with self.store.transaction() as db:
             db.execute("UPDATE automation_jobs SET enabled=?,updated_at=? WHERE id=?",
@@ -197,7 +197,7 @@ class AutomationService:
     def trigger(self, trigger_id):
         row = self.store.connection.execute("SELECT * FROM automation_triggers WHERE id=?", (trigger_id,)).fetchone()
         if not row:
-            raise ValueError("触发记录不存在")
+            raise ValueError("Trigger record does not exist")
         result = dict(row)
         result["payload"] = json.loads(result.pop("payload_json"))
         raw_error = result.pop("error_json")
@@ -206,7 +206,7 @@ class AutomationService:
 
     def triggers(self, job_id, *, limit=100):
         if type(limit) is not int or not 1 <= limit <= 1000:
-            raise ValueError("limit 必须为 1–1000")
+            raise ValueError("limit must be1–1000")
         self.job(job_id)
         ids = self.store.connection.execute("SELECT id FROM automation_triggers WHERE job_id=? "
                                             "ORDER BY created_at,id LIMIT ?", (job_id, limit)).fetchall()
@@ -218,10 +218,10 @@ class AutomationService:
                               (job["id"], key)).fetchone()
         if existing:
             if existing["payload_json"] != encoded or existing["source"] != source:
-                raise ValueError("同一触发标识携带了不同数据，拒绝覆盖或再次执行")
+                raise ValueError("The same trigger identifier has different data; overwrite/reexecution refused")
             return existing["id"]
         if not job["enabled"]:
-            raise ValueError("自动化默认禁用；请明确启用该 job 后触发")
+            raise ValueError("Automation is disabled by default; explicitly enable this job before triggering")
         trigger_id = new_id("trigger")
         db.execute("INSERT INTO automation_triggers(id,job_id,source,event_key,payload_json,created_at,updated_at) "
                    "VALUES(?,?,?,?,?,?,?)", (trigger_id, job["id"], source, key, encoded, now, now))
@@ -234,7 +234,7 @@ class AutomationService:
         with self.store.transaction() as db:
             job = db.execute("SELECT * FROM automation_jobs WHERE id=?", (job_id,)).fetchone()
             if not job or job["trigger_kind"] != kind:
-                raise ValueError("job 不存在或触发类型不匹配")
+                raise ValueError("job does not exist or trigger type mismatched")
             key = f"{kind}:{event_id}"
             trigger_id = self._enqueue(db, job, kind, key, payload, finite(self.clock(), "clock"))
         return self.trigger(trigger_id)
@@ -243,35 +243,35 @@ class AutomationService:
         return self._external_trigger(job_id, "manual", request_id, payload if payload is not None else {})
 
     def git_changed(self, job_id, *, change_id, paths=()):
-        # change_id 来自 Git watcher／已有 Git Integration，不另建全仓扫描器或执行任意 Git 命令。
+        # change_id comes from Git watcher/existing Git Integration; no extra repository scanner or arbitrary Git command executor.
         paths = list(paths)
         if any(not isinstance(path, str) for path in paths):
-            raise ValueError("Git paths 必须是数据字符串列表")
+            raise ValueError("Git paths must be a list of data strings")
         return self._external_trigger(job_id, "git", change_id, {"change_id": change_id, "paths": paths})
 
     def webhook(self, job_id, *, delivery_id, timestamp, body: bytes, signature, max_skew=300):
         if (not isinstance(delivery_id, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", delivery_id)
                 or not isinstance(timestamp, str) or not re.fullmatch(r"[0-9]{1,20}", timestamp)):
-            raise ValueError("无效 Webhook delivery/timestamp")
+            raise ValueError("Invalid Webhook delivery/timestamp")
         if not isinstance(body, bytes) or len(body) > MAX_PAYLOAD_BYTES:
-            raise ValueError("Webhook body 必须是原始 bytes，且不超过 1 MiB")
+            raise ValueError("Webhook body must be raw bytes within 1 MiB")
         max_skew = finite(max_skew, "max_skew")
         if max_skew <= 0 or abs(finite(self.clock(), "clock") - int(timestamp)) > max_skew:
-            raise ValueError("Webhook 未通过验证")
+            raise ValueError("Webhook verification failed")
         if self.secret_provider is None:
-            raise ValueError("Webhook signing secret 未配置；不会自动读取或保存凭据")
+            raise ValueError("Webhook signing secret is unconfigured; credentials are not read or saved automatically")
         secret = self.secret_provider(job_id)
         if not isinstance(secret, bytes) or len(secret) < 32:
-            raise ValueError("Webhook secret_provider 必须返回至少 32 bytes 的密钥")
+            raise ValueError("Webhook secret_provider must return a key of at least32 bytes")
         signed = delivery_id.encode("ascii") + b"." + timestamp.encode("ascii") + b"." + body
         expected = "sha256=" + hmac.new(secret, signed, hashlib.sha256).hexdigest()
         if (not isinstance(signature, str) or not re.fullmatch(r"sha256=[0-9a-f]{64}", signature)
                 or not hmac.compare_digest(expected, signature)):
-            raise ValueError("Webhook 未通过验证")
+            raise ValueError("Webhook verification failed")
         try:
             payload = json.loads(body)
         except (ValueError, UnicodeDecodeError, RecursionError) as exc:
-            raise ValueError("已签名 Webhook body 不是有效 JSON object") from exc
+            raise ValueError("Signed Webhook body is not a valid JSON object") from exc
         return self._external_trigger(job_id, "webhook", delivery_id, payload)
 
     def queue_due(self, *, limit=100):
@@ -288,7 +288,7 @@ class AutomationService:
                 scheduled = first + missed * interval
                 next_due = scheduled + interval
                 if not math.isfinite(next_due) or next_due <= now:
-                    raise ValueError("调度时间精度不足或溢出，未推进计划")
+                    raise ValueError("Insufficient scheduling precision or overflow; schedule was not advanced")
                 ids.append(self._enqueue(db, job, "interval", "interval:" + scheduled.hex(),
                                          {"scheduled_for": scheduled, "coalesced_missed": missed}, now))
                 db.execute("UPDATE automation_jobs SET next_due_at=?,updated_at=? WHERE id=?",
@@ -298,7 +298,7 @@ class AutomationService:
     @staticmethod
     def _limit(limit):
         if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("每次 tick 的 limit 必须为 1–100")
+            raise ValueError("Per-tick limit must be1–100")
 
     def _claim(self):
         with self.store.transaction() as db:
@@ -315,13 +315,13 @@ class AutomationService:
 
     def _validate_dispatch(self, result, workspace_id):
         if not isinstance(result, DispatchResult):
-            raise ValueError("callback 必须返回明确 DispatchResult；None 或进程退出不等于已分发")
+            raise ValueError("callback must return explicit DispatchResult; None or process exit does not mean dispatched")
         row = self.store.connection.execute(
             "SELECT t.workspace_id FROM tasks t JOIN runs r ON r.task_id=t.id WHERE t.id=? AND r.id=?",
             (result.task_id, result.run_id),
         ).fetchone()
         if not row or row[0] != workspace_id:
-            raise ValueError("callback 返回的 Task/Run 不存在、关联不符或属于其他工作空间")
+            raise ValueError("Callback Task/Run is absent, incorrectly associated or belongs to another workspace")
 
     def run_pending(self, *, limit=100):
         self._limit(limit)
@@ -341,11 +341,11 @@ class AutomationService:
                     self.authorize_high_risk is None or self.authorize_high_risk(event) is not True
                 ):
                     state = "blocked"
-                    error = {"type": "business_authorization_required", "message": "本服务不授予高风险业务执行权"}
+                    error = {"type": "business_authorization_required", "message": "This service does not authorize high-risk business execution"}
                 else:
                     callback = self.callbacks.get(claimed["callback"])
                     if callback is None:
-                        raise ValueError("callback 未加载；重启后须由原插件重新注册")
+                        raise ValueError("callback is not loaded; its original plugin must register it again after restart")
                     result = callback(self.platform_api, event)
                     self._validate_dispatch(result, event.workspace_id)
                     state = "dispatched"
@@ -353,7 +353,7 @@ class AutomationService:
                 state = "failed"
                 error = {"type": type(exc).__name__, "message": str(exc)[:4000]}
                 result = None
-            # BaseException（进程终止／中断）刻意不吞：在途事实保留，重启不自动重放。
+            # Deliberately propagate BaseException for process termination/interruption; preserve in-flight facts without automatic replay after restart.
             with self.store.transaction() as db:
                 updated = db.execute("UPDATE automation_triggers SET state=?,task_id=?,run_id=?,error_json=?,updated_at=? "
                            "WHERE id=? AND owner_id=? AND state='dispatching'",
@@ -370,17 +370,17 @@ class AutomationService:
         return completed
 
     def tick(self, *, limit=100):
-        """调用方显式执行；不自动创建线程、守护进程、系统定时器或监听端口。"""
+        """Caller executes explicitly; no automatic threads, daemons, system timers or listening ports."""
         self.queue_due(limit=limit)
         return self.run_pending(limit=limit)
 
     def mark_interrupted(self, trigger_id, *, reason):
-        text(reason, "中断原因")
+        text(reason, "Interruption reason")
         with self.store.transaction() as db:
             row = db.execute("SELECT e.*,j.workspace_id FROM automation_triggers e "
                              "JOIN automation_jobs j ON j.id=e.job_id WHERE e.id=?", (trigger_id,)).fetchone()
             if not row or row["state"] != "dispatching":
-                raise ValueError("只能标注已确认原所有者停止的在途触发，不重放")
+                raise ValueError("May annotate only in-flight triggers whose previous owner is confirmed stopped; no replay")
             db.execute("UPDATE automation_triggers SET state='unknown',error_json=?,updated_at=? WHERE id=?",
                        (json.dumps({"type":"interrupted", "message":reason}, ensure_ascii=False),
                         finite(self.clock(), "clock"), trigger_id))

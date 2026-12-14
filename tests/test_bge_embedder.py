@@ -1,4 +1,4 @@
-"""离线模型加载契约；不下载或运行真实 BGE 权重，不以此宣称语义质量。"""
+"""Offline model-loading contract, without downloading/running real BGE weights or claiming semantic quality."""
 import json
 import sys
 from types import SimpleNamespace
@@ -33,7 +33,7 @@ def test_loader_is_cpu_offline_no_custom_code_or_pickle(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=loader))
     embedder = BGEM3Embedder(path)
-    vectors = embedder.encode(["本地显式知识"])
+    vectors = embedder.encode(["Explicit local knowledge"])
     assert len(vectors[0]) == 1024
     assert calls[0] == (str(path), {"device": "cpu", "local_files_only": True, "trust_remote_code": False,
                                   "model_kwargs": {"use_safetensors": True}})

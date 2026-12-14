@@ -1,4 +1,4 @@
-"""显式路由绑定从 CLI/SDK 消费真实平台服务，无模型请求。"""
+"""Explicit CLI/SDK route bindings consume actual platform services without model requests."""
 import json
 from pathlib import Path
 import sys

@@ -1,4 +1,4 @@
-"""显式 PTY 模式：复用进程生命周期，原始字节不是结构化任务收据。"""
+"""Explicit PTY mode reuses process lifecycle; raw bytes are not structured task receipts."""
 from __future__ import annotations
 
 import base64
@@ -17,30 +17,30 @@ MAX_TERMINAL_CHUNK = 65536
 
 def _dimensions(cols, rows):
     if any(type(value) is not int or not 1 <= value <= 1000 for value in (cols, rows)):
-        raise ValueError("终端 cols/rows 必须是 1 到 1000 的整数")
+        raise ValueError("Terminal cols/rows must be integers from 1 to 1000")
 
 
 class TerminalRuntime(ProcessRuntime):
-    """仅由可信宿主显式选择；不创建 Shell、后台任务或权限代理。"""
+    """Selected explicitly by trusted hosts only; creates no Shell, background task or permission proxy."""
     stdout_filename = "stdout.terminal"
 
     def __init__(self, home, *, native_runtime="claude-code", executable=None,
                  arguments=(), environment=None, rows=24, cols=80):
         if native_runtime not in {"claude-code", "codex", "opencode", "custom"}:
-            raise ValueError("PTY 仅支持 claude-code/codex/opencode 或显式 custom 程序")
+            raise ValueError("PTY supports only claude-code/codex/opencode or an explicit custom program")
         if environment is not None and getattr(environment, "name", None) not in {"local", "worktree"}:
-            raise NotImplementedError("PTY 目前仅支持 Local/Worktree，不转发宿主 helper 到远端或容器")
+            raise NotImplementedError("PTY currently supports Local/Worktree only; host helpers are not forwarded to remote hosts or containers")
         _dimensions(cols, rows)
         if isinstance(arguments, (str, bytes)):
-            raise ValueError("arguments 必须是参数列表，不能是 Shell 字符串")
+            raise ValueError("arguments must be an argument list, not a Shell string")
         self.arguments = tuple(arguments)
         if any(not isinstance(arg, str) or "\x00" in arg for arg in self.arguments):
-            raise ValueError("arguments 必须是无 NUL 的字符串参数")
+            raise ValueError("arguments must contain NUL-free string arguments")
         if native_runtime != "custom" and self.arguments:
-            raise ValueError("原生 PTY 参数由适配器构造；额外参数仅用于宿主显式 custom 程序")
+            raise ValueError("Adapters construct native PTY arguments; extra arguments require an explicitly selected custom program")
         selected = executable or {"claude-code": "claude", "codex": "codex", "opencode": "opencode"}.get(native_runtime)
         if not isinstance(selected, str) or not selected or selected.startswith("-") or "\x00" in selected:
-            raise ValueError("custom 必须明确指定 executable，不能传 Shell 命令字符串")
+            raise ValueError("custom requires an explicit executable, not a Shell command string")
         self.name = native_runtime
         self.native_runtime = native_runtime
         self.cols, self.rows = cols, rows
@@ -55,17 +55,17 @@ class TerminalRuntime(ProcessRuntime):
             "terminal": True, "send": True, "resize": True, "read": True,
             "environments": ["local", "worktree"], "stderr_merged": True,
             "structured_receipts": False,
-            "detail": "显式 POSIX PTY；原生交互与审批保持，终端退出不证明任务成功",
+            "detail": "Explicit POSIX PTY preserves native interaction/approvals; terminal exit does not prove task success",
         })
         return result
 
     def command(self, request: RuntimeRequest):
         if os.name != "posix":
-            raise NotImplementedError("PTY 需要 POSIX；当前平台没有实现 ConPTY")
+            raise NotImplementedError("PTY requires POSIX; ConPTY is not implemented on this platform")
         if self.native_runtime == "custom":
             if request.model is not None or request.session_id is not None:
-                raise NotImplementedError("custom PTY 不猜测模型或 session 恢复参数")
-            # 自定义程序显式接收 -- 后的初始目标，不把目标解释成 CLI 选项。
+                raise NotImplementedError("custom PTY does not infer model or session-resume arguments")
+            # Pass the custom program’s initial goal after --, never as CLI options.
             return [self.executable, *self.arguments, "--", request.prompt]
         if self.native_runtime == "claude-code":
             command = [self.executable]
@@ -85,7 +85,7 @@ class TerminalRuntime(ProcessRuntime):
             if request.session_id:
                 command.append(request.session_id)
             return [*command, request.prompt]
-        # 私有原生服务模式，避免隐式接入或修改已有的共享 OpenCode 服务。
+        # Use a private native server instead of implicitly connecting to or modifying a shared OpenCode service.
         command = [self.executable, "--standalone", "mini", f"--prompt={request.prompt}"]
         if request.session_id:
             command.append(f"--session={request.session_id}")
@@ -106,7 +106,7 @@ class TerminalRuntime(ProcessRuntime):
             if not environment.get("TERM") or environment["TERM"] == "dumb":
                 environment["TERM"] = "xterm-256color"
             worker = Path(__file__).with_name("terminal_worker.py")
-            # 在新 session 内由 exec helper 取得 controlling terminal；不在多线程宿主用 preexec_fn。
+            # The exec helper acquires a controlling terminal in a new session; no preexec_fn in multithreaded hosts.
             process = subprocess.Popen(
                 [sys.executable, "-I", str(worker), "--", *command], cwd=cwd,
                 stdin=slave, stdout=slave, stderr=slave, env=environment,
@@ -125,7 +125,7 @@ class TerminalRuntime(ProcessRuntime):
             return super()._read_stream(stream)
         except OSError as exc:
             if exc.errno == errno.EIO:
-                return b""  # Linux PTY 在最后一个 slave 关闭后返回 EIO，即 EOF。
+                return b""  # Linux PTYs return EIO, treated as EOF, when the final slave closes.
             raise
 
     def _output_events(self, chunk):
@@ -137,18 +137,18 @@ class TerminalRuntime(ProcessRuntime):
     def _active_stream(handle):
         stream = handle.process.stdout
         if handle.done.is_set() or handle.stop.is_set() or handle.process.poll() is not None or stream is None or stream.closed:
-            raise ValueError("终端 Run 已结束或正在取消，不能发送、调整或隐式重开会话")
+            raise ValueError("Terminal Run has ended or is cancelling; input, resize and implicit reopening are forbidden")
         return stream
 
     def send(self, run_id, data):
         if isinstance(data, str):
             data = data.encode("utf-8")
         if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_TERMINAL_CHUNK:
-            raise ValueError("终端输入必须是 1 到 65536 字节的 str/bytes")
+            raise ValueError("Terminal input must be 1 to 65536 bytes of str/bytes")
         handle = self._get(run_id)
         with handle.io_lock:
             stream = self._active_stream(handle)
-            # 单次非阻塞 write；部分写入时返回准确数目，不隐式重放或吞掉背压。
+            # One nonblocking write reports actual partial progress; no implicit replay or swallowed backpressure.
             return os.write(stream.fileno(), data)
 
     def resize(self, run_id, cols, rows):
@@ -164,9 +164,9 @@ class TerminalRuntime(ProcessRuntime):
 
     def read(self, run_id, *, offset=0, limit=MAX_TERMINAL_CHUNK):
         if type(offset) is not int or not 0 <= offset < 2**63:
-            raise ValueError("offset 必须是非负文件偏移")
+            raise ValueError("offset must be a nonnegative file offset")
         if type(limit) is not int or not 1 <= limit <= MAX_TERMINAL_CHUNK:
-            raise ValueError("limit 必须是 1 到 65536 的整数")
+            raise ValueError("limit must be an integer from 1 to 65536")
         handle = self._get(run_id)
         with (handle.directory / self.stdout_filename).open("rb") as log:
             log.seek(offset)

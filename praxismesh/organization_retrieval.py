@@ -1,10 +1,10 @@
-"""五层组织记忆的可选向量桥；SQLite 是唯一正文与可见性真源。"""
+"""Optional vector bridge for five-layer organization memory; SQLite exclusively owns content and visibility."""
 from .context import reciprocal_rank_fusion
 from .core.organization import Memory
 
 
 class OrganizationRetrieval:
-    """复用已由可信宿主选择的本地 Qdrant 索引，不选择、下载或加载模型。"""
+    """Reuse a local Qdrant index chosen by the trusted host, without selecting, downloading or loading models."""
 
     def __init__(self, service, context_index=None):
         self.service = service
@@ -16,28 +16,28 @@ class OrganizationRetrieval:
             WHERE id=? AND organization_id=? AND scope=? AND owner_id=? AND valid=1''',
             (identity, org_id, scope, owner_id)).fetchone()
         if row is None:
-            raise ValueError('记忆已失效或不属于请求的组织范围')
+            raise ValueError('Memory is stale or outside the requested organization scope')
         return dict(row)
 
     def index(self, org_id, scope, owner_id, record_ids):
-        """明确选择 1–100 条普通知识；索引是可重建投影，不复制正文。"""
+        """Explicitly select1–100 ordinary knowledge items; indexes are rebuildable projections without copied content."""
         self.service._memory_owner(org_id, scope, owner_id)
         if (not isinstance(record_ids, list) or not 1 <= len(record_ids) <= 100
                 or any(not isinstance(item, str) for item in record_ids)
                 or len(set(record_ids)) != len(record_ids)):
-            raise ValueError('每次索引须选择 1–100 个不同的组织知识 ID')
+            raise ValueError('Each indexing call requires 1–100 distinct organization knowledge IDs')
         if self.backend is None:
-            raise ValueError('未配置可选向量索引；现有 SQLite FTS5 仍可使用')
+            raise ValueError('Optional vector index is unconfigured; existing SQLite FTS5 remains available')
         records = [self._current(org_id, scope, owner_id, identity) for identity in record_ids]
         if any(row['kind'] != 'knowledge' for row in records):
-            raise ValueError('向量索引仅用于普通知识；正式指令与约束由执行上下文确定性加载')
+            raise ValueError('Vector indexes support ordinary knowledge only; execution context deterministically loads formal directives/constraints')
         from .vectors import _vectors
         backend = self.backend
         vectors = _vectors(backend.embedder.encode([row['content'] for row in records]), len(records), backend.dimension)
-        # embedding 期间可能发生失效或迁移；不把旧归属重新写成有效索引。
+        # Knowledge can expire/migrate during embedding; never reactivate old ownership through indexing.
         for row in records:
             if self._current(org_id, scope, owner_id, row['id']) != row:
-                raise ValueError('索引期间组织知识发生变化，请重新选择当前记忆')
+                raise ValueError('Organization knowledge changed during indexing; reselect current memories')
         points = [backend.models.PointStruct(id=backend._point_id(row['id']), vector=vector,
                   payload={'record_type': 'organization_memory', 'record_id': row['id'],
                            'organization_id': org_id, 'memory_scope': scope, 'owner_id': owner_id,
@@ -62,7 +62,7 @@ class OrganizationRetrieval:
             identity = payload.get('record_id')
             if not isinstance(identity, str) or str(hit.id) != backend._point_id(identity):
                 continue
-            # 不信任外部索引正确执行过滤；所有 metadata 再与 SQLite 的当前记录核对。
+            # Do not trust external index filtering; recheck all metadata against current SQLite records.
             if any(payload.get(key) != value for key, value in filters.items()):
                 continue
             try:
@@ -74,25 +74,25 @@ class OrganizationRetrieval:
         return result
 
     def __call__(self, org_id, scope, owner_id, query, lexical_ids):
-        """融合现有 FTS 候选与向量 ID，返回最多 100 条当前有效记忆。"""
+        """Fuse existing FTS candidates and vector IDs, returning at most 100 currently valid memories."""
         self.service._memory_owner(org_id, scope, owner_id)
         if not isinstance(query, str) or not query.strip():
-            raise ValueError('组织知识查询不能为空')
+            raise ValueError('Organization knowledge query must not be empty')
         if (not isinstance(lexical_ids, list) or len(lexical_ids) > 100
                 or any(not isinstance(identity, str) for identity in lexical_ids)):
-            raise ValueError('FTS 候选须为不超过 100 项的记忆 ID 列表')
+            raise ValueError('FTS candidates must be a memory-ID list with at most 100 entries')
         channels = [lexical_ids]
         self.status = {'status': 'not_configured'}
         if self.backend is not None:
             try:
                 if len(query) > 400:
-                    raise ValueError('向量查询最长 400 字符，保留 FTS5 结果')
+                    raise ValueError('Vector queries are limited to 400 characters; FTS5 results retained')
                 channels.append(self._vector_ids(org_id, scope, owner_id, query))
                 self.status = {'status': 'available', 'mode': 'local', 'model_id': self.backend.model_id}
             except Exception as exc:
                 error_type = type(exc).__name__[:80]
                 self.status = {'status': 'degraded', 'error_type': error_type, 'fallback': 'sqlite_fts5'}
-                raise ValueError('组织向量检索不可用（' + error_type + '）；请检查显式索引，或停用组织向量检索后使用 SQLite FTS5') from None
+                raise ValueError('Organization vector retrieval unavailable (' + error_type + '); inspect the explicit index or disable organization vector retrieval and use SQLite FTS5') from None
         output = []
         for identity, _ in reciprocal_rank_fusion(channels):
             try:
