@@ -28,11 +28,11 @@ def test_explicit_cross_slice_dependency_has_legal_producer(platform):
     target = api.tasks.create(workspace.id, "consume", context="target-private", acceptance=["consumed"])
     assert source.slice_id != target.slice_id
     api.tasks.depend(target.id, source.id, "Public result contract: output.json")
-    with pytest.raises(ValueError, match="dependency"):
+    with pytest.raises(ValueError, match="Explicit task dependencies are not delivered"):
         api.tasks.create_run(target.id, "claude-code")
     produced = api.run(source.id, "claude-code")
     assert produced.status == "succeeded"
-    with pytest.raises(ValueError, match="dependency"):
+    with pytest.raises(ValueError, match="Explicit task dependencies are not delivered"):
         api.tasks.create_run(target.id, "claude-code")
     api.tasks.complete(source.id, {"produced": "fixture producer explicitly accepted"})
     consumed = api.run(target.id, "claude-code")
@@ -61,7 +61,7 @@ def test_cycles_cross_workspace_and_late_dependencies_rejected(platform, tmp_pat
     with pytest.raises(ValueError):
         api.tasks.depend(three.id, outside.id, "cross workspace")
     api.run(three.id, "claude-code")
-    with pytest.raises(ValueError, match="before execution"):
+    with pytest.raises(ValueError, match="before task execution"):
         api.tasks.depend(three.id, two.id, "late")
 
 
