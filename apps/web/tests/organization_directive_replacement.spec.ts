@@ -115,7 +115,7 @@ test('when the new directive is already revoked, the replacement request is actu
     const pending = page.waitForResponse(response => response.url().endsWith(`/directives/${previous.id}/override`) && response.request().method() === 'POST');
     await article.getByRole('button', {name: 'Confirm superseding selected old directive', exact: true}).click();
     expect((await pending).status()).toBe(400);
-    await expect(article.getByRole('alert')).toContainText('No automatic retry');
+    await expect(article.getByRole('alert')).toContainText('no automatic retry');
     await expect(article.getByText('Recorded replacement of old directive', {exact: false})).toHaveCount(0);
     expect(writes).toBe(1);
     const snapshot = await (await page.request.get(`/api/organizations/${org.id}/snapshot`, {headers})).json();

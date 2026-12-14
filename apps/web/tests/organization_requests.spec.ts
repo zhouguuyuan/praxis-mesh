@@ -82,7 +82,7 @@ test('an active execution requests a vacant responsibility, and the actual reply
     await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(reply.id);
     await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(specialist.id);
     await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(`responsibility at send time:${target.id}`);
-    await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(`Execution:${targetExecution.id}`);
+    await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(`execution:${targetExecution.id}`);
     await expect(requests.getByRole('region',{name:'Specialist request result'})).toContainText(`assignment:${targetLease.id}`);
 
     await connect(page,workspace.id);
@@ -134,7 +134,7 @@ test('specialist replies show the responsibility at send time and do not change 
     await requests.getByText(`View request ${created.request_id}`,{exact:true}).click();
     const result=requests.getByRole('region',{name:'Specialist request result'});
     await expect(result).toContainText(`responsibility at send time:${target.id}`);
-    await expect(result).toContainText(`Execution:${senderExecution.id}`);
+    await expect(result).toContainText(`execution:${senderExecution.id}`);
     await expect(result).toContainText(`assignment:${appointment.id}`);
     await expect(result).not.toContainText(`responsibility at send time:${later.id}`);
   } finally {await rm(root,{recursive:true,force:true});}
