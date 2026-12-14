@@ -47,7 +47,7 @@ def test_learning_is_retrievable_after_restart_and_successor_update(setup):
         actor = service.register(org.id, task.workspace_id, 'manual')
         next_lease = service.acquire(actor.id, role.id)
         successor = service.claim(next_lease.id, next_lease.token, task.id)
-        updated = service.learn(successor.id, next_lease.token, 'Separate-period controls confirmed the experiment sample bias.', supersedes=knowledge.id)
+        updated = service.learn(successor.id, next_lease.token, 'Biased experiment sample confirmed by separate-period controls.', supersedes=knowledge.id)
         assert updated.supersedes == knowledge.id and updated.source == 'execution:' + successor.id
         assert service.learn(successor.id, next_lease.token, updated.content, supersedes=knowledge.id).id == updated.id
         with pytest.raises(ValueError, match='invalid'):
