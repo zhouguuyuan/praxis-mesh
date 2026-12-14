@@ -80,6 +80,12 @@ class RunInput(BaseModel):
     channel: str | None = Field(default=None, min_length=1, max_length=64)
 
 
+class RecoverInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # 只接受调用方明确确认原宿主已停止；缺省或 false 均拒绝。
+    owner_stopped: Literal[True]
+
+
 class CompletionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence: dict[str, str] = Field(min_length=1, max_length=100)
@@ -638,6 +644,11 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             if service.tasks.get_run(run_id).task_id != task_id:
                 raise PermissionError("Run 不属于所选 Task")
             return getattr(service, operation)(run_id, **arguments)
+
+    @app.post("/api/tasks/{task_id}/runs/{run_id}/recover")
+    def recover_run(task_id: str, run_id: str, body: RecoverInput):
+        # 与 CLI recover 同一实现：本服务仍持有时拒绝；不杀进程、不重放，只把孤儿 Run 标为 Unknown。
+        return _data(terminal_call(task_id, run_id, "recover", owner_stopped=body.owner_stopped))
 
     @app.get("/api/tasks/{task_id}/runs/{run_id}/logs")
     def run_logs(task_id: str, run_id: str, stream: Literal["stdout", "stderr"] = "stdout",
