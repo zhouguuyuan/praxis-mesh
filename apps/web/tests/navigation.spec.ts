@@ -54,6 +54,9 @@ test('navigation keeps URL selection across workspaces, tasks, history and reloa
   const state = makeState();
   await fixture(page,state);
   await page.goto('/');
+  const brand = page.getByRole('link', {name:'PraxisMesh overview', exact:true});
+  await expect(brand).toBeVisible();
+  await expect(brand.locator('svg.type-art')).toBeVisible();
   await expectQuery(page,{page:'overview',workspace:'ws-a'});
   state.workspaceOrder = [workspaceB,workspaceA];
   await page.reload();

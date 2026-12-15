@@ -146,7 +146,9 @@ def test_cli_uses_canonical_public_package_and_brand():
 def test_workbench_brand_and_generated_lockfile_agree():
     web = ROOT / "apps/web"
     assert "<title>Praxis Workspace</title>" in (web / "index.html").read_text()
-    assert "<span>PraxisMesh<small>" in (web / "src/App.tsx").read_text()
+    app = (web / "src/App.tsx").read_text()
+    assert 'aria-label="PraxisMesh overview"' in app
+    assert '<svg className="type-art"' in app
     package = json.loads((web / "package.json").read_text())
     lock = json.loads((web / "package-lock.json").read_text())
     assert package["private"] is True
