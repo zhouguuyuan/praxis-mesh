@@ -5,22 +5,22 @@
 :root {
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
   color-scheme: dark;
-  --chart-blue: #65c6ed; --chart-pending: #aab3df;
-  --canvas: #12121b; --surface: #1b1c29; --rail: #101019; --raised: #252538;
-  --border: #303246; --text: #e8ebf5; --muted: #a4adbf; --faint: #9397ae;
-  --accent: #b8a1ff; --accent-bg: #342b52; --accent-ink: #101526;
+  --chart-blue: #9dbdb1; --chart-pending: #adbc8a;
+  --canvas: #14241f; --surface: #1d3029; --rail: #12201c; --raised: #2a3c33;
+  --border: #43564b; --text: #f4edda; --muted: #c3c6b3; --faint: #a9b4a3;
+  --accent: #f3a777; --accent-bg: #462f21; --accent-ink: #101526;
   --good: #68d6b0; --warning: #ebc483; --error: #f0a0aa;
-  --graph-accent: #9887ef; --graph-grid: #363d4a; --shadow: #00000055;
+  --graph-accent: #e7945d; --graph-grid: #43564b; --shadow: #00000055;
   font-synthesis: none; text-rendering: optimizeLegibility;
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --chart-blue: #137da6; --chart-pending: #657bbc;
-  --canvas: #f6f6fc; --surface: #ffffff; --rail: #f0effa; --raised: #e9edf6;
-  --border: #d8deea; --text: #222b3c; --muted: #56647a; --faint: #5f6a80;
-  --accent: #6541c8; --accent-bg: #ece6ff; --accent-ink: #ffffff;
+  --chart-blue: #346459; --chart-pending: #a58945;
+  --canvas: #f7f3e7; --surface: #fffdf6; --rail: #eee9da; --raised: #ebe7d9;
+  --border: #d6d0ba; --text: #163f34; --muted: #555f51; --faint: #5b6659;
+  --accent: #a14426; --accent-bg: #f4e2cf; --accent-ink: #ffffff;
   --good: #276c55; --warning: #79520d; --error: #af354b;
-  --graph-accent: #6a4ce2; --graph-grid: #d8deea; --shadow: #26334b22;
+  --graph-accent: #a14426; --graph-grid: #d6d0ba; --shadow: #26334b22;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--canvas); color: var(--text); font-size: 13px; line-height: 1.6; }

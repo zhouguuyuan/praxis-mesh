@@ -590,10 +590,11 @@ def dispatch(args, platform):
     raise ValueError("Unknown command")
 
 
-_WORDMARK = """█▀▀▀▄ █▀▀▀▄ ▄▀▀▀▄ █   █ ▀▀█▀▀ ▄▀▀▀▀ █▄ ▄█ █▀▀▀▀ ▄▀▀▀▀ █   █
-█▄▄▄▀ █▄▄▄▀ █▄▄▄█  ▀▄▀    █   ▀▄▄▄  █ █ █ █▄▄▄  ▀▄▄▄  █▄▄▄█
-█     █ ▀▄  █   █ ▄▀ ▀▄   █       █ █   █ █         █ █   █
-▀     ▀   ▀ ▀   ▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀"""
+_WORDMARK = r"""        ◯                 ───────── ✳ ─────────
+    /\     /\
+   /  \ /\/  \       P r a x i s   M e s h
+  /    V      \__
+  ──── ≋≋≋ ──────          Workspace journal"""
 
 
 def _show_wordmark():
@@ -601,7 +602,7 @@ def _show_wordmark():
     import os
     import shutil
 
-    if not sys.stdout.isatty() or shutil.get_terminal_size().columns < 60:
+    if not sys.stdout.isatty() or shutil.get_terminal_size().columns < 49:
         return
     try:
         _WORDMARK.encode(sys.stdout.encoding or "ascii")
@@ -609,7 +610,7 @@ def _show_wordmark():
         return
     term = os.environ.get("TERM", "")
     if "NO_COLOR" not in os.environ and "256color" in term:
-        print("\033[38;5;141m" + _WORDMARK + "\033[0m\n")
+        print("\033[38;5;108m" + _WORDMARK + "\033[0m\n")
     else:
         print(_WORDMARK + "\n")
 

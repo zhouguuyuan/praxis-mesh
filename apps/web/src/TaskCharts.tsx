@@ -87,7 +87,7 @@ export function TaskCharts({ tasks, status, setStatus }: Props) {
         {days.map(({date, label, count}) =>
           <li key={date.getTime()} title={label + ' · ' + count} aria-label={label + ', ' + count + ' tasks'}>
             <span aria-hidden="true">{count || ''}</span>
-            <i style={{height: (count / peak * 72) + '%'}}/>
+            <i data-count={count} style={{height: (count / peak * 72) + '%'}}/>
           </li>)}
       </ol>
       <div className="histogram-axis"><span>{days[0].label}</span><span>Today</span></div>
