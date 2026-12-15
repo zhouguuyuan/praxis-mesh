@@ -590,8 +590,35 @@ def dispatch(args, platform):
     raise ValueError("Unknown command")
 
 
+_WORDMARK = """█▀▀▀▄ █▀▀▀▄ ▄▀▀▀▄ █   █ ▀▀█▀▀ ▄▀▀▀▀ █▄ ▄█ █▀▀▀▀ ▄▀▀▀▀ █   █
+█▄▄▄▀ █▄▄▄▀ █▄▄▄█  ▀▄▀    █   ▀▄▄▄  █ █ █ █▄▄▄  ▀▄▄▄  █▄▄▄█
+█     █ ▀▄  █   █ ▄▀ ▀▄   █       █ █   █ █         █ █   █
+▀     ▀   ▀ ▀   ▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀"""
+
+
+def _show_wordmark():
+    """Decorate interactive help only. Pipes and narrow terminals keep plain help."""
+    import os
+    import shutil
+
+    if not sys.stdout.isatty() or shutil.get_terminal_size().columns < 60:
+        return
+    try:
+        _WORDMARK.encode(sys.stdout.encoding or "ascii")
+    except UnicodeEncodeError:
+        return
+    term = os.environ.get("TERM", "")
+    if "NO_COLOR" not in os.environ and "256color" in term:
+        print("\033[38;5;141m" + _WORDMARK + "\033[0m\n")
+    else:
+        print(_WORDMARK + "\n")
+
+
 def main(argv=None):
-    args = parser().parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments in (["--help"], ["-h"]):
+        _show_wordmark()
+    args = parser().parse_args(arguments)
     try:
         if args.command == "open":
             from .core.store import data_home

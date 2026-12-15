@@ -1,0 +1,60 @@
+.task-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 14px;
+  margin-bottom: 19px;
+  font-variant-numeric: tabular-nums;
+}
+.task-chart {
+  padding: 17px 20px;
+  min-width: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.task-chart h3, .histogram-axis {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.task-chart h3 span, .histogram-axis { font-size: 11px; font-weight: 400; color: var(--muted); }
+.state-chart { display: flex; align-items: center; gap: 8%; min-height: 112px; margin-top: 9px; }
+.state-ring { display: grid; place-items: center; width: 34%; max-width: 110px; flex-shrink: 0; }
+.state-ring > * { grid-area: 1 / 1; }
+.state-ring svg { width: 100%; transform: rotate(-90deg); }
+.state-ring strong { font-size: clamp(17px, 2vw, 23px); letter-spacing: -.04em; }
+.state-legend { flex-grow: 1; min-width: 0; }
+.state-legend button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  font-size: 12px;
+  width: 100%;
+  padding: 4px 8px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.state-legend i { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0; }
+.state-legend span { overflow-wrap: anywhere; }
+.state-legend b { margin-left: auto; color: var(--text); }
+.state-legend button:hover { background: var(--raised); }
+.state-legend button[aria-pressed="true"] { color: var(--text); background: var(--accent-bg); box-shadow: inset 2px 0 var(--accent); }
+.task-histogram {
+  display: flex;
+  gap: 2%;
+  height: 95px;
+  margin: 11px 0 4px;
+  background: repeating-linear-gradient(to top,var(--border) 0 1px,transparent 1px 33%);
+}
+.task-histogram li { display: flex; flex: 1; min-width: 0; align-items: center; flex-direction: column; justify-content: end; }
+.task-histogram span { color: var(--muted); font-size: 10px; margin-bottom: 2px; }
+.task-histogram i { width: 96%; max-width: 27px; background: var(--accent); border-radius: 4px 4px 1px 1px; }
+.task-histogram li:last-child i { background: var(--chart-blue); }
+.task-histogram li:hover { background: var(--accent-bg); }
+@media (max-width: 440px) {
+  .task-chart { padding: 14px; }
+  .state-chart { gap: 5%; }
+  .state-legend button { min-height: 32px; }
+}

@@ -1,4 +1,4 @@
-# PraxisMesh
+# ![PraxisMesh](docs/images/wordmark.svg)
 
 **Agents act. Roles persist. Humans decide.**
 
@@ -20,6 +20,28 @@ An agent can finish a turn while a project still needs an owner. PraxisMesh sepa
 - **Start small.** Core uses Python and SQLite; the Web workbench, richer project intelligence, and integrations are additional layers.
 
 This is a **development release**. Runtime adapters and synthetic tests do not establish production compatibility, model quality, or multi-agent productivity gains. See [platform status](docs/PLATFORM.md) and the [benchmark guide](benchmarks/README.md) for scope and reproducibility.
+
+## Workbench preview
+
+Select a status in the chart to filter the task list. The adjacent chart counts new tasks on each of the last 14 local calendar days across the selected workspace.
+
+![Workspace task statuses, daily task creation and searchable task list](docs/images/console.png)
+
+*Preview with synthetic data. [View the light theme](docs/images/console-alternate.png) · [Mobile layout](docs/images/console-mobile.png)*
+
+<details>
+<summary>Terminal lettering</summary>
+
+Run `python3 -m praxismesh --help` in a wide UTF-8 terminal to see the wordmark. Redirected help stays plain.
+
+```text
+█▀▀▀▄ █▀▀▀▄ ▄▀▀▀▄ █   █ ▀▀█▀▀ ▄▀▀▀▀ █▄ ▄█ █▀▀▀▀ ▄▀▀▀▀ █   █
+█▄▄▄▀ █▄▄▄▀ █▄▄▄█  ▀▄▀    █   ▀▄▄▄  █ █ █ █▄▄▄  ▀▄▄▄  █▄▄▄█
+█     █ ▀▄  █   █ ▄▀ ▀▄   █       █ █   █ █         █ █   █
+▀     ▀   ▀ ▀   ▀ ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀ ▀▀▀▀▀ ▀▀▀▀  ▀   ▀
+```
+
+</details>
 
 ## Quick start
 

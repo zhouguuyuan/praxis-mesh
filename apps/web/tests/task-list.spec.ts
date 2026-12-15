@@ -77,3 +77,19 @@ test('workspace switch resets filters and narrow screens have no horizontal over
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test('workspace charts show every status and share the task filter', async ({page}) => {
+  await openTasks(page);
+  const charts = page.getByRole('region', {name:'Workspace task breakdown'});
+  await expect(charts.locator('.state-ring strong')).toHaveText('3');
+  await expect(charts.locator('.task-histogram li')).toHaveCount(14);
+  const unknown = charts.getByRole('button', {name:'Filter tasks by mystery_state (1)'});
+  await unknown.click();
+  await expect(page.getByLabel('Task status', {exact:true})).toHaveValue('mystery_state');
+  await expect(page.locator('.task-row strong')).toHaveText(['Gamma research goal']);
+  await unknown.click();
+  await expect(page.locator('.task-row')).toHaveCount(3);
+  await page.getByLabel('Select workspace').selectOption('ws-b');
+  await expect(charts.locator('.state-ring strong')).toHaveText('1');
+  await expect(unknown).toHaveCount(0);
+});

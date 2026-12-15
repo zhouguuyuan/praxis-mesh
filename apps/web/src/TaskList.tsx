@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Layers, ListTodo } from 'lucide-react';
 import type { Task } from './data';
 import { formatTime, statusLabel, statusTone } from './data';
+import { TaskCharts } from './TaskCharts';
 import './TaskList.css';
 
 type TaskListProps = {
@@ -53,6 +54,7 @@ export function TaskList({tasks, selected, onSelect, loading, error, onRetry}: T
     {loading && <p className="muted" role="status">Reading tasks…</p>}
     <Failure error={error}/>
     {!!error && <button className="secondary-button" disabled={loading} onClick={onRetry}>Retry reading tasks</button>}
+    {tasks.length > 0 && !error && <TaskCharts tasks={tasks} status={status} setStatus={setStatus}/>}
     {!!tasks.length && <div className="task-list-toolbar">
       <label className="task-filter task-filter-search"><span>Search tasks</span><input type="search" aria-label="Search tasks" value={query} onChange={event => setQuery(event.target.value)} placeholder="Goal, ID or acceptance criteria"/></label>
       <label className="task-filter"><span>Task status</span><select aria-label="Task status" value={status} onChange={event => setStatus(event.target.value)}><option value="">All</option>{statuses.map(value => <option value={value} key={value}>{statusLabel(value)}</option>)}</select></label>
