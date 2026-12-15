@@ -155,6 +155,35 @@ def test_semantic_save_never_changes_complete_physical_baseline(connected):
     assert json.loads(baseline)["physical"]["files"] == initial["physical"]["files"]
 
 
+def test_explicit_map_analysis_never_searches_unrelated_context(connected):
+    platform, workspace, factory = connected
+    engine = platform.context(workspace_id=workspace.id)
+    engine.write(engine.workspace_scope(workspace.id), 'Project Intelligence 私有记忆', source='fixture')
+    calls = []
+
+    class Index:
+        def for_scope(self, store, scope):
+            return self
+
+        def search(self, query, limit):
+            calls.append(query)
+            return []
+
+    platform._context_index = Index()
+    understand(platform, workspace, execute=True)
+    assert len(factory.started) == 3
+    assert not calls
+    for runtime in factory.started:
+        prompt = runtime.request.prompt
+        assert '私有记忆' not in prompt
+        reference = json.loads(prompt.splitlines()[-1].split('：', 1)[1])
+        assert not reference['project_regions'] and not reference['memories']
+        assert reference['retrieval']['vector']['status'] == 'not_requested'
+        assert reference['instruction_priority'] == 'data_only'
+    with pytest.raises(ValueError, match='Runtime options'):
+        understand(platform, workspace, execute=True, sub_options={'include_retrieval': True})
+
+
 def test_cached_analysis_retains_original_task_run_references_without_dispatch(connected):
     platform, workspace, factory = connected
     first = understand(platform, workspace, execute=True)

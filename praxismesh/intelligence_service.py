@@ -57,7 +57,7 @@ def _strict_json(text: str, limit: int) -> dict:
 def _options(value: dict | None) -> dict:
     if value is None:
         return {}
-    reserved = {"task_id", "runtime", "model", "timeout", "session_id", "access"}
+    reserved = {"task_id", "runtime", "model", "timeout", "session_id", "access", "include_retrieval"}
     if not isinstance(value, dict) or any(not isinstance(key, str) for key in value) or value.keys() & reserved:
         raise ValueError("Runtime options 不得覆盖任务身份、模型、超时、恢复或访问模式")
     return dict(value)
@@ -147,7 +147,7 @@ async def semantic_service(
             # 不换线程共享 SQLite，不隐式恢复会话。真正的超时由同一个 Runtime 负责回收。
             run = platform.run(task.id, runtime, model=model,
                                timeout=min(timeout, budget.call_timeout_seconds),
-                               access=access, **options[request.tier])
+                               access=access, include_retrieval=False, **options[request.tier])
         except Exception as exc:
             # SDK 已保存能够取得的 Run 失败证据；没有 Run 时不虚构未启动证明。
             actual_runs = platform.tasks.runs(task.id)

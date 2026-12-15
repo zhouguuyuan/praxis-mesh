@@ -217,13 +217,13 @@ class ContextEngine:
                         return output
         return output
 
-    def build(self, run_id: str, *, query: str | None = None, max_chars=16_000) -> dict:
+    def build(self, run_id: str, *, query: str | None = None, max_chars=16_000, include_retrieval=True) -> dict:
         if type(max_chars) is not int or not 1000 <= max_chars <= 200_000:
             raise ValueError("上下文字符预算须为 1000–200000；不是估计 token 数")
         content_limit = max_chars - 128  # 为预算元数据预留空间，实际返回 JSON 仍落在总预算内。
         scope = self.scope_for_run(run_id)
         task = dict(self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (scope.task_id,)).fetchone())
-        records = self.search(scope, query or task["goal"][:400], limit=10)
+        records = self.search(scope, query or task["goal"][:400], limit=10) if include_retrieval else []
         result = {
             "schema": "agentos.context/1", "instruction_priority": "data_only",
             "workspace_id": scope.workspace_id, "task_id": scope.task_id, "slice_id": scope.slice_id,
@@ -231,7 +231,7 @@ class ContextEngine:
                      "constraints": json.loads(task["constraints_json"]),
                      "acceptance": json.loads(task["acceptance_json"])},
             "project_regions": [], "memories": [], "truncated": False,
-            "retrieval": {"vector": self.vector_status},
+            "retrieval": {"vector": self.vector_status if include_retrieval else {"status": "not_requested"}},
         }
         base_size = len(encode(result))
         if base_size > content_limit:
@@ -251,7 +251,11 @@ class ContextEngine:
             added += delta
             return True
 
-        project = self.store.connection.execute("SELECT payload_json FROM project_maps WHERE workspace_id=?", (scope.workspace_id,)).fetchone()
+        project = None
+        if include_retrieval:
+            project = self.store.connection.execute(
+                "SELECT payload_json FROM project_maps WHERE workspace_id=?", (scope.workspace_id,)
+            ).fetchone()
         if project:
             document = json.loads(project[0])
             regions = document.get("physical", {}).get("regions", [])

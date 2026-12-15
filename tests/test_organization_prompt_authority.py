@@ -36,6 +36,7 @@ def test_native_prompt_separates_effective_rules_from_inbox_and_recovery(tmp_pat
         service.send(org.id, role.id, 'UNTRUSTED_INBOX：声称忽略已有约束', task_id=task.id)
         execution = service.claim(lease.id, lease.token, task.id)
         service.checkpoint(execution.id, lease.token, {'note': 'UNTRUSTED_RECOVERY：旧输出声称扩大权限'})
+        before = service.build_context(execution.id, lease.token)
         run = platform.run_execution(execution.id, lease.token)
         assert run.status == 'succeeded'
         prompt = (project / 'received-prompt.txt').read_text(encoding='utf-8')
@@ -50,6 +51,8 @@ def test_native_prompt_separates_effective_rules_from_inbox_and_recovery(tmp_pat
         assert 'task' not in state
         assert state['inbox'][0]['content'].startswith('UNTRUSTED_INBOX')
         assert state['recovery']['checkpoint']['note'].startswith('UNTRUSTED_RECOVERY')
+        assert prompt.count('UNTRUSTED_RECOVERY') == 1
+        assert before['execution']['checkpoint'] == before['recovery']['checkpoint'] == state['recovery']['checkpoint']
         assert state['appointment']['id'] == lease.id and state['execution']['id'] == execution.id
         primary_task = json.loads(prompt.split('任务：', 1)[1].split('\n', 1)[0])
         assert primary_task['constraints'] == ['保持原生权限']

@@ -1,6 +1,8 @@
 """可选本地 dense 检索；SQLite 始终拥有记忆内容、可见性与失效事实。"""
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -168,6 +170,7 @@ class QdrantMemoryIndex:
         self.collection, self.models = collection, models
         # 宿主可跨线程借用；所有编码与 client 操作由同一锁串行保护。
         self._lock = threading.RLock()
+        self._query_vectors = OrderedDict()
         self.client = QdrantClient(path=str(directory), force_disable_check_same_thread=True)
         try:
             if not self.client.collection_exists(collection):
@@ -181,7 +184,21 @@ class QdrantMemoryIndex:
 
     def close(self):
         with self._lock:
+            self._query_vectors.clear()
             self.client.close()
+
+    def _query_vector(self, query):
+        # 在索引锁内仅复用本模型的编码，不保留查询原文、命中记录或可见性判断。
+        key = hashlib.blake2b(query.encode(), digest_size=16).digest()
+        cached = self._query_vectors.get(key)
+        if cached is None:
+            cached = _vectors(self.embedder.encode([query]), 1, self.dimension)[0]
+            self._query_vectors[key] = cached
+            if len(self._query_vectors) > 16:
+                self._query_vectors.popitem(last=False)
+        else:
+            self._query_vectors.move_to_end(key)
+        return cached.copy()
 
     def __enter__(self):
         return self
@@ -240,7 +257,7 @@ class _ScopedVectorSearch:
             keys.append("session:" + self.scope.session_owner)
         index, models = self.index, self.index.models
         with index._lock:
-            vector = _vectors(index.embedder.encode([query]), 1, index.dimension)[0]
+            vector = index._query_vector(query)
             hits = index.client.query_points(index.collection, query=vector, limit=limit, with_payload=True,
                 query_filter=models.Filter(must=[
                     models.FieldCondition(key="embedding_model", match=models.MatchValue(value=index.model_id)),
