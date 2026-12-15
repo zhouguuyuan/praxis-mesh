@@ -23,9 +23,22 @@ class ContextScope:
     session_owner: str | None = None
 
 
+try:
+    from praxismesh_context_kernel import fuse as _fuse
+except ModuleNotFoundError as exc:
+    if exc.name != "praxismesh_context_kernel":
+        raise
+    _fuse = None
+
+
 def reciprocal_rank_fusion(channels: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
     if k < 1:
         raise ValueError("RRF k 必须为正")
+    if _fuse is not None and isinstance(k, int) and k < 2**52:
+        try:
+            return _fuse(channels, k)
+        except UnicodeEncodeError:
+            pass  # Python 字符串也允许孤立代理码点。
     scores: dict[str, float] = {}
     for channel in channels:
         seen = set()

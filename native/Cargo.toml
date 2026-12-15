@@ -1,0 +1,16 @@
+[package]
+name = "praxismesh-context-kernel"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "praxismesh_context_kernel"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.29.3", features = ["abi3-py311"] }
+
+[profile.release]
+strip = true

@@ -15,7 +15,7 @@ from .context import ContextEngine, ContextScope
 _NAMESPACE = uuid.UUID("8d0a5082-5f3b-4e8d-919a-2be5b44f150d")
 
 
-def _vectors(value, count, dimension):
+def _python_vectors(value, count, dimension):
     if not isinstance(value, list) or len(value) != count:
         raise ValueError("Embedding 返回条数与输入不一致")
     output = []
@@ -28,6 +28,14 @@ def _vectors(value, count, dimension):
             raise ValueError("零向量无法用于 cosine 检索")
         output.append([float(item) for item in row])
     return output
+
+
+try:
+    from praxismesh_context_kernel import vectors as _vectors
+except ModuleNotFoundError as exc:
+    if exc.name != "praxismesh_context_kernel":
+        raise
+    _vectors = _python_vectors
 
 
 class BGEM3Embedder:
