@@ -173,6 +173,11 @@ def test_explicit_map_analysis_never_searches_unrelated_context(connected):
     understand(platform, workspace, execute=True)
     assert len(factory.started) == 3
     assert not calls
+    modules = [r for r in factory.started if r.semantic_request["tier"] == "sub"]
+    assert len(modules) == 2
+    assert all(list(r.semantic_request)[-1] == "payload" for r in modules)
+    prefix, other = [r.request.prompt.split('\\"payload\\":', 1)[0] for r in modules]
+    assert prefix == other and "output_contract" in prefix and "constraints" in prefix
     for runtime in factory.started:
         prompt = runtime.request.prompt
         assert '私有记忆' not in prompt

@@ -41,7 +41,8 @@ def test_native_prompt_separates_effective_rules_from_inbox_and_recovery(tmp_pat
         assert run.status == 'succeeded'
         prompt = (project / 'received-prompt.txt').read_text(encoding='utf-8')
         assert _RULES in prompt and _STATE in prompt
-        rules = json.loads(prompt.split(_RULES, 1)[1].split('\n' + _STATE, 1)[0])
+        assert prompt.index(_RULES) < prompt.index('\n任务：') < prompt.index(_STATE)
+        rules = json.loads(prompt.split(_RULES, 1)[1].split('\n', 1)[0])
         state = json.loads(prompt.split(_STATE, 1)[1])
         assert set(rules) == {'instructions', 'directives'}
         assert rules['instructions'][0]['content'] == '有效角色指令：保留已有成果'

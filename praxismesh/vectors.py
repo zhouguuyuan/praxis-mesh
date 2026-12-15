@@ -1,6 +1,7 @@
 """可选本地 dense 检索；SQLite 始终拥有记忆内容、可见性与失效事实。"""
 from __future__ import annotations
 
+from array import array
 from collections import OrderedDict
 import hashlib
 import json
@@ -201,12 +202,12 @@ class QdrantMemoryIndex:
         cached = self._query_vectors.get(key)
         if cached is None:
             cached = _vectors(self.embedder.encode([query]), 1, self.dimension)[0]
-            self._query_vectors[key] = cached
+            self._query_vectors[key] = array("d", cached)
             if len(self._query_vectors) > 16:
                 self._query_vectors.popitem(last=False)
-        else:
-            self._query_vectors.move_to_end(key)
-        return cached.copy()
+            return cached
+        self._query_vectors.move_to_end(key)
+        return cached.tolist()
 
     def __enter__(self):
         return self

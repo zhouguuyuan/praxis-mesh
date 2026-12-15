@@ -175,3 +175,14 @@ def test_vector_failure_degrades_explicitly_without_leaking_error(scope):
     document = engine.build(run.id)
     assert document["retrieval"]["vector"]["status"] == "degraded"
     assert "private path/token" not in json.dumps(document)
+
+
+def test_packed_cache_is_lossless_and_independent(scope, monkeypatch):
+    index = scope[-1]
+    expected = [0.123456789012345, -0.0, 1e-300]
+    monkeypatch.setattr(index.embedder, 'encode', lambda texts: [expected])
+    with index._lock:
+        first = index._query_vector('precision')
+        first.clear()
+        assert index._query_vector('precision') == expected
+        assert next(iter(index._query_vectors.values())).itemsize == 8
