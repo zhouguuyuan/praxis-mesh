@@ -49,7 +49,7 @@ After stopping its foreground process, an owned instance can be reinstalled from
 A complete personal Claude Code integration command:
 
 ```bash
-python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
+python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
 `--client-home` is an **existing user HOME or project root**, not `~/.claude`/`~/.agents`; the producer adds client-standard directories. Supply both `--client` and `--client-home`, avoiding guessed configuration targets. Default scope is `--client-scope user`. For project integration use `--client-scope project` and the project root.
@@ -99,6 +99,25 @@ For manual restart without reinstall, reuse the existing token file:
 /path/to/instance/venv/bin/praxismesh --data-home /path/to/instance/data serve \
   --port 8877 --token-file /path/to/instance/api-token
 ```
+
+## Persistent, remote and multi-instance deployments
+
+The default foreground mode works without systemd (including containers and WSL). Use `python3 scripts/bootstrap.py --service --open-browser` for a persistent desktop workbench. For a headless host omit `--open-browser`. Full workbench only: `--service` installs a `praxismesh-<prefix-name>.service` user unit and returns. `--enable-linger` is explicit and never invokes sudo automatically. Existing unmanaged units are not overwritten; after checking ownership, `service install --adopt` backs up before adoption. Isolate instances with distinct prefix paths, basenames and ports, each with its own environment, credentials and data.
+
+```sh
+PM=/path/to/instance/venv/bin/praxismesh
+DATA=/path/to/instance/data
+"$PM" --data-home "$DATA" doctor
+"$PM" --data-home "$DATA" service status
+"$PM" --data-home "$DATA" service logs
+"$PM" --data-home "$DATA" open --print-url --local-port 18877
+```
+
+Run the returned SSH tunnel command locally and open the single-use link within 60 seconds. Its origin is the browser-side loopback port, not necessarily the remote port. Do not expose the management interface publicly. Settings → Deployment and system shows versions, installation, data directory, unit, linger and maintenance commands. Unavailable readings remain unknown.
+
+Before upgrading, finish active tasks, back up data and artifacts and retain the previous package. For bootstrap services, use `service uninstall` from that instance first; it removes the owned unit but retains data, tokens and adoption backups. Re-run bootstrap with the same prefix and port. For source, uv tool or wheel installs, use the original channel and restart only that unit. A matching version alone does not prove reloaded code. Roll back with the retained version, restoring database backups separately if needed. Remove client integration before deleting environments. Without a user bus, use foreground mode, not a root service.
+
+References: [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) and [user services and linger](https://wiki.archlinux.org/title/Systemd/User). No additional deployment framework is required.
 
 ## Failure and recovery
 

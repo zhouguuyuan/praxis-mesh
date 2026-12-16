@@ -270,6 +270,19 @@ def parser():
     workbench = commands.add_parser("open", help="Open an authenticated workbench using private local credentials without manually entering a Bearer token")
     workbench.add_argument("--url", help="Current local service URL; defaults to connection file in the same data-home")
     workbench.add_argument("--token-file", type=Path, help="Existing private Bearer file, read only by the local launcher and never passed to the page")
+    workbench.add_argument("--print-url", action="store_true", help="Print a single-use 60-second login URL and SSH tunnel command without opening a browser")
+    workbench.add_argument("--local-port", type=int, help="Local browser port for the SSH tunnel; defaults to the service port")
+    doctor = commands.add_parser("doctor", help="Check versions, listener, manager and health; exit 2 on error")
+    doctor.add_argument("--offline", action="store_true", help="Skip the authenticated local HTTP health check")
+    service = commands.add_parser("service", help="Manage only marked systemd --user units")
+    service.add_argument("action", choices=["install", "status", "logs", "uninstall"])
+    service.add_argument("--unit", help="Unit name, default praxismesh.service. Use distinct names per instance")
+    service.add_argument("--port", type=int, default=8766, help="Listen on 127.0.0.1 only")
+    service.add_argument("--gateway-url", help="Same as serve --gateway-url")
+    service.add_argument("--token-file", type=Path, help="Same as serve --token-file")
+    service.add_argument("--adopt", action="store_true", help="Back up and adopt an existing non-owned unit")
+    service.add_argument("--enable-linger", action="store_true", help="Explicitly use loginctl enable-linger to run after logout")
+    service.add_argument("--lines", type=int, default=200, help="Number of log lines")
     serve = commands.add_parser("serve")
     serve.add_argument("--port", type=int, default=8766)
     serve.add_argument("--token-file", type=Path, help="Read or create the current user 0600 Bearer file without logging its token")
@@ -622,8 +635,32 @@ def main(argv=None):
         if args.command == "open":
             from .core.store import data_home
             from .workbench_open import open_workbench
-            output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file))
+            output(open_workbench(data_home(args.data_home), url=args.url, token_file=args.token_file,
+                                  print_url=args.print_url, local_port=args.local_port))
             return 0
+        if args.command == "doctor":
+            from .core.store import data_home
+            from .deployment import report
+            result = report(data_home(args.data_home), probe=not args.offline)
+            output(result)
+            return 0 if result["ok"] else 2
+        if args.command == "service":
+            from .core.store import data_home
+            from . import deployment
+            home = data_home(args.data_home)
+            if args.action == "install":
+                result = deployment.install(home, port=args.port, unit=args.unit or deployment.DEFAULT_UNIT,
+                                            adopt=args.adopt, enable_linger=args.enable_linger,
+                                            gateway_url=args.gateway_url,
+                                            token_file=args.token_file.expanduser().absolute() if args.token_file else None)
+            elif args.action == "uninstall":
+                result = deployment.uninstall(home, unit=args.unit)
+            elif args.action == "logs":
+                return deployment.logs(home, unit=args.unit, lines=args.lines)
+            else:
+                result = deployment.report(home, probe=False)["service"]
+            output(result)
+            return 0 if result.get("status") != "error" else 2
         if args.command == "skills":
             from .client_capabilities import discover
             from .client_catalog import recommendations

@@ -216,6 +216,28 @@ def open_browser(prefix, url):
     return metadata
 
 
+def install_service(prefix, port, *, enable_linger=False, open_workbench=False):
+    """常驻服务由已安装平台的唯一 service producer 写入；bootstrap 不另写 unit."""
+    port = choose_port(port)
+    unit = f"praxismesh-{prefix.name}.service"
+    command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
+               "--data-home", str(prefix / "data"), "service", "install", "--unit", unit,
+               "--port", str(port), "--token-file", str(prefix / "api-token")]
+    if enable_linger:
+        command.append("--enable-linger")
+    result = subprocess.run(command, check=False, cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
+                            text=True, timeout=90)
+    try:
+        metadata = json.loads(result.stdout)
+    except ValueError as exc:
+        raise BootstrapError("Service installation failed; see stderr for details") from exc
+    if result.returncode or metadata.get("status") != "installed":
+        raise BootstrapError(f"Service not ready:{metadata.get('next') or metadata}")
+    if open_workbench:
+        metadata["browser"] = open_browser(prefix, metadata["url"])
+    return metadata
+
+
 def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user",
           open_workbench=False):
     port = choose_port(port)
@@ -260,6 +282,9 @@ def main(argv=None):
     parser.add_argument("--open-browser", action="store_true", help="Open the authenticated local workbench after service readiness, without manual Bearer entry")
     parser.add_argument("--client", choices=["claude-code", "codex"], help="Install selected-client skills/supported hooks too; omission leaves clients unchanged")
     parser.add_argument("--client-home", type=Path, help="Explicit user HOME/project root; producer adds .claude/.agents, and --client is required")
+    parser.add_argument("--service", action="store_true",
+                        help="Install praxismesh-<prefix>.service under systemd --user and return instead of running in the foreground")
+    parser.add_argument("--enable-linger", action="store_true", help="With --service, explicitly keep the service running after logout")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
     args = parser.parse_args(argv)
     previous = signal.signal(signal.SIGTERM, interrupted)
@@ -268,6 +293,10 @@ def main(argv=None):
             raise BootstrapError("Current bootstrap supports Linux/Python >=3.11; use README manual installation for other systems")
         if args.open_browser and (args.no_serve or args.api_only):
             raise BootstrapError("--open-browser requires a workbench service and cannot combine with --no-serve or --api-only")
+        if args.service and (args.no_serve or args.api_only):
+            raise BootstrapError("--service requires a full workbench; cannot combine with --no-serve or --api-only")
+        if args.enable_linger and not args.service:
+            raise BootstrapError("--enable-linger requires --service")
         if not 0 <= args.port <= 65535:
             raise BootstrapError("Port must be within 0–65535")
         if bool(args.client) != bool(args.client_home) or (not args.client and args.client_scope != "user"):
@@ -282,12 +311,25 @@ def main(argv=None):
         if not args.no_serve:
             choose_port(args.port)
         with claim_prefix(prefix):
+            if (prefix / 'data' / 'service.json').exists():
+                raise BootstrapError('This prefix has a registered service. Run praxismesh service uninstall in its venv to stop the owned unit and retain data before reinstalling. A running service venv cannot be overwritten')
             installed = install(prefix, wheel=wheel, api_only=args.api_only)
             if args.no_serve:
                 if args.client:
                     installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
                                                          scope=args.client_scope)
                 emit(status="installed", prefix=str(prefix), data_home=str(prefix / "data"), **installed)
+                return 0
+            if args.service:
+                service = install_service(prefix, args.port, enable_linger=args.enable_linger,
+                                          open_workbench=args.open_browser)
+                if args.client:
+                    installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
+                                                         scope=args.client_scope)
+                emit(status="ready", mode="service", url=service["url"], prefix=str(prefix),
+                     data_home=str(prefix / "data"), token_file=str(prefix / "api-token"),
+                     service={k: service.get(k) for k in ("unit", "unit_file", "adopted_backup", "linger")},
+                     **{**installed, **({"browser": service["browser"]} if "browser" in service else {})})
                 return 0
             return serve(prefix, args.port, api_only=args.api_only, installed=installed, client=args.client,
                          client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser)

@@ -80,6 +80,7 @@ test('navigation keeps URL selection across workspaces, tasks, history and reloa
   state.workspaceOrder = [workspaceA,workspaceB];
   await page.reload();
   await expectQuery(page,{page:'settings',workspace:'ws-b',task:'task-b'});
+  await expect(page.getByRole('alert')).toContainText('Incompatible deployment status response');
   await page.getByRole('button',{name:'Tasks',exact:true}).click();
   await expect(page.locator('.run-panel')).toContainText('task-b goal');
   expect(page.url()).not.toContain('task-b goal');

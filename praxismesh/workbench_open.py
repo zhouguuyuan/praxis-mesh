@@ -75,7 +75,7 @@ class _NoRedirect(HTTPRedirectHandler):
         raise ValueError("Local authentication rejects redirects and never forwards Bearer")
 
 
-def open_workbench(home, *, url=None, token_file=None, browser=None):
+def open_workbench(home, *, url=None, token_file=None, browser=None, print_url=False, local_port=None):
     home = Path(home)
     if url is None or token_file is None:
         try:
@@ -89,8 +89,15 @@ def open_workbench(home, *, url=None, token_file=None, browser=None):
         token = read_token(Path(token_file).expanduser())
     except FileNotFoundError as exc:
         raise ValueError("Current instance authentication file not found; start the same data-home service or specify --token-file") from exc
-    request = Request(url + "/api/auth/launch", data=b"{}",
-                      headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+    browser_url = url
+    if local_port is not None:
+        if not print_url or not 1 <= local_port <= 65535:
+            raise ValueError("--local-port requires --print-url and must be in 1–65535")
+        # 票据绑定浏览器看到的 Origin；隧道本地端口不同于服务端口时按本地端口签发.
+        browser_url = f"http://127.0.0.1:{local_port}"
+        headers["Host"] = f"127.0.0.1:{local_port}"
+    request = Request(url + "/api/auth/launch", data=b"{}", headers=headers)
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(request, timeout=5) as response:
@@ -102,6 +109,15 @@ def open_workbench(home, *, url=None, token_file=None, browser=None):
     path = document.get("path") if isinstance(document, dict) else None
     if not isinstance(path, str) or not re.fullmatch(r"/#praxismesh-login=[A-Za-z0-9_-]{32,128}", path):
         raise ValueError("Service returned no valid one-time local login link")
+    if print_url:
+        from .deployment import ssh_target
+        # 用户显式要求：一次性、60 秒、绑定 Origin 的票据，不含长期 Bearer.
+        server_port = urlsplit(url).port
+        tunnel_port = urlsplit(browser_url).port
+        return {"opened": False, "login_url": browser_url + path, "expires_in": document.get("expires_in"),
+                "authentication": "one_time_browser_handoff", "model_calls": 0,
+                "tunnel": f"ssh -N -L {tunnel_port}:127.0.0.1:{server_port} {ssh_target()}",
+                "next": "Establish the tunnel locally, then open login_url in the local browser. The link works once"}
     if not (browser or webbrowser.open)(url + path, new=2):
         raise ValueError("Cannot open local browser; run praxismesh open in a desktop terminal. Login tickets will not be printed")
     return {"opened": True, "url": url, "authentication": "one_time_browser_handoff", "model_calls": 0}
