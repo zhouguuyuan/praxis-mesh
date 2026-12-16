@@ -232,7 +232,7 @@ def install_service(prefix, port, *, enable_linger=False, open_workbench=False):
     except ValueError as exc:
         raise BootstrapError("Service installation failed; see stderr for details") from exc
     if result.returncode or metadata.get("status") != "installed":
-        raise BootstrapError(f"Service not ready:{metadata.get('next') or metadata}")
+        raise BootstrapError(f"Service not ready: {metadata.get('next') or metadata}")
     if open_workbench:
         metadata["browser"] = open_browser(prefix, metadata["url"])
     return metadata

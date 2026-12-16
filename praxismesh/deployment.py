@@ -143,7 +143,7 @@ def _health(url, token_file):
     try:
         token = read_token(Path(token_file))
     except (OSError, ValueError) as exc:
-        return {"status": "unknown", "error": f"Cannot read private authentication file:{type(exc).__name__}"}
+        return {"status": "unknown", "error": f"Cannot read private authentication file: {type(exc).__name__}"}
     request = Request(url + "/api/health", headers={"Authorization": "Bearer " + token})
     try:
         from .workbench_open import _NoRedirect
@@ -171,7 +171,7 @@ def install(home, *, port=DEFAULT_PORT, unit=DEFAULT_UNIT, adopt=False, enable_l
     if not 1 <= port <= 65535:
         raise ServiceError("Port must be in 1–65535")
     if not manager_available():
-        raise ServiceError("No systemd --user manager (container/WSL/CI). Use foreground praxismesh serve"
+        raise ServiceError("No systemd --user manager (container/WSL/CI). Use foreground praxismesh serve "
                            "under a supervisor; see docs/AGENT_DEPLOYMENT.md")
     path = unit_directory() / unit
     for other in unit_directory().glob('*.service'):
@@ -191,7 +191,7 @@ def install(home, *, port=DEFAULT_PORT, unit=DEFAULT_UNIT, adopt=False, enable_l
         backup = path.with_name(f"{unit}.bak-{time.strftime('%Y%m%d%H%M%S')}")
         shutil.copy2(path, backup)
     if state["active"] not in {"active", "activating", "reloading"} and not _port_free(port):
-        raise ServiceError(f"Port {port}is occupied by another process; choose another --port without stopping it")
+        raise ServiceError(f"Port {port} is occupied by another process; choose another --port without stopping it")
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{unit}.tmp")
@@ -203,7 +203,7 @@ def install(home, *, port=DEFAULT_PORT, unit=DEFAULT_UNIT, adopt=False, enable_l
     for step in (("daemon-reload",), ("enable", unit), ("restart", unit)):
         result = _systemctl(*step)
         if result.returncode:
-            raise ServiceError(f"systemctl --user {' '.join(step)} failed (exit={result.returncode}): {result.stderr.strip()};"
+            raise ServiceError(f"systemctl --user {' '.join(step)} failed (exit={result.returncode}): {result.stderr.strip()}; "
                                f"see praxismesh service logs --unit {unit}")
     linger = {"requested": enable_linger}
     if enable_linger:
@@ -338,12 +338,12 @@ def report(home, *, probe=True, running_version=None):
     problems = []
     if health["status"] != "ready":
         problems.append({"code": "service_unreachable", "severity": "error",
-                         "message": f"{url} failed authenticated health check:{health.get('error') or health['status']}",
+                         "message": f"{url} failed authenticated health check: {health.get('error') or health['status']}",
                          "fix": "Start with praxismesh service install (systemd) or praxismesh serve (foreground)"})
     if running and installed and running != installed:
         problems.append({"code": "version_mismatch", "severity": "warning",
                          "message": f"Running {running}, installed {installed}",
-                         "fix": f"Restart to load the new version:systemctl --user restart {unit}"})
+                         "fix": f"Restart to load the new version: systemctl --user restart {unit}"})
     if service["managed"] is False:
         problems.append({"code": "unit_not_managed", "severity": "warning",
                          "message": f"{unit} exists but is not managed by this instance",
