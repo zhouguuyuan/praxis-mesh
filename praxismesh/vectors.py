@@ -5,38 +5,16 @@ from array import array
 from collections import OrderedDict
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import threading
 import uuid
 
+from _praxismesh_context_kernel import vectors as _vectors
+
 from .context import ContextEngine, ContextScope
 
 _NAMESPACE = uuid.UUID("8d0a5082-5f3b-4e8d-919a-2be5b44f150d")
-
-
-def _python_vectors(value, count, dimension):
-    if not isinstance(value, list) or len(value) != count:
-        raise ValueError("Embedding result count differs from input")
-    output = []
-    for row in value:
-        if not isinstance(row, list) or len(row) != dimension:
-            raise ValueError("Embedding dimensions mismatched")
-        if any(isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item) for item in row):
-            raise ValueError("Embedding values must be finite numbers")
-        if not any(row):
-            raise ValueError("Zero vectors cannot support cosine retrieval")
-        output.append([float(item) for item in row])
-    return output
-
-
-try:
-    from praxismesh_context_kernel import vectors as _vectors
-except ModuleNotFoundError as exc:
-    if exc.name != "praxismesh_context_kernel":
-        raise
-    _vectors = _python_vectors
 
 
 class BGEM3Embedder:

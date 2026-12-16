@@ -94,6 +94,10 @@ def source_candidate(destination, *, api_only):
     destination.mkdir()
     for name in ("pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(SOURCE / name, destination / name)
+    for name in ("setup.cfg", "RUST-LICENSES.txt", "native/Cargo.toml", "native/Cargo.lock", "native/src/lib.rs"):
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SOURCE / name, target)
     shutil.copytree(SOURCE / "praxismesh", destination / "praxismesh",
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "_web"))
     if api_only:
@@ -120,6 +124,7 @@ def inspect_install(python):
 import json
 from importlib.resources import files
 from praxismesh import __version__
+from _praxismesh_context_kernel import fuse, vectors
 import fastapi, uvicorn
 root = files('praxismesh').joinpath('_web')
 print(json.dumps({'version': __version__, 'workbench_bundled':
@@ -129,6 +134,8 @@ print(json.dumps({'version': __version__, 'workbench_bundled':
 
 
 def install(prefix, *, wheel=None, api_only=False):
+    if not wheel and (not shutil.which("cargo") or not shutil.which("rustc")):
+        raise BootstrapError("Source builds require Rust and Cargo on PATH. Install stable Rust or use --wheel with a compatible build.")
     environment = prefix / "venv"
     python = environment / "bin" / "python"
     if environment.exists():

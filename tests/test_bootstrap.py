@@ -54,6 +54,9 @@ def test_api_source_copy_does_not_import_workbench_or_user_state(tmp_path, monke
     source.mkdir()
     for name in ("pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         (source / name).write_text("input")
+    (source / "native/src").mkdir(parents=True)
+    for name in ("setup.cfg", "RUST-LICENSES.txt", "native/Cargo.toml", "native/Cargo.lock", "native/src/lib.rs", "native/.env"):
+        (source / name).write_text("input")
     package = source / "praxismesh"
     package.mkdir()
     (package / "__init__.py").write_text("# core")
@@ -67,6 +70,9 @@ def test_api_source_copy_does_not_import_workbench_or_user_state(tmp_path, monke
     assert not (candidate / "praxismesh" / "_web").exists()
     assert not (candidate / ".praxismesh.toml").exists()
     assert not (candidate / ".env").exists()
+    assert not (candidate / "native/.env").exists()
+    for name in ("setup.cfg", "RUST-LICENSES.txt", "native/Cargo.toml", "native/Cargo.lock", "native/src/lib.rs"):
+        assert (candidate / name).read_text() == "input"
     assert not (candidate / "credentials.json").exists()
 
 

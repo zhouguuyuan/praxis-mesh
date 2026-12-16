@@ -21,7 +21,7 @@ Use `python -m praxismesh` or the installed `praxismesh` command. [Orchestra](ht
 
 ## One-command source deployment
 
-Complete source deployment requires Linux, Python 3.11+ with `venv`, Node.js 22.12+ and npm:
+Complete source deployment requires Linux, Python 3.11+ with `venv`, Rust and Cargo, Node.js 22.12+ and npm:
 
 ```bash
 git clone https://github.com/zhouguuyuan/praxis-mesh.git
@@ -38,7 +38,7 @@ A trusted local UI-inclusive wheel can be selected with `--wheel` without requir
 
 ## Quick start
 
-Core requires Linux, Python 3.11+ and SQLite with FTS5, with no third-party runtime dependencies.
+Core requires Linux, Python 3.11+ and SQLite with FTS5, with the Rust extension bundled in the wheel. Building from source requires stable Rust and Cargo.
 
 ```bash
 # Global tool installation into an isolated environment
@@ -46,7 +46,7 @@ uv tool install .
 # Or install into your own virtual environment
 python -m pip install -e '.[dev,api,plugins]'
 
-# Without installation, use the package from the repository root
+# After installation, use the Python interpreter in the same environment
 python3 -m praxismesh --help
 # From another directory, specify the actual source checkout path
 python3 /path/to/PraxisMesh/scripts/praxismesh --help

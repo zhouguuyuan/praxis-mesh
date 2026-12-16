@@ -44,6 +44,8 @@ Run `python3 -m praxismesh --help` in a wide UTF-8 terminal to see the wordmark.
 
 ## Quick start
 
+**Rust is required for rank fusion and embedding validation.** A compatible wheel includes the [native extension](native/README.md). To build from source, put stable [Rust and Cargo](https://rustup.rs/) and a C linker on `PATH` before installing. There is no separate kernel install or Python fallback.
+
 ### Explore Core without a model
 
 Requires **Linux, Python 3.11+**, and SQLite with FTS5 support. Core has no third-party runtime dependencies.
@@ -51,11 +53,14 @@ Requires **Linux, Python 3.11+**, and SQLite with FTS5 support. Core has no thir
 ```bash
 git clone https://github.com/zhouguuyuan/praxis-mesh.git
 cd praxis-mesh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -e .
 python3 -m praxismesh --help
 python3 -m praxismesh workspace list
 ```
 
-The first command shows the CLI; the second lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](docs/usage.zh-CN.md#quick-start).
+After installation, `--help` shows the CLI and `workspace list` lists workspaces in your selected local data directory. No model account is required for these commands. To attach a project, use `workspace attach /path/to/project --kind persistent`. See the [CLI walkthrough](docs/usage.zh-CN.md#quick-start).
 
 ### Open the workbench
 

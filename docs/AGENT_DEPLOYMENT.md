@@ -4,7 +4,7 @@ An Agent can install independently, build the workbench and start locally with o
 
 ## Quick start
 
-Prerequisites: Linux, Python ≥3.11 with `venv`/`ensurepip`, plus Node ≥22.12/npm for full source deployment. First install needs Python/npm dependency sources; proxies follow the operator's environment.
+Prerequisites: Linux, Python ≥3.11 with `venv`/`ensurepip`, stable Rust and Cargo for source builds (including API only), plus Node ≥22.12/npm for full source deployment. First install needs Python/npm dependency sources; proxies follow the operator's environment.
 
 Run from the source root:
 
@@ -40,7 +40,7 @@ python3 scripts/bootstrap.py --api-only
 python3 scripts/bootstrap.py --no-serve
 ```
 
-Full source deployment copies only Python packaging inputs/frontend sources into a temporary build directory. Existing `tools/prepare_web.py` produces the licensed workbench without changing checkout `node_modules`/`dist`/`_web` or copying `.git`, project configuration, environment files or deployment state. Wheels lacking UI do not count as full installs by default; explicitly select `--api-only`.
+Full source deployment copies only Python packaging inputs, Rust sources and frontend sources into a temporary build directory. Existing `tools/prepare_web.py` produces the licensed workbench without changing checkout `node_modules`/`dist`/`_web` or copying `.git`, project configuration, environment files or deployment state. Wheels lacking UI do not count as full installs by default; explicitly select `--api-only`.
 
 After stopping its foreground process, an owned instance can be reinstalled from selected source/wheel while retaining `data/` and private token. This is no database downgrade/business migration tool. Python dependencies resolve from project declarations; not all transitive dependencies are claimed fully locked.
 

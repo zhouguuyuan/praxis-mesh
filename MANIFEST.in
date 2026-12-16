@@ -27,3 +27,5 @@ include apps/web/*playwright*.ts
 recursive-include apps/web/src *.ts *.tsx *.css
 recursive-include apps/web/tests *.ts *.py
 recursive-include apps/web/licenses *.LICENSE *.md
+include native/Cargo.toml native/Cargo.lock native/README.md
+recursive-include native/src *.rs

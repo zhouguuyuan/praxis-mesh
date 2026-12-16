@@ -53,3 +53,6 @@ client_secret*.json
 *.bak
 *.swp
 .DS_Store
+
+/_praxismesh_context_kernel.*.so
+/_praxismesh_context_kernel.*.pyd

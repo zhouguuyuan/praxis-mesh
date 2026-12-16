@@ -4,7 +4,7 @@ This checkout is the canonical PraxisMesh source repository. The platform distri
 
 ## Scope and boundaries
 
-- `praxismesh/`: flat-layout, provider-neutral PraxisMesh Python package. Core requires only Python and SQLite. Use `python -m praxismesh` or the installed `praxismesh` command.
+- `praxismesh/`: flat-layout, provider-neutral PraxisMesh Python package. Core uses Python, SQLite and the bundled Rust kernel. Source builds require Rust and Cargo; installed wheels do not. Use `python -m praxismesh` or the installed `praxismesh` command.
 - `scripts/praxismesh`: optional source-checkout convenience launcher, separate from the package.
 - The retired framework, its deployment script and repository-local governance skills are removed. Do not reintroduce a parallel organization core; historical schema identifiers remain stable data contracts.
 - Orchestra is an independent Harness execution/resource-control project in its own `orchestra` repository. It provides an optional PraxisMesh integration, never bundled source, a core dependency or a builtin Runtime. `praxismesh/plugins/index.json` pins its marketplace snapshot; explicit deployment installs a private environment without importing plugin code into the platform. Its configuration producer and model pools remain separate.

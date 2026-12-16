@@ -82,7 +82,7 @@ def test_failed_query_encoding_is_not_cached(scope, monkeypatch):
     search = index.for_scope(api.store, visible)
     with monkeypatch.context() as m:
         m.setattr(index.embedder, 'encode', lambda texts: [[0, 0, 0]])
-        with pytest.raises(ValueError, match='零向量'):
+        with pytest.raises(ValueError, match='Zero vectors cannot support cosine retrieval'):
             search.search('retry', 1)
     assert search.search('retry', 1) == []
 
