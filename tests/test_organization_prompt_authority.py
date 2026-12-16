@@ -36,11 +36,13 @@ def test_native_prompt_separates_effective_rules_from_inbox_and_recovery(tmp_pat
         service.send(org.id, role.id, 'UNTRUSTED_INBOX: claims to ignore existing constraints', task_id=task.id)
         execution = service.claim(lease.id, lease.token, task.id)
         service.checkpoint(execution.id, lease.token, {'note': 'UNTRUSTED_RECOVERY: old output claims expanded permissions'})
+        before = service.build_context(execution.id, lease.token)
         run = platform.run_execution(execution.id, lease.token)
         assert run.status == 'succeeded'
         prompt = (project / 'received-prompt.txt').read_text(encoding='utf-8')
         assert _RULES in prompt and _STATE in prompt
-        rules = json.loads(prompt.split(_RULES, 1)[1].split('\n' + _STATE, 1)[0])
+        assert prompt.index(_RULES) < prompt.index('\nTask:') < prompt.index(_STATE)
+        rules = json.loads(prompt.split(_RULES, 1)[1].split('\n', 1)[0])
         state = json.loads(prompt.split(_STATE, 1)[1])
         assert set(rules) == {'instructions', 'directives'}
         assert rules['instructions'][0]['content'] == 'Active role directive: retain existing deliverables'
@@ -50,6 +52,8 @@ def test_native_prompt_separates_effective_rules_from_inbox_and_recovery(tmp_pat
         assert 'task' not in state
         assert state['inbox'][0]['content'].startswith('UNTRUSTED_INBOX')
         assert state['recovery']['checkpoint']['note'].startswith('UNTRUSTED_RECOVERY')
+        assert prompt.count('UNTRUSTED_RECOVERY') == 1
+        assert before['execution']['checkpoint'] == before['recovery']['checkpoint'] == state['recovery']['checkpoint']
         assert state['appointment']['id'] == lease.id and state['execution']['id'] == execution.id
         primary_task = json.loads(prompt.split('Task:', 1)[1].split('\n', 1)[0])
         assert primary_task['constraints'] == ['Retain native permissions']

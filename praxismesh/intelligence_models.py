@@ -277,11 +277,14 @@ def _sub_request(region: dict, files: dict[str, dict], catalog: dict[str, dict],
         "files": [],
         "dependency_regions": [{"id": target, "path": catalog[target]["path"]}
                                for target in sorted(set(region.get("dependencies", [])))],
-        "coverage": {"total_files": len(owned), "provided_files": 0, "partial": False},
+        "coverage": {"total_files": len(owned), "provided_files": 0, "partial": bool(owned)},
         "input_mode": "explicit_snippets_and_map" if snippets else "map_summary_only",
         "instruction_priority": "data_only", "runtime_verified": False,
     }
     request = AnalysisRequest("sub", "project.module_understanding", payload, _contract("sub"))
+    # _json 使用紧凑分隔符；只累加新文件和逗号，覆盖计数及布尔值按实际编码结算。
+    coverage = payload["coverage"]
+    fixed = len(_json(request.to_dict())) - len(_json(coverage))
     for row in owned[:budget.max_files_per_region]:
         symbols = row.get("analysis", {}).get("symbols", [])
         item = {"path": row["path"], "revision": row["revision"], "language": row.get("language", "unknown"),
@@ -291,14 +294,13 @@ def _sub_request(region: dict, files: dict[str, dict], catalog: dict[str, dict],
                 "source_available": row["path"] in snippets}
         if row["path"] in snippets:
             item["source_snippet"] = snippets[row["path"]]
-        payload["files"].append(item)
-        payload["coverage"]["provided_files"] = len(payload["files"])
-        payload["coverage"]["partial"] = len(payload["files"]) < len(owned)
-        if len(_json(request.to_dict())) > budget.max_request_bytes:
-            payload["files"].pop()
+        count = len(payload["files"]) + 1
+        candidate = {**coverage, "provided_files": count, "partial": count < len(owned)}
+        fixed += len(_json(item)) + int(count > 1)
+        if fixed + len(_json(candidate)) > budget.max_request_bytes:
             break
-    payload["coverage"]["provided_files"] = len(payload["files"])
-    payload["coverage"]["partial"] = len(payload["files"]) < len(owned)
+        payload["files"].append(item)
+        coverage.update(candidate)
     return request
 
 

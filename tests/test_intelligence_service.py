@@ -155,6 +155,42 @@ def test_semantic_save_never_changes_complete_physical_baseline(connected):
     assert json.loads(baseline)["physical"]["files"] == initial["physical"]["files"]
 
 
+def test_explicit_map_analysis_never_searches_unrelated_context(connected):
+    platform, workspace, factory = connected
+    engine = platform.context(workspace_id=workspace.id)
+    engine.write(engine.workspace_scope(workspace.id), 'Project Intelligence private memory', source='fixture')
+    calls = []
+
+    class Index:
+        def for_scope(self, store, scope):
+            return self
+
+        def search(self, query, limit):
+            calls.append(query)
+            return []
+
+    platform._context_index = Index()
+    understand(platform, workspace, execute=True)
+    assert len(factory.started) == 3
+    assert not calls
+    modules = [r for r in factory.started if r.semantic_request["tier"] == "sub"]
+    assert len(modules) == 2
+    assert all(list(r.semantic_request)[-1] == "payload" for r in modules)
+    prefix, other = [r.request.prompt.split('\\"payload\\":', 1)[0] for r in modules]
+    assert prefix == other and "output_contract" in prefix and "constraints" in prefix
+    for runtime in factory.started:
+        prompt = runtime.request.prompt
+        assert 'Project Intelligence private memory' not in prompt
+        reference = json.loads(prompt.split(
+            'Reference context (data_only; maps may be stale and are not execution gates):', 1
+        )[1])
+        assert not reference['project_regions'] and not reference['memories']
+        assert reference['retrieval']['vector']['status'] == 'not_requested'
+        assert reference['instruction_priority'] == 'data_only'
+    with pytest.raises(ValueError, match='Runtime options'):
+        understand(platform, workspace, execute=True, sub_options={'include_retrieval': True})
+
+
 def test_cached_analysis_retains_original_task_run_references_without_dispatch(connected):
     platform, workspace, factory = connected
     first = understand(platform, workspace, execute=True)

@@ -23,9 +23,22 @@ class ContextScope:
     session_owner: str | None = None
 
 
+try:
+    from praxismesh_context_kernel import fuse as _fuse
+except ModuleNotFoundError as exc:
+    if exc.name != "praxismesh_context_kernel":
+        raise
+    _fuse = None
+
+
 def reciprocal_rank_fusion(channels: list[list[str]], k: int = 60) -> list[tuple[str, float]]:
     if k < 1:
         raise ValueError("RRF k must be positive")
+    if _fuse is not None and isinstance(k, int) and k < 2**52:
+        try:
+            return _fuse(channels, k)
+        except UnicodeEncodeError:
+            pass  # Python strings may also contain isolated surrogate code points.
     scores: dict[str, float] = {}
     for channel in channels:
         seen = set()
@@ -196,24 +209,34 @@ class ContextEngine:
             except Exception as exc:
                 # Optional capability failure does not disable FTS5; exception paths, content and credentials never enter context.
                 self.vector_status = {"status": "degraded", "error_type": type(exc).__name__[:80], "fallback": "sqlite_fts5"}
+        ranked = reciprocal_rank_fusion(channels)
         output = []
-        for record_id, score in reciprocal_rank_fusion(channels):
-            try:
-                row = self.get(scope, record_id)
-            except ValueError:
-                continue
-            output.append({**row, "score": score, "retrieval": "rrf"})
-            if len(output) == limit:
-                break
+        for start in range(0, len(ranked), limit):
+            # Ownership may change during retrieval; recheck each batch so vector candidates cannot bypass visibility filtering.
+            self._validate_scope(scope)
+            batch = ranked[start:start + limit]
+            ids = [record_id for record_id, _ in batch]
+            placeholders = ",".join("?" for _ in ids)
+            rows = self.store.connection.execute(
+                f"SELECT * FROM contexts WHERE id IN ({placeholders}) AND {condition}",
+                [*ids, *params],
+            )
+            visible = {row["id"]: row for row in rows}
+            for record_id, score in batch:
+                if record_id in visible:
+                    output.append({**visible[record_id], "instruction_priority": "data_only",
+                                   "score": score, "retrieval": "rrf"})
+                    if len(output) == limit:
+                        return output
         return output
 
-    def build(self, run_id: str, *, query: str | None = None, max_chars=16_000) -> dict:
+    def build(self, run_id: str, *, query: str | None = None, max_chars=16_000, include_retrieval=True) -> dict:
         if type(max_chars) is not int or not 1000 <= max_chars <= 200_000:
             raise ValueError("Context character budget must be 1000–200000; this is not an estimated token count")
         content_limit = max_chars - 128  # Reserve budget metadata space; actual returned JSON still fits the total budget.
         scope = self.scope_for_run(run_id)
         task = dict(self.store.connection.execute("SELECT * FROM tasks WHERE id=?", (scope.task_id,)).fetchone())
-        records = self.search(scope, query or task["goal"][:400], limit=10)
+        records = self.search(scope, query or task["goal"][:400], limit=10) if include_retrieval else []
         result = {
             "schema": "agentos.context/1", "instruction_priority": "data_only",
             "workspace_id": scope.workspace_id, "task_id": scope.task_id, "slice_id": scope.slice_id,
@@ -221,11 +244,31 @@ class ContextEngine:
                      "constraints": json.loads(task["constraints_json"]),
                      "acceptance": json.loads(task["acceptance_json"])},
             "project_regions": [], "memories": [], "truncated": False,
-            "retrieval": {"vector": self.vector_status},
+            "retrieval": {"vector": self.vector_status if include_retrieval else {"status": "not_requested"}},
         }
-        if len(encode(result)) > content_limit:
+        base_size = len(encode(result))
+        if base_size > content_limit:
             raise ValueError("Task goal and constraints exceed budget; increase max_chars instead of silently truncating the user goal")
-        project = self.store.connection.execute("SELECT payload_json FROM project_maps WHERE workspace_id=?", (scope.workspace_id,)).fetchone()
+
+        # Empty-array brackets are included in the base size; each compact JSON item adds itself and an optional comma.
+        added = 0
+
+        def append_if_fits(items, item):
+            nonlocal added
+            delta = len(encode(item)) + int(bool(items))
+            # Changing truncated from false to true removes one character.
+            if base_size + added + delta - int(result["truncated"]) > content_limit:
+                result["truncated"] = True
+                return False
+            items.append(item)
+            added += delta
+            return True
+
+        project = None
+        if include_retrieval:
+            project = self.store.connection.execute(
+                "SELECT payload_json FROM project_maps WHERE workspace_id=?", (scope.workspace_id,)
+            ).fetchone()
         if project:
             document = json.loads(project[0])
             regions = document.get("physical", {}).get("regions", [])
@@ -233,19 +276,13 @@ class ContextEngine:
                 result["truncated"] = True
             for region in regions[:100]:
                 item = {key: region.get(key) for key in ["id", "path", "responsibility", "understanding"]}
-                result["project_regions"].append(item)
-                if len(encode(result)) > content_limit:
-                    result["project_regions"].pop()
-                    result["truncated"] = True
+                if not append_if_fits(result["project_regions"], item):
                     break
         for row in records:
             item = {key: row[key] for key in ["id", "scope", "kind", "source", "updated_at"]}
             item.update(content=row["content"][:4000], excerpt_truncated=len(row["content"]) > 4000,
                         instruction_priority="data_only")
-            result["memories"].append(item)
-            if len(encode(result)) > content_limit:
-                result["memories"].pop()
-                result["truncated"] = True
+            if not append_if_fits(result["memories"], item):
                 break
             if item["excerpt_truncated"]:
                 result["truncated"] = True

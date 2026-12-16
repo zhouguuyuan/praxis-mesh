@@ -123,6 +123,47 @@ def test_vector_candidate_cannot_leak_other_scope_or_invalidated_records(memory)
     assert [row["id"] for row in hybrid.search(own, "unrelated")] == [visible["id"]]
 
 
+def test_batched_search_preserves_rank_and_refills_filtered_candidates(memory):
+    engine, store = memory
+    scope = engine.scope_for_run("run-task-a")
+    ids = [engine.write(scope, str(i), source="fixture")["id"] for i in range(12)]
+    private = engine.write(engine.scope_for_run("run-task-b"), "secret", source="fixture", target="task")
+    ranked = [private["id"], "missing", *reversed(ids)]
+
+    class Vector:
+        def search(self, query, limit):
+            return ranked[:limit]
+
+    statements = []
+    store.connection.set_trace_callback(statements.append)
+    results = ContextEngine(store, Vector()).search(scope, "unmatched", limit=10)
+    store.connection.set_trace_callback(None)
+    assert [r["id"] for r in results] == ranked[2:12]
+    assert all(r["instruction_priority"] == "data_only" for r in results)
+    assert [r["score"] for r in results] == [1 / (60 + i) for i in range(3, 13)]
+    assert sum("SELECT * FROM contexts" in sql for sql in statements) <= 2
+
+
+def test_exact_context_budget_with_escaped_text_and_regions(memory):
+    from praxismesh.core.store import encode
+
+    engine, store = memory
+    scope = engine.scope_for_run("run-task-a")
+    for i in range(3):
+        engine.write(scope, '路由 "转义"\n🚀' * 50 + str(i), source="fixture")
+    regions = [{"id": str(i), "path": "目录\\路径"} for i in range(5)]
+    with store.transaction() as db:
+        db.execute("INSERT INTO project_maps VALUES(?,?,1)", ("workspace-a", encode({"physical": {"regions": regions}})))
+    full = engine.build("run-task-a", query="路由")
+    boundary = full["budget"]["used_content_chars"] + 128
+    for delta, count in [(0, 3), (-1, 2)]:
+        result = engine.build("run-task-a", query="路由", max_chars=boundary + delta)
+        budget = result.pop("budget")
+        assert budget["used_content_chars"] == len(encode(result))
+        assert len(result["memories"]) == count
+        assert result["truncated"] == (delta < 0)
+
+
 def test_forged_task_slice_and_session_rejected(memory):
     engine, _ = memory
     with pytest.raises(ValueError, match="Task identity"):

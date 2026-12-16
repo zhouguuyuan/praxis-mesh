@@ -53,6 +53,40 @@ def test_real_local_retrieval_and_stale_invalidation(scope):
     assert engine.search(visible, "semanticquery") == []
 
 
+def test_query_vector_reused_but_hits_and_visibility_are_always_live(scope, monkeypatch):
+    api, workspace, engine, visible, index = scope
+    record = engine.write(visible, 'unrelated content', source='fixture')
+    index.index(api.store, visible, [record['id']])
+    calls = []
+    original = index.embedder.encode
+
+    def encode(texts):
+        calls.append(texts)
+        return original(texts)
+
+    monkeypatch.setattr(index.embedder, 'encode', encode)
+    for _ in range(3):
+        search = index.for_scope(api.store, visible)
+        assert search.search('semanticquery', 5) == [record['id']]
+    engine.invalidate(visible, record['id'])
+    assert search.search('semanticquery', 5) == []
+    assert calls == [['semanticquery']]
+    for n in range(16):
+        search.search(f'distinct{n}', 1)
+    search.search('semanticquery', 5)
+    assert len(calls) == 18
+
+
+def test_failed_query_encoding_is_not_cached(scope, monkeypatch):
+    api, _, _, visible, index = scope
+    search = index.for_scope(api.store, visible)
+    with monkeypatch.context() as m:
+        m.setattr(index.embedder, 'encode', lambda texts: [[0, 0, 0]])
+        with pytest.raises(ValueError, match='零向量'):
+            search.search('retry', 1)
+    assert search.search('retry', 1) == []
+
+
 def test_nearest_private_points_cannot_leak_or_starve_scope(scope):
     api, workspace, engine, visible, index = scope
     public = engine.write(visible, "other public", source="visible")
@@ -141,3 +175,14 @@ def test_vector_failure_degrades_explicitly_without_leaking_error(scope):
     document = engine.build(run.id)
     assert document["retrieval"]["vector"]["status"] == "degraded"
     assert "private path/token" not in json.dumps(document)
+
+
+def test_packed_cache_is_lossless_and_independent(scope, monkeypatch):
+    index = scope[-1]
+    expected = [0.123456789012345, -0.0, 1e-300]
+    monkeypatch.setattr(index.embedder, 'encode', lambda texts: [expected])
+    with index._lock:
+        first = index._query_vector('precision')
+        first.clear()
+        assert index._query_vector('precision') == expected
+        assert next(iter(index._query_vectors.values())).itemsize == 8
