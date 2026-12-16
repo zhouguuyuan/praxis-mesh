@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { initializeAuthentication } from './api';
 import './style.css';
-import './journal.css';
+import './workbench.css';
 
 const client = new QueryClient({defaultOptions:{queries:{staleTime:10_000,retry:false,refetchOnWindowFocus:false}}});
 

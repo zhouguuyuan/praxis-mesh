@@ -590,11 +590,9 @@ def dispatch(args, platform):
     raise ValueError("Unknown command")
 
 
-_WORDMARK = r"""        ◯                 ───────── ✳ ─────────
-    /\     /\
-   /  \ /\/  \       P r a x i s   M e s h
-  /    V      \__
-  ──── ≋≋≋ ──────          Workspace journal"""
+_WORDMARK = r"""  ◇───◇───◇    PraxisMesh
+  │ ╲ │ ╱ │    ──────────
+  ◇───◇───◇    agent workbench"""
 
 
 def _show_wordmark():
@@ -602,7 +600,7 @@ def _show_wordmark():
     import os
     import shutil
 
-    if not sys.stdout.isatty() or shutil.get_terminal_size().columns < 49:
+    if not sys.stdout.isatty() or shutil.get_terminal_size().columns < 40:
         return
     try:
         _WORDMARK.encode(sys.stdout.encoding or "ascii")

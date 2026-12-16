@@ -27,7 +27,7 @@ Select a status in the chart to filter the task list. Each dot marks the number 
 
 ![Workspace task statuses, daily task creation and searchable task list](docs/images/console.png)
 
-*Preview with synthetic data. [View the dark theme](docs/images/console-alternate.png) · [Mobile layout](docs/images/console-mobile.png)*
+*Preview with synthetic data. [View the light theme](docs/images/console-alternate.png) · [Mobile layout](docs/images/console-mobile.png)*
 
 <details>
 <summary>Terminal lettering</summary>
@@ -35,11 +35,9 @@ Select a status in the chart to filter the task list. Each dot marks the number 
 Run `python3 -m praxismesh --help` in a wide UTF-8 terminal to see the wordmark. Redirected help stays plain.
 
 ```text
-        ◯                 ───────── ✳ ─────────
-    /\     /\
-   /  \ /\/  \       P r a x i s   M e s h
-  /    V      \__
-  ──── ≋≋≋ ──────          Workspace journal
+  ◇───◇───◇    PraxisMesh
+  │ ╲ │ ╱ │    ──────────
+  ◇───◇───◇    agent workbench
 ```
 
 </details>
