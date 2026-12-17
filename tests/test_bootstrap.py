@@ -92,6 +92,76 @@ def test_default_bootstrap_deploys_skills_unless_disabled(tmp_path, monkeypatch,
     assert json.loads(capsys.readouterr().out)["status"] == "installed"
 
 
+def test_all_client_skills_and_opt_in_hook(tmp_path, monkeypatch):
+    from praxismesh.client_install import install_discovered_skills
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    data = tmp_path / "data"
+    runtimes = ["claude-code", "dsh", "codex"]
+    rows = install_discovered_skills(runtimes, data, hooks=True)
+    assert len(rows) == 4 and all(row["status"] == "installed" for row in rows)
+    assert [(r["client"], r["bundle"]) for r in rows if r["hook_registered"]] == [("claude-code", "platform")]
+    assert all(row["status"] == "unchanged" for row in install_discovered_skills(runtimes, data, hooks=True))
+    settings = json.loads((tmp_path / ".claude/settings.json").read_text())
+    assert len(settings["hooks"]["SessionStart"]) == 1
+    assert not (tmp_path / ".agents/settings.json").exists()
+
+
+def test_specified_client_gets_both_bundles_only(tmp_path, monkeypatch):
+    calls = []
+
+    def install(prefix, *, client, client_home, scope, bundle="platform"):
+        calls.append((client, client_home, scope, bundle))
+        return {"status": "installed", "bundle": bundle}
+
+    monkeypatch.setattr(bootstrap, "install_client", install)
+    monkeypatch.setattr(bootstrap, "install_skills", lambda *a, **kw: pytest.fail("不能额外写 HOME"))
+    meta = {}
+    bootstrap.connect_clients(tmp_path, meta, client="codex", client_home=tmp_path,
+                              client_scope="project", auto_skills=True, hooks=False)
+    assert calls == [("codex", tmp_path, "project", bundle) for bundle in ("platform", "skills")]
+    assert len(meta["client_skills"]) == 2
+
+
+def test_project_setup_is_scoped_repeatable_and_read_only_mcp(tmp_path, monkeypatch):
+    from praxismesh.project_onboarding import setup_project
+    from praxismesh.sdk import Platform
+
+    project = tmp_path / "selected project"
+    project.mkdir()
+    (project / "AGENTS.md").write_text("保留我的说明")
+    (project / "index.ts").write_text("export const answer = 42")
+    with Platform(tmp_path / "data") as api:
+        first = setup_project(api, project)
+        second = setup_project(api, project)
+        assert first["workspace_id"] == second["workspace_id"]
+        assert all(f["action"] == "unchanged" for f in second["files"])
+        assert first["map_status"] == "complete" and first["files_observed"] >= 3
+        assert (project / "AGENTS.md").read_text().count("保留我的说明") == 1
+        assert not api.tasks.list(first["workspace_id"])
+        child = project / "child"
+        child.mkdir()
+        with pytest.raises(ValueError, match="项目根"):
+            setup_project(api, child)
+        assert not (child / "AGENTS.md").exists()
+
+    def result(command, **options):
+        assert command[-1] == str(project)
+        return subprocess.CompletedProcess(command, 0, json.dumps(second))
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", result)
+    meta = {"cli": ["python", "-I", "-m", "praxismesh", "--data-home", str(tmp_path / "data")],
+            "installed_extras": ["mcp"]}
+    bootstrap.connect_project(tmp_path, meta, project)
+    server = meta["project"]["mcp_server"]
+    assert [server["command"], *server["args"]] == [*meta["cli"], "mcp", "--workspace-id", first["workspace_id"]]
+
+
+def test_project_cannot_include_instance(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "install", lambda *a, **kw: pytest.fail("不应安装"))
+    assert bootstrap.main(["--prefix", str(tmp_path / "instance"), "--project", str(tmp_path)]) == 2
+
+
 def test_child_exit_is_not_ready(tmp_path):
     child = subprocess.Popen([bootstrap.sys.executable, "-c", "raise SystemExit(7)"])
     child.wait(timeout=5)

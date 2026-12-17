@@ -374,7 +374,7 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
                 "conflicts": [str(exc)], "changes": [], "client_loaded": "unverified", "model_calls": 0}
 
 
-def install_discovered_skills(runtimes, data_home):
+def install_discovered_skills(runtimes, data_home, *, hooks=False):
     """每个客户端目录只部署一次；codex 是现有 .agents 目录的收据标识。"""
     reports = []
     for client, supported in (("claude-code", {"claude-code"}), ("codex", {"codex", "opencode", "dsh"})):
@@ -384,7 +384,8 @@ def install_discovered_skills(runtimes, data_home):
         for bundle in ("platform", "skills"):
             try:
                 result = manage("install", client=client, client_home=Path.home(), data_home=data_home,
-                                bundle=bundle, apply=True, skill_only=True)
+                                bundle=bundle, apply=True,
+                                skill_only=not (hooks and client == "claude-code" and bundle == "platform"))
             except (OSError, ValueError) as exc:
                 result = {"client": client, "status": "error", "conflicts": [str(exc)]}
             reports.append(dict(result, bundle=bundle, runtimes=detected))

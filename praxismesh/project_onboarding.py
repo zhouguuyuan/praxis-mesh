@@ -281,6 +281,15 @@ def _existing_task(platform, workspace_id: str):
     return next((task for task in tasks if TASK_MARKER in task.context), None)
 
 
+def setup_project(platform, root):
+    """仅接入明确指定的项目根，不运行模型或创建业务任务。"""
+    workspace = platform.workspaces.attach(root, "persistent", exact_root=True)
+    report = platform.onboard_workspace(workspace.id, apply=True)
+    document = platform.scan(workspace.id)
+    return {"workspace_id": workspace.id, "root": workspace.root, "files": report["files"],
+            "map_status": document["status"], "files_observed": len(document["physical"]["files"])}
+
+
 def onboard(platform, workspace_id: str, *, apply: bool = False, agent_task: bool = False,
             runtime: str | None = None, model: str | None = None, timeout: Any = 600) -> dict:
     """准备项目指南，并可显式创建/运行一次项目专属说明任务。"""

@@ -26,6 +26,18 @@ python3 scripts/bootstrap.py
 
 stdout 只承载 JSON 状态行；安装、构建和服务日志在 stderr。`ready` 表示此刻已经通过认证 HTTP、真实数据库和工作台首页检查，不是整个后续生命周期不会故障的保证；Agent 仍须保留前台进程并观察其最终退出码。
 
+## 同一命令接入工作项目
+
+完整安装除了工作台和 API，还安装并检查官方 [MCP](https://github.com/modelcontextprotocol/python-sdk) 和 [ACP](https://github.com/agentclientprotocol/python-sdk) SDK、插件管理所需的 packaging、JS/TS/TSX 解析器。复用项目已有 extras，不再要求用户另装协议桥接器。返回的 `installed_extras` 表示可导入的组件，不代表客户端已连接；`cli` 是绑定此实例的命令参数数组。新建 `--api-only` 实例不要求这些额外依赖。模型权重、向量后端和外部插件不是默认安装项。
+
+```bash
+python3 scripts/bootstrap.py --open-browser --project /absolute/path/to/project
+```
+
+`--project` 是对该项目写入的明确选择，不能指定 HOME、实例目录、仓库子目录或已登记的外部工作空间。安装器复用持久登记和[项目接入](PROJECT_ONBOARDING.md)，创建或保留 `docs/PRAXISMESH.md`、在 `AGENTS.md` 缺少引用时追加，然后进行本地扫描；不生成模型说明、不派工。省略时不猜测项目。重复执行复用 Workspace，已完成的项目写入不会因之后的服务启动失败而自动删除。
+
+检查 `project.files` 和 `project.map_status`（`partial` 不是完整地图）。支持 MCP 时，`project.mcp_server` 返回可直接交给 stdio 客户端的 `command` 和 `args`，固定到此实例和工作空间，不开放执行、不改写全局 MCP 配置。撤销项目说明时只移除本次新增的引用与未被修改的自有指南；停止服务不会删除项目或工作空间。
+
 ## 选择实例或安装包
 
 ```bash
@@ -52,6 +64,8 @@ python3 scripts/bootstrap.py --no-serve
 
 检查 JSON 的 `client_skills`：每个目录、每个 bundle 一条，`runtimes` 是命中的客户端。`installed` / `unchanged` 表示已落盘，重开客户端会话验证加载。`conflict` / `error` 保留冲突说明，不阻断服务；`ready` 不保证每份技能安装成功。使用 `--no-client-skills` 跳过写入，不卸载旧技能。卸载前按[客户端接入](CLIENT_INTEGRATION.md)核对所属实例。
 
+如果还需要 Claude Code 启动时自动登记工作区，可在同一命令加 `--with-client-hooks`。这会保留所有检测到的客户端技能并合并一条 SessionStart；未检测到 Claude Code 或 Hook 注册失败则明确报错。它与 `--client`、`--no-client-skills` 互斥。重开会话验证，卸载见[客户端接入](CLIENT_INTEGRATION.md#验证升级与卸载)。
+
 ## 个人部署：仅接入指定客户端
 
 一个完整的 Claude Code 个人接入命令为：
@@ -62,7 +76,7 @@ python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 
 `--client-home` 是**已存在的用户 HOME 或项目根**，不是 `~/.claude`／`~/.agents`；安装 producer 会按客户端自动追加标准目录。必须同时指定 `--client` 与 `--client-home`，避免猜测当前机器的配置目标。默认 `--client-scope user`；项目本地接入另加 `--client-scope project` 并把项目根传给 `--client-home`。
 
-Claude Code 会获得同一实例绑定的 skill 与受限 SessionStart hook；Codex 可改用 `--client codex`，只部署它支持的标准 skill，不伪造 hooks。bootstrap 只调用已安装平台的唯一 `integration` producer，不另写 settings 合并器。所选客户端接入失败时不会输出 ready，也会停止本次启动的 API 子进程。
+两种目标都安装 platform 和 skills 两个 bundle。Claude Code 还会获得受限的 SessionStart hook；Codex 可改用 `--client codex`，不伪造 hooks。bootstrap 只调用已安装平台的唯一 `integration` producer，不另写 settings 合并器。所选客户端接入失败时不会输出 ready，也会停止本次启动的 API 子进程。
 
 返回的 `client` 对象保留 producer 的 `installed`／`unchanged` 和 `activation=next_session`：配置注册成功不代表当前会话已经重新加载，也不代表事件已触发。应重开对应客户端会话；hook 只负责真实工作区注册，不读取 transcript、不自动创建业务授权或宣布 Task Done。
 

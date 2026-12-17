@@ -38,11 +38,11 @@ git clone https://github.com/zhouguuyuan/praxis-mesh.git
 cd praxis-mesh
 # 平台和工作台；本机桌面自动登录，不改客户端配置
 python3 scripts/bootstrap.py --open-browser
-# 可选部署 Claude Code skill 和受支持 hooks；不安装网关
-python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
+# 或者：同时登记指定项目、写入说明并建图；已安装 Claude Code 时可选加 --with-client-hooks
+python3 scripts/bootstrap.py --open-browser --project /path/to/project
 ```
 
-它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认向检测到的客户端部署 `praxismesh` 和 `praxismesh-skills`，重开客户端会话后使用。加 `--no-client-skills` 可跳过；显式 `--client` 改为只安装指定目标的平台技能与受支持的 Hook。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。完整安装包含 MCP、ACP、插件管理依赖和 JS/TS 解析器。传入 `--project` 时会写入项目指南及 AGENTS.md 引用，输出只读 MCP 启动参数，不自动改写 MCP 客户端。默认向检测到的客户端部署 `praxismesh` 和 `praxismesh-skills`，重开客户端会话后使用。加 `--no-client-skills` 可跳过；显式 `--client` 改为只安装指定目标的两份技能与受支持的 Hook。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
 
 Agent 的发现入口是 [AGENTS.md](AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](docs/AGENT_DEPLOYMENT.md)。
 
@@ -138,7 +138,7 @@ praxismesh run task_ID --runtime claude-code --environment worktree --worktree-p
 
 ## MCP
 
-安装可选 `.[mcp]` 后，使用 `praxismesh mcp --workspace-id wsp_ID` 启动官方 SDK 的 stdio 服务。默认只读、固定工作空间；`--task-id task_ID` 才能读取该任务运行，任务记忆不跨片查询。只有显式 `--enable-execution` 且已选定 Task，才开放执行与取消工具。协议请求取消不自动等于原生 Run 已取消，实际回收仍以 Run 事件为准。[MCP 使用文档](docs/MCP.md)
+完整部署已包含 MCP（单装 Core 时需补装 `.[mcp]`），使用 `praxismesh mcp --workspace-id wsp_ID` 启动官方 SDK 的 stdio 服务。默认只读、固定工作空间；`--task-id task_ID` 才能读取该任务运行，任务记忆不跨片查询。只有显式 `--enable-execution` 且已选定 Task，才开放执行与取消工具。协议请求取消不自动等于原生 Run 已取消，实际回收仍以 Run 事件为准。[MCP 使用文档](docs/MCP.md)
 
 ## 工作台
 

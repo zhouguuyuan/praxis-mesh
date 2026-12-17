@@ -124,9 +124,27 @@ import sys
 from praxismesh import __version__
 from praxismesh.runtime import discover_runtimes
 import fastapi, uvicorn
+from importlib.util import find_spec
+modules = {'mcp': ['mcp'], 'acp': ['acp'], 'plugins': ['packaging'],
+           'intelligence': ['tree_sitter', 'tree_sitter_javascript', 'tree_sitter_typescript']}
+extras = [key for key, names in modules.items() if all(find_spec(name) for name in names)]
+if 'mcp' in extras:
+    from mcp.server.fastmcp import FastMCP
+if 'acp' in extras:
+    from acp import spawn_agent_process
+if 'plugins' in extras:
+    from packaging.version import Version
+if 'intelligence' in extras:
+    from praxismesh.intelligence_parsers import SyntaxParsers
+    parsers = SyntaxParsers()
+    for path in ('test.js', 'test.ts', 'test.tsx'):
+        parsers.revision(path)
+    if any(item['status'] != 'available' for item in parsers.capabilities().values()):
+        raise RuntimeError('JS/TS 解析器加载失败：' + str(parsers.capabilities()))
 root = files('praxismesh').joinpath('_web')
 available = [row['runtime'] for row in discover_runtimes(Path(sys.argv[1])) if row['installed'] is True]
-print(json.dumps({'version': __version__, 'installed_runtimes': available, 'workbench_bundled':
+print(json.dumps({'version': __version__, 'installed_runtimes': available, 'installed_extras': extras,
+    'cli': [sys.executable, '-I', '-m', 'praxismesh', '--data-home', sys.argv[1]], 'workbench_bundled':
     root.joinpath('index.html').is_file() and root.joinpath('assets').is_dir()}))
 """, str(data_home)], check=True, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, timeout=30)
     return json.loads(result.stdout)
@@ -143,15 +161,20 @@ def install(prefix, *, wheel=None, api_only=False):
     run([str(python), "-I", "-m", "ensurepip", "--upgrade"], cwd=prefix)
     with tempfile.TemporaryDirectory(prefix="build-", dir=prefix) as scratch:
         candidate = wheel or source_candidate(Path(scratch) / "source", api_only=api_only)
+        extras = [] if api_only else ["mcp", "acp", "plugins", "intelligence"]
+        requirements = ",".join(["api", *extras])
         run([str(python), "-I", "-m", "pip", "install", "--disable-pip-version-check",
-             "--no-input", "--force-reinstall", f"{candidate}[api]"], cwd=scratch)
+             "--no-input", "--force-reinstall", f"{candidate}[{requirements}]"], cwd=scratch)
     result = inspect_install(python, prefix / "data")
+    missing = set(extras).difference(result["installed_extras"])
+    if missing:
+        raise BootstrapError(f"安装包缺少接入依赖：{sorted(missing)}；请使用匹配版本的安装包")
     if not api_only and not result["workbench_bundled"]:
         raise BootstrapError("安装包不含完整工作台；请选择包含工作台的 wheel，或显式 --api-only")
     return result
 
 
-def install_skills(prefix, installed):
+def install_skills(prefix, installed, *, hooks=False):
     runtimes = installed.get("installed_runtimes", [])
     if not runtimes:
         installed["client_skills"] = []
@@ -159,8 +182,8 @@ def install_skills(prefix, installed):
     result = subprocess.run([str(prefix / "venv/bin/python"), "-I", "-c", """
 import json, sys
 from praxismesh.client_install import install_discovered_skills
-print(json.dumps(install_discovered_skills(sys.argv[2:], sys.argv[1])))
-""", str(prefix / "data"), *runtimes], cwd=prefix, check=True, stdout=subprocess.PIPE,
+print(json.dumps(install_discovered_skills(sys.argv[3:], sys.argv[1], hooks=sys.argv[2] == "yes")))
+""", str(prefix / "data"), "yes" if hooks else "no", *runtimes], cwd=prefix, check=True, stdout=subprocess.PIPE,
                             stderr=sys.stderr, text=True, timeout=30)
     installed["client_skills"] = json.loads(result.stdout)
     for row in installed["client_skills"]:
@@ -168,11 +191,11 @@ print(json.dumps(install_discovered_skills(sys.argv[2:], sys.argv[1])))
             print(f"技能未部署：{row['client']}/{row['bundle']}：{row['conflicts']}", file=sys.stderr)
 
 
-def install_client(prefix, *, client, client_home, scope):
+def install_client(prefix, *, client, client_home, scope, bundle="platform"):
     """客户端安装由平台唯一 producer 合并；bootstrap 不另写 settings 或权限。"""
     command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
                "--data-home", str(prefix / "data"), "integration", "install", "--client", client,
-               "--client-home", str(client_home), "--scope", scope, "--apply"]
+               "--client-home", str(client_home), "--scope", scope, "--bundle", bundle, "--apply"]
     result = subprocess.run(command, check=False, cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
                             text=True, timeout=30)
     try:
@@ -183,6 +206,42 @@ def install_client(prefix, *, client, client_home, scope):
         raise BootstrapError(f"客户端接入失败：exit={result.returncode}，status={metadata.get('status')}；"
                              "请用 integration plan/status 检查冲突，不会覆盖其他接入")
     return metadata
+
+
+def connect_clients(prefix, installed, *, client, client_home, client_scope, auto_skills, hooks):
+    if client:
+        target = dict(client=client, client_home=client_home, scope=client_scope)
+        installed["client"] = install_client(prefix, **target)
+        installed["client_skills"] = [installed["client"], install_client(prefix, **target, bundle="skills")]
+    elif auto_skills:
+        if hooks:
+            if "claude-code" not in installed.get("installed_runtimes", []):
+                raise BootstrapError("未检测到支持 SessionStart 的 Claude Code；未修改客户端设置")
+            install_skills(prefix, installed, hooks=True)
+            entry = next((row for row in installed["client_skills"]
+                          if row["client"] == "claude-code" and row["bundle"] == "platform"), None)
+            if not entry or not entry.get("hook_registered"):
+                raise BootstrapError("SessionStart 注册未确认，请检查客户端接入冲突")
+            installed["client"] = entry
+        else:
+            install_skills(prefix, installed)
+
+
+def connect_project(prefix, installed, project):
+    result = subprocess.run([str(prefix / "venv/bin/python"), "-I", "-c", """
+import json, sys
+from praxismesh.sdk import Platform
+from praxismesh.project_onboarding import setup_project
+with Platform(sys.argv[1]) as api:
+    print(json.dumps(setup_project(api, sys.argv[2])))
+""", str(prefix / "data"), str(project)], cwd=prefix, stdout=subprocess.PIPE, stderr=sys.stderr,
+                            text=True, timeout=300, check=True)
+    report = json.loads(result.stdout)
+    if "mcp" in installed["installed_extras"]:
+        executable, *args = installed["cli"]
+        report["mcp_server"] = {"command": executable, "args": [
+            *args, "mcp", "--workspace-id", report["workspace_id"]]}
+    installed["project"] = report
 
 
 def choose_port(port):
@@ -238,7 +297,7 @@ def open_browser(prefix, url):
 
 
 def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user",
-          open_workbench=False, auto_skills=True):
+          open_workbench=False, auto_skills=True, hooks=False):
     port = choose_port(port)
     url = f"http://127.0.0.1:{port}"
     token_file = prefix / "api-token"
@@ -250,10 +309,8 @@ def serve(prefix, port, *, api_only, installed, client=None, client_home=None, c
         health = await_ready(child, url, token_file, require_web=not api_only)
         if health["version"] != installed["version"]:
             raise BootstrapError("服务版本与独立安装检查不一致；未记为部署成功")
-        if client:
-            installed["client"] = install_client(prefix, client=client, client_home=client_home, scope=client_scope)
-        elif auto_skills:
-            install_skills(prefix, installed)
+        connect_clients(prefix, installed, client=client, client_home=client_home,
+                        client_scope=client_scope, auto_skills=auto_skills, hooks=hooks)
         if open_workbench:
             installed["browser"] = open_browser(prefix, url)
         emit(status="ready", url=url, prefix=str(prefix), data_home=str(prefix / "data"),
@@ -281,9 +338,11 @@ def main(argv=None):
     parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
     parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
     parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
+    parser.add_argument("--project", type=Path, help="登记明确指定的持久项目根、写入使用指南和 AGENTS.md 引用并建立本地地图")
     target = parser.add_mutually_exclusive_group()
+    target.add_argument("--with-client-hooks", action="store_true", help="保留全部自动技能，并为检测到的 Claude Code 注册 SessionStart")
     target.add_argument("--no-client-skills", action="store_true", help="仅发现，不向当前用户的客户端目录写入技能")
-    target.add_argument("--client", choices=["claude-code", "codex"], help="替代自动技能部署，仅为指定目标安装平台技能和受支持的 Hook")
+    target.add_argument("--client", choices=["claude-code", "codex"], help="替代自动技能部署，仅为指定目标安装两份技能和受支持的 Hook")
     parser.add_argument("--client-home", type=Path, help="显式用户 HOME 或项目根；producer 自动加 .claude/.agents，--client 必填")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
     args = parser.parse_args(argv)
@@ -301,6 +360,10 @@ def main(argv=None):
         if client_home is not None and not client_home.is_dir():
             raise BootstrapError("--client-home 须为已存在的用户 HOME 或项目根；不会猜测或创建新的客户端用户")
         prefix = args.prefix.expanduser().absolute()
+        project = args.project.expanduser().resolve(strict=True) if args.project else None
+        if project is not None and (not project.is_dir() or project in (Path.home(), Path(project.anchor))
+                                    or project.is_relative_to(prefix.resolve()) or prefix.resolve().is_relative_to(project)):
+            raise BootstrapError("--project 须为独立项目目录，不能是 HOME、文件系统根或与实例重叠")
         wheel = args.wheel.expanduser().absolute() if args.wheel else None
         if wheel and (not wheel.is_file() or wheel.suffix != ".whl"):
             raise BootstrapError("--wheel 须为显式选择的现存可信 .whl 文件")
@@ -308,17 +371,16 @@ def main(argv=None):
             choose_port(args.port)
         with claim_prefix(prefix):
             installed = install(prefix, wheel=wheel, api_only=args.api_only)
+            if project is not None:
+                connect_project(prefix, installed, project)
+            clients = dict(client=args.client, client_home=client_home, client_scope=args.client_scope,
+                           auto_skills=not args.no_client_skills, hooks=args.with_client_hooks)
             if args.no_serve:
-                if args.client:
-                    installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
-                                                         scope=args.client_scope)
-                elif not args.no_client_skills:
-                    install_skills(prefix, installed)
+                connect_clients(prefix, installed, **clients)
                 emit(status="installed", prefix=str(prefix), data_home=str(prefix / "data"), **installed)
                 return 0
-            return serve(prefix, args.port, api_only=args.api_only, installed=installed, client=args.client,
-                         client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser,
-                         auto_skills=not args.no_client_skills)
+            return serve(prefix, args.port, api_only=args.api_only, installed=installed,
+                         open_workbench=args.open_browser, **clients)
     except KeyboardInterrupt:
         emit(status="stopped")
         return 130

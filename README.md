@@ -46,6 +46,8 @@ python3 scripts/bootstrap.py --open-browser
 
 The bootstrap installs an isolated instance, builds the workbench, and holds the service in the foreground on a local port. Wait for the `ready` JSON, then use the opened browser or reported local address. Authentication material stays in private instance files. Default bootstrap does not change coding-client settings or call a model.
 
+A full install includes the MCP and ACP SDKs, plugin management dependencies and JS/TS parsers. Add `--project /absolute/project/root` to register that project, write the project guide and an AGENTS.md reference, build a local map, and return a read-only MCP launch configuration. Add `--with-client-hooks` to register Claude Code SessionStart alongside all detected clients' skills. Neither option is required to start the workbench.
+
 Bootstrap automatically reports `installed_runtimes` for **your machine**. The workbench discovers supported local agents again when it loads; select one on a task without registering it manually. Discovery does not start agents, change model routing, or verify sign-in. Use `python3 -m praxismesh runtimes --installed` to check from the CLI.
 
 Use `Ctrl+C` to stop the foreground service. The [deployment guide](docs/AGENT_DEPLOYMENT.md) covers prerequisites, API-only installation, trusted UI wheels, instance paths, and failure recovery. Bootstrap installs `praxismesh` and `praxismesh-skills` for detected clients in `~/.claude/skills` or `~/.agents/skills`. Restart the client to load them. Use `--no-client-skills` to skip writes. Hooks require [explicit client integration](docs/CLIENT_INTEGRATION.md).

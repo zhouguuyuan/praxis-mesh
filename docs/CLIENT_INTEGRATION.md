@@ -6,7 +6,7 @@ PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本�
 
 ## 适用范围
 
-一键部署 `python3 scripts/bootstrap.py` 默认安装两个内置技能，不注册 Hook、不写 settings。加 `--no-client-skills` 跳过；指定 `--client` 与 `--client-home` 则替代自动部署，只执行下述显式平台接入。普通 CLI 使用和工作台刷新不自动写入客户端。
+一键部署 `python3 scripts/bootstrap.py` 默认安装两个内置技能，不注册 Hook、不写 settings。加 `--no-client-skills` 跳过；加 `--with-client-hooks` 会为检测到的 Claude Code 合并 SessionStart，同时保留其他客户端的技能。指定 `--client` 与 `--client-home` 则替代自动部署，仅对该目标部署 platform 和 skills 两个 bundle，包括受支持的 Hook。普通 CLI 使用和工作台刷新不自动写入客户端。
 
 Claude Code 使用 `~/.claude/skills`；Codex、[OpenCode](https://opencode.ai/docs/skills/) 和 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md) 共用默认的 `~/.agents/skills`。不推测自定义目录。共享目录沿用 `--client codex` 的收据，即使只检测到 dsh 也一样。重开会话后检查 `praxismesh` 与 `praxismesh-skills`。若要移除自动安装的技能，先用下方 `status` 确认 `data_home` 和 `hook_registered`，再按实际目录分别执行 `uninstall --apply`，两次分别指定 `--bundle platform` 和 `--bundle skills`。显式安装过的 Claude Code 平台接入卸载时也会移除其自有 Hook。
 

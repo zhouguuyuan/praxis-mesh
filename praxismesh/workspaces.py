@@ -52,7 +52,8 @@ class WorkspaceManager:
     def list(self) -> list[Workspace]:
         return [Workspace(**dict(row)) for row in self.store.connection.execute("SELECT * FROM workspaces ORDER BY created_at,id")]
 
-    def attach(self, path: str | Path, kind: str = "temporary", *, external_policy: str = "deny") -> Workspace:
+    def attach(self, path: str | Path, kind: str = "temporary", *, external_policy: str = "deny",
+               exact_root: bool = False) -> Workspace:
         if kind not in KINDS or external_policy not in POLICIES:
             raise ValueError("工作空间类型或外部访问策略无效")
         root = discover_root(path)
@@ -62,6 +63,8 @@ class WorkspaceManager:
                        if root.is_relative_to(Path(row[0]))]
             if parents:
                 root = max(parents, key=lambda item: len(item.parts))
+        if exact_root and root != Path(path).expanduser().resolve(strict=True):
+            raise WorkspaceBoundaryError(f"指定目录不是项目根，请明确选择：{root}")
         if root in (Path.home(), Path(root.anchor)):
             raise WorkspaceBoundaryError("不能把 HOME 或文件系统根作为工作空间")
         if root.is_relative_to(self.store.home) or self.store.home.is_relative_to(root):
@@ -70,6 +73,8 @@ class WorkspaceManager:
         with self.store.transaction() as db:
             existing = db.execute("SELECT id,kind FROM workspaces WHERE root=?", (str(root),)).fetchone()
             if existing:
+                if exact_root and existing["kind"] == "external" and kind != "external":
+                    raise WorkspaceBoundaryError("不能通过部署改变外部工作空间的访问边界")
                 workspace_id = existing["id"]
                 # 自动发现不得把持久工作空间降级，显式策略变更走 configure。
                 next_kind = "persistent" if kind == "persistent" else existing["kind"]
