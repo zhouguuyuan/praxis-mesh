@@ -81,6 +81,17 @@ def test_install_only_is_not_reported_as_running(tmp_path, monkeypatch, capsys):
     assert result["workbench_bundled"] is False
 
 
+@pytest.mark.parametrize("disabled", [False, True])
+def test_default_bootstrap_deploys_skills_unless_disabled(tmp_path, monkeypatch, capsys, disabled):
+    calls = []
+    monkeypatch.setattr(bootstrap, "install", lambda *a, **kw: {"installed_runtimes": ["dsh"]})
+    monkeypatch.setattr(bootstrap, "install_skills", lambda prefix, meta: calls.append(meta["installed_runtimes"]))
+    args = ["--prefix", str(tmp_path / "instance"), "--no-serve"]
+    assert bootstrap.main(args + (["--no-client-skills"] if disabled else [])) == 0
+    assert calls == ([] if disabled else [["dsh"]])
+    assert json.loads(capsys.readouterr().out)["status"] == "installed"
+
+
 def test_child_exit_is_not_ready(tmp_path):
     child = subprocess.Popen([bootstrap.sys.executable, "-c", "raise SystemExit(7)"])
     child.wait(timeout=5)

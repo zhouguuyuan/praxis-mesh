@@ -46,12 +46,18 @@ python3 scripts/bootstrap.py --no-serve
 
 已有自有实例可在停止其前台进程后重复执行：重新安装选定源码或 wheel，保留 `data/` 和已有私有 token；这不是数据库降级或业务迁移工具。Python 依赖按项目声明解析，不声称已完全锁定所有传递依赖。
 
-## 个人部署：把客户端一起接上
+## 自动部署本机技能
+
+默认命令在服务健康检查通过后（`--no-serve` 时为安装检查后）调用已安装实例，将 `praxismesh` 和 `praxismesh-skills` 绑定到该实例。Claude Code 使用 `~/.claude/skills`，Codex、OpenCode 和 dsh 共用 `~/.agents/skills`。未识别到支持的客户端时不写技能。新装客户端后重新运行 bootstrap 才会补装，刷新工作台只刷新发现列表。
+
+检查 JSON 的 `client_skills`：每个目录、每个 bundle 一条，`runtimes` 是命中的客户端。`installed` / `unchanged` 表示已落盘，重开客户端会话验证加载。`conflict` / `error` 保留冲突说明，不阻断服务；`ready` 不保证每份技能安装成功。使用 `--no-client-skills` 跳过写入，不卸载旧技能。卸载前按[客户端接入](CLIENT_INTEGRATION.md)核对所属实例。
+
+## 个人部署：仅接入指定客户端
 
 一个完整的 Claude Code 个人接入命令为：
 
 ```bash
-python3 scripts/bootstrap.py --with-gateway --client claude-code --client-home "$HOME"
+python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
 `--client-home` 是**已存在的用户 HOME 或项目根**，不是 `~/.claude`／`~/.agents`；安装 producer 会按客户端自动追加标准目录。必须同时指定 `--client` 与 `--client-home`，避免猜测当前机器的配置目标。默认 `--client-scope user`；项目本地接入另加 `--client-scope project` 并把项目根传给 `--client-home`。

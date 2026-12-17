@@ -21,7 +21,7 @@ description: 当用户要持久组织任务、角色接管或共享知识时接�
 
 ## 会话接入边界
 
-已安装的 Claude Code 接入只复用这一条有界 SessionStart hook：
+默认技能部署不注册 Hook。仅显式安装了 Claude Code SessionStart 接入时，客户端才会调用：
 
 ```bash
 {{command}} hook --client claude-code

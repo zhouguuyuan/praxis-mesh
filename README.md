@@ -48,7 +48,7 @@ The bootstrap installs an isolated instance, builds the workbench, and holds the
 
 Bootstrap automatically reports `installed_runtimes` for **your machine**. The workbench discovers supported local agents again when it loads; select one on a task without registering it manually. Discovery does not start agents, change model routing, or verify sign-in. Use `python3 -m praxismesh runtimes --installed` to check from the CLI.
 
-Use `Ctrl+C` to stop the foreground service. The [deployment guide](docs/AGENT_DEPLOYMENT.md) covers prerequisites, API-only installation, trusted UI wheels, instance paths, and failure recovery. Client skills and hooks are an [explicit optional installation](docs/CLIENT_INTEGRATION.md).
+Use `Ctrl+C` to stop the foreground service. The [deployment guide](docs/AGENT_DEPLOYMENT.md) covers prerequisites, API-only installation, trusted UI wheels, instance paths, and failure recovery. Bootstrap installs `praxismesh` and `praxismesh-skills` for detected clients in `~/.claude/skills` or `~/.agents/skills`. Restart the client to load them. Use `--no-client-skills` to skip writes. Hooks require [explicit client integration](docs/CLIENT_INTEGRATION.md).
 
 ## A task that outlives a session
 

@@ -185,20 +185,22 @@ def _project_guard(root, client, bundle="platform"):
     return path, block, marker.encode()
 
 
-def _plan(action, client, root, scope, home, python, bundle="platform"):
+def _plan(action, client, root, scope, home, python, bundle="platform", *, skill_only=False):
     base, skill, settings_path, receipt_path = _paths(client, root, scope, bundle)
     report = {"status": "planned", "client": client, "bundle": bundle, "scope": scope, "client_home": str(root),
               "data_home": str(home), "activation": "next_session", "client_loaded": "unverified",
               "hook_registered": False, "hook_support": "SessionStart" if settings_path else "not_supported",
               "changes": [], "conflicts": [], "model_calls": 0}
     snapshots = {p: _read(p) for p in (skill, receipt_path)}
+    receipt = _object(snapshots[receipt_path]) if snapshots[receipt_path] is not None else None
+    # 自动部署不接管 settings；已明确安装的 Hook 仍由原接入管理。
+    if skill_only or (action in ("status", "uninstall") and receipt and receipt.get("hook") is None):
+        settings_path = None
     if settings_path:
         snapshots[settings_path] = _read(settings_path)
     guard = _project_guard(root, client, bundle) if scope == "project" else None
     if guard:
         snapshots[guard[0]] = _read(guard[0])
-    receipt = _object(snapshots[receipt_path]) if snapshots[receipt_path] is not None else None
-    if guard:
         raw = snapshots[guard[0]] or b""
         if receipt is not None and (raw.count(guard[1]) != 1 or raw.count(guard[2]) != 2):
             raise ValueError("项目本地忽略规则缺失或已漂移；先修复隐私保护，避免备份进入 Git 候选")
@@ -215,12 +217,15 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
             raise ValueError("安装所有权记录格式不匹配；拒绝接管或删除")
         if snapshots[skill] != receipt["skill_content"].encode():
             raise ValueError("自有技能缺失或已被修改；拒绝覆盖或删除，请先保留修改")
-        if settings_path:
-            if not isinstance(receipt["hook"], dict):
+        if receipt["hook"] is not None:
+            if not isinstance(receipt["hook"], dict) or client != "claude-code" or bundle != "platform":
                 raise ValueError("自有 Hook 记录无效")
-            settings = _remove_owned(settings, receipt["hook"])
-        elif receipt["hook"] is not None:
-            raise ValueError("此客户端不支持记录中的 Hook")
+            if settings_path:
+                settings = _remove_owned(settings, receipt["hook"])
+            elif skill_only:
+                if receipt["python"] != python:
+                    raise ValueError("已有 Hook 绑定其他解释器，请显式升级客户端接入")
+                _remove_owned(_object(_read(base / "settings.json") or b"{}"), receipt["hook"])
         if action in ("install", "plan") and receipt["data_home"] != str(home):
             raise ValueError("同一客户端已绑定另一实例；先显式卸载原接入，再安装新绑定")
         report["data_home"] = receipt["data_home"]
@@ -252,6 +257,8 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
         resource = "SKILL.md" if bundle == "platform" else "DISCOVERY.md"
         content = files("praxismesh").joinpath(f"_client/{resource}").read_text(encoding="utf-8").replace("{{command}}", command)
         hook = {"type": "command", "command": command + " hook --client claude-code", "timeout": 10} if settings_path else None
+        if skill_only and receipt:
+            hook = receipt["hook"]
         desired = {"schema": SCHEMA, "client": client, "scope": scope, "data_home": str(home),
                    "python": python, "skill_content": content, "hook": hook}
         changes.append((skill, snapshots[skill], content.encode()))
@@ -264,7 +271,7 @@ def _plan(action, client, root, scope, home, python, bundle="platform"):
     changes = [(p, old, new) for p, old, new in changes if old != new]
     report["changes"] = [{"path": str(p), "operation": "delete" if new is None else "create" if old is None else "update"}
                          for p, old, new in changes]
-    report["hook_registered"] = bool(receipt and settings_path)
+    report["hook_registered"] = bool(receipt and receipt["hook"])
     if not changes:
         report["status"] = "unchanged"
     return report, changes
@@ -311,10 +318,12 @@ def _lock(base):
         yield
 
 
-def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None, bundle="platform"):
+def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None, bundle="platform", skill_only=False):
     """plan/status 无写入；安装和卸载须显式 apply，目标必须由调用者选择。"""
     if client not in CLIENTS or bundle not in ("platform", "skills") or scope not in ("user", "project") or action not in ("plan", "install", "status", "uninstall"):
         raise ValueError("未知接入动作、客户端或作用域")
+    if skill_only and (scope != "user" or action != "install"):
+        raise ValueError("自动技能部署仅支持用户级安装")
     root = Path(client_home).expanduser().absolute()
     home = Path(data_home).expanduser().resolve()
     python = str(Path(python or sys.executable).absolute())  # 不 resolve venv 的解释器符号链接。
@@ -324,7 +333,7 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
         raise ValueError("客户端根目录不能包含控制字符，以免破坏本地配置和 Git 忽略规则")
     _safe(root)
     def planned():
-        return _plan(action, client, root, scope, home, python, bundle)
+        return _plan(action, client, root, scope, home, python, bundle, skill_only=skill_only)
     try:
         report, changes = planned()
         if not apply or action in ("plan", "status") or not changes:
@@ -356,12 +365,30 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
                 detail = f"；补偿恢复未完成，请保留现场：{unrestored}" if unrestored else "；本次已写内容已补偿恢复"
                 raise ValueError(f"接入写入失败：{type(exc).__name__}: {exc}{detail}") from exc
             report["status"] = "removed" if action == "uninstall" else "installed"
-            report["hook_registered"] = bool(client == "claude-code" and bundle == "platform" and action != "uninstall")
+            if not skill_only:
+                report["hook_registered"] = bool(client == "claude-code" and bundle == "platform" and action != "uninstall")
             report["settings_backups"] = backups
             return report
     except (TypeError, ValueError) as exc:
         return {"status": "conflict", "client": client, "scope": scope, "client_home": str(root),
                 "conflicts": [str(exc)], "changes": [], "client_loaded": "unverified", "model_calls": 0}
+
+
+def install_discovered_skills(runtimes, data_home):
+    """每个客户端目录只部署一次；codex 是现有 .agents 目录的收据标识。"""
+    reports = []
+    for client, supported in (("claude-code", {"claude-code"}), ("codex", {"codex", "opencode", "dsh"})):
+        detected = sorted(supported.intersection(runtimes))
+        if not detected:
+            continue
+        for bundle in ("platform", "skills"):
+            try:
+                result = manage("install", client=client, client_home=Path.home(), data_home=data_home,
+                                bundle=bundle, apply=True, skill_only=True)
+            except (OSError, ValueError) as exc:
+                result = {"client": client, "status": "error", "conflicts": [str(exc)]}
+            reports.append(dict(result, bundle=bundle, runtimes=detected))
+    return reports
 
 
 def configure(commands):

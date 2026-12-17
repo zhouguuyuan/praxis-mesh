@@ -30,6 +30,45 @@ def seed(root, value):
     return path
 
 
+def test_discovered_skills_share_targets_and_preserve_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    settings = seed(tmp_path, {"model": "untouched"})
+    original = settings.read_bytes()
+    discover = integration.install_discovered_skills
+    state = tmp_path / "state"
+    assert discover(["acp"], state) == []
+    shared = discover(["dsh"], state)
+    assert len(shared) == 2 and all(r["status"] == "installed" for r in shared)
+    assert not layout(tmp_path)[0].exists()
+    rows = discover(["claude-code", "codex", "dsh", "opencode"], state)
+    assert [r["status"] for r in rows] == ["installed", "installed", "unchanged", "unchanged"]
+    for base in (".claude", ".agents"):
+        for name in ("praxismesh", "praxismesh-skills"):
+            content = (tmp_path / base / "skills" / name / "SKILL.md").read_text()
+            assert f"name: {name}\n" in content and str(state) in content
+    assert settings.read_bytes() == original
+    assert not call(tmp_path, "status")["hook_registered"]
+    assert call(tmp_path, "uninstall", apply=True)["status"] == "removed"
+    assert settings.read_bytes() == original
+
+
+def test_auto_skill_upgrade_to_explicit_hook_and_conflicts(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    discover = integration.install_discovered_skills
+    state = tmp_path / "state"
+    skill, settings, _ = layout(tmp_path)
+    discover(["claude-code"], state)
+    assert not settings.exists()
+    assert call(tmp_path, apply=True)["hook_registered"]
+    original = settings.read_bytes()
+    assert discover(["claude-code"], state)[0]["status"] == "unchanged"
+    assert settings.read_bytes() == original
+    assert all(r["status"] == "conflict" for r in discover(["claude-code"], tmp_path / "other"))
+    skill.write_text("用户修改")
+    assert discover(["claude-code"], state)[0]["status"] == "conflict"
+    assert skill.read_text() == "用户修改" and settings.read_bytes() == original
+
+
 def test_plan_and_status_have_no_files_or_database(tmp_path):
     assert call(tmp_path)["status"] == "planned"
     assert call(tmp_path, "plan", apply=True)["status"] == "planned"

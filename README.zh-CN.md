@@ -42,7 +42,7 @@ python3 scripts/bootstrap.py --open-browser
 python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 ```
 
-它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认不改客户端；显式 `--client` 才向选定目录安全合并接入，不覆盖已有权限或无关 hooks。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。默认向检测到的客户端部署 `praxismesh` 和 `praxismesh-skills`，重开客户端会话后使用。加 `--no-client-skills` 可跳过；显式 `--client` 改为只安装指定目标的平台技能与受支持的 Hook。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
 
 Agent 的发现入口是 [AGENTS.md](AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](docs/AGENT_DEPLOYMENT.md)。
 
@@ -218,7 +218,7 @@ praxismesh plugin profile Minimal            # 停用非核心插件，Core 仍�
 
 ## Runtime 与能力边界
 
-首次启动自动识别当前用户安装的 Claude Code、Codex、OpenCode 和 DeepSeek Harness（`dsh`），无需手工注册。安装输出的 `installed_runtimes` 是当时的快照；工作台加载时重新检测，选中任务即可选择已安装的 Runtime。没装 Agent 也能使用平台。发现不等于授权，不改默认路由、账号或客户端配置。
+首次启动自动识别当前用户安装的 Claude Code、Codex、OpenCode 和 DeepSeek Harness（`dsh`），无需手工注册。安装输出的 `installed_runtimes` 是当时的快照；工作台加载时重新检测，选中任务即可选择已安装的 Runtime。没装 Agent 也能使用平台。发现不等于授权，不改默认路由、账号或工具权限。
 
 - `praxismesh runtimes --installed` 查看当前可检测到的入口；`praxismesh run TASK_ID --runtime dsh` 才启动一次原生任务，可能消耗额度。
 - Claude Code、Codex、OpenCode、dsh：复用原生 CLI，不重写 Harness，不注入 bypass flags。

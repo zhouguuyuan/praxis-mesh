@@ -151,6 +151,23 @@ def install(prefix, *, wheel=None, api_only=False):
     return result
 
 
+def install_skills(prefix, installed):
+    runtimes = installed.get("installed_runtimes", [])
+    if not runtimes:
+        installed["client_skills"] = []
+        return
+    result = subprocess.run([str(prefix / "venv/bin/python"), "-I", "-c", """
+import json, sys
+from praxismesh.client_install import install_discovered_skills
+print(json.dumps(install_discovered_skills(sys.argv[2:], sys.argv[1])))
+""", str(prefix / "data"), *runtimes], cwd=prefix, check=True, stdout=subprocess.PIPE,
+                            stderr=sys.stderr, text=True, timeout=30)
+    installed["client_skills"] = json.loads(result.stdout)
+    for row in installed["client_skills"]:
+        if row["status"] not in {"installed", "unchanged"}:
+            print(f"技能未部署：{row['client']}/{row['bundle']}：{row['conflicts']}", file=sys.stderr)
+
+
 def install_client(prefix, *, client, client_home, scope):
     """客户端安装由平台唯一 producer 合并；bootstrap 不另写 settings 或权限。"""
     command = [str(prefix / "venv" / "bin" / "python"), "-I", "-m", "praxismesh",
@@ -221,7 +238,7 @@ def open_browser(prefix, url):
 
 
 def serve(prefix, port, *, api_only, installed, client=None, client_home=None, client_scope="user",
-          open_workbench=False):
+          open_workbench=False, auto_skills=True):
     port = choose_port(port)
     url = f"http://127.0.0.1:{port}"
     token_file = prefix / "api-token"
@@ -235,6 +252,8 @@ def serve(prefix, port, *, api_only, installed, client=None, client_home=None, c
             raise BootstrapError("服务版本与独立安装检查不一致；未记为部署成功")
         if client:
             installed["client"] = install_client(prefix, client=client, client_home=client_home, scope=client_scope)
+        elif auto_skills:
+            install_skills(prefix, installed)
         if open_workbench:
             installed["browser"] = open_browser(prefix, url)
         emit(status="ready", url=url, prefix=str(prefix), data_home=str(prefix / "data"),
@@ -262,7 +281,9 @@ def main(argv=None):
     parser.add_argument("--api-only", action="store_true", help="显式只安装 Core/API，不要求工作台")
     parser.add_argument("--no-serve", action="store_true", help="只安装验证；输出 installed，不冒充服务 ready")
     parser.add_argument("--open-browser", action="store_true", help="服务就绪后打开本机已登录工作台，无需手填 Bearer")
-    parser.add_argument("--client", choices=["claude-code", "codex"], help="同时部署所选客户端的 skill/受支持 hooks；不指定则不修改客户端")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--no-client-skills", action="store_true", help="仅发现，不向当前用户的客户端目录写入技能")
+    target.add_argument("--client", choices=["claude-code", "codex"], help="替代自动技能部署，仅为指定目标安装平台技能和受支持的 Hook")
     parser.add_argument("--client-home", type=Path, help="显式用户 HOME 或项目根；producer 自动加 .claude/.agents，--client 必填")
     parser.add_argument("--client-scope", choices=["user", "project"], default="user")
     args = parser.parse_args(argv)
@@ -291,10 +312,13 @@ def main(argv=None):
                 if args.client:
                     installed["client"] = install_client(prefix, client=args.client, client_home=client_home,
                                                          scope=args.client_scope)
+                elif not args.no_client_skills:
+                    install_skills(prefix, installed)
                 emit(status="installed", prefix=str(prefix), data_home=str(prefix / "data"), **installed)
                 return 0
             return serve(prefix, args.port, api_only=args.api_only, installed=installed, client=args.client,
-                         client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser)
+                         client_home=client_home, client_scope=args.client_scope, open_workbench=args.open_browser,
+                         auto_skills=not args.no_client_skills)
     except KeyboardInterrupt:
         emit(status="stopped")
         return 130
