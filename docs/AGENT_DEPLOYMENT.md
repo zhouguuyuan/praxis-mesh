@@ -19,8 +19,10 @@ python3 scripts/bootstrap.py
 成功输出示例（路径、PID、端口和版本由实际运行生成）：
 
 ```json
-{"status":"ready","url":"http://127.0.0.1:49152","prefix":"/path/to/instance","data_home":"/path/to/instance/data","token_file":"/path/to/instance/api-token","pid":12345,"version":"2.0.0a1","workbench_bundled":true}
+{"status":"ready","url":"http://127.0.0.1:49152","prefix":"/path/to/instance","data_home":"/path/to/instance/data","token_file":"/path/to/instance/api-token","pid":12345,"version":"2.0.0a1","workbench_bundled":true,"installed_runtimes":["codex","dsh"]}
 ```
+
+首次安装和重新安装都会在 `installed` 或 `ready` 中返回 `installed_runtimes`，示例仅表示这台机器恰好检测到两个入口。空数组不阻断启动。工作台通过 `GET /api/runtimes` 实时重新发现，不依赖安装快照；无需传 `--client`。检测不启动模型、不写客户端配置、不分配角色。仅在用户选择执行任务后才按正常流程登记 Agent 并派工。详见[本机发现](../praxismesh/runtime/README.md#本机发现)。
 
 stdout 只承载 JSON 状态行；安装、构建和服务日志在 stderr。`ready` 表示此刻已经通过认证 HTTP、真实数据库和工作台首页检查，不是整个后续生命周期不会故障的保证；Agent 仍须保留前台进程并观察其最终退出码。
 

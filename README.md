@@ -46,6 +46,8 @@ python3 scripts/bootstrap.py --open-browser
 
 The bootstrap installs an isolated instance, builds the workbench, and holds the service in the foreground on a local port. Wait for the `ready` JSON, then use the opened browser or reported local address. Authentication material stays in private instance files. Default bootstrap does not change coding-client settings or call a model.
 
+Bootstrap automatically reports `installed_runtimes` for **your machine**. The workbench discovers supported local agents again when it loads; select one on a task without registering it manually. Discovery does not start agents, change model routing, or verify sign-in. Use `python3 -m praxismesh runtimes --installed` to check from the CLI.
+
 Use `Ctrl+C` to stop the foreground service. The [deployment guide](docs/AGENT_DEPLOYMENT.md) covers prerequisites, API-only installation, trusted UI wheels, instance paths, and failure recovery. Client skills and hooks are an [explicit optional installation](docs/CLIENT_INTEGRATION.md).
 
 ## A task that outlives a session

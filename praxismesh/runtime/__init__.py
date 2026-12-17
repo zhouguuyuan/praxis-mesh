@@ -1,25 +1,42 @@
 """公开 Runtime 契约、可信宿主注册与内置适配器。"""
+import os
+from pathlib import Path
+import shutil
+
 from .acp import ACPRuntime
 from .api import AgentRuntime, RuntimeRegistry
 from .claude_code import ClaudeCodeRuntime
 from .environments import ContainerEnvironment, LocalEnvironment, SSHEnvironment, WorktreeEnvironment
 from .opencode import OpenCodeRuntime
 from .codex import CodexRuntime
+from .dsh import DshRuntime
 from .process import ProcessResult, ProcessRuntime, RunHandle, RuntimeEvent, RuntimeRequest
 
 __all__ = [
     "AgentRuntime", "RuntimeRegistry", "register_runtime", "unregister_runtime", "runtime_names",
-    "ClaudeCodeRuntime", "CodexRuntime", "ProcessResult", "ProcessRuntime",
+    "ClaudeCodeRuntime", "CodexRuntime", "DshRuntime", "ProcessResult", "ProcessRuntime",
     "RunHandle", "RuntimeEvent", "RuntimeRequest", "runtime_for", "discover_runtimes",
     "ACPRuntime", "OpenCodeRuntime", "ContainerEnvironment", "LocalEnvironment",
     "SSHEnvironment", "WorktreeEnvironment",
 ]
 
 
+def _local_executable(name):
+    # 桌面启动的服务可能未加载登录 Shell 的用户安装路径。只查已知入口，不递归扫描。
+    home = Path.home()
+    directories = [p for p in os.get_exec_path() if os.path.isabs(p)]
+    directories.extend(str(home / path) for path in (".local/bin", ".npm-global/bin", ".bun/bin", ".opencode/bin"))
+    return shutil.which(name, path=os.pathsep.join(directories))
+
+
 def _native_factory(name, implementation):
     def factory(home, *, terminal=False, **options):
         if type(terminal) is not bool:
             raise ValueError("terminal 必须是显式 bool")
+        environment = options.get("environment")
+        if (implementation.executable and not options.get("executable")
+                and getattr(environment, "name", "local") in ("local", "worktree")):
+            options["executable"] = _local_executable(implementation.executable)
         if terminal:
             if name not in {"claude-code", "codex", "opencode"}:
                 raise NotImplementedError(f"Runtime {name} 不支持 PTY 交互")
@@ -36,7 +53,8 @@ def _seatmux(home, **options):
 
 _DEFAULT_REGISTRY = RuntimeRegistry()
 for _name, _implementation in (("claude-code", ClaudeCodeRuntime), ("codex", CodexRuntime),
-                              ("opencode", OpenCodeRuntime), ("acp", ACPRuntime)):
+                              ("opencode", OpenCodeRuntime), ("acp", ACPRuntime),
+                              ("dsh", DshRuntime)):
     _DEFAULT_REGISTRY.register(_name, _native_factory(_name, _implementation), builtin=True)
 _DEFAULT_REGISTRY.register("seatmux", _seatmux, requires_configuration=True, builtin=True)
 

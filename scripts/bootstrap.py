@@ -115,16 +115,20 @@ def source_candidate(destination, *, api_only):
     return destination
 
 
-def inspect_install(python):
+def inspect_install(python, data_home):
     result = subprocess.run([str(python), "-I", "-c", """
 import json
 from importlib.resources import files
+from pathlib import Path
+import sys
 from praxismesh import __version__
+from praxismesh.runtime import discover_runtimes
 import fastapi, uvicorn
 root = files('praxismesh').joinpath('_web')
-print(json.dumps({'version': __version__, 'workbench_bundled':
+available = [row['runtime'] for row in discover_runtimes(Path(sys.argv[1])) if row['installed'] is True]
+print(json.dumps({'version': __version__, 'installed_runtimes': available, 'workbench_bundled':
     root.joinpath('index.html').is_file() and root.joinpath('assets').is_dir()}))
-"""], check=True, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, timeout=30)
+""", str(data_home)], check=True, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, timeout=30)
     return json.loads(result.stdout)
 
 
@@ -141,7 +145,7 @@ def install(prefix, *, wheel=None, api_only=False):
         candidate = wheel or source_candidate(Path(scratch) / "source", api_only=api_only)
         run([str(python), "-I", "-m", "pip", "install", "--disable-pip-version-check",
              "--no-input", "--force-reinstall", f"{candidate}[api]"], cwd=scratch)
-    result = inspect_install(python)
+    result = inspect_install(python, prefix / "data")
     if not api_only and not result["workbench_bundled"]:
         raise BootstrapError("安装包不含完整工作台；请选择包含工作台的 wheel，或显式 --api-only")
     return result

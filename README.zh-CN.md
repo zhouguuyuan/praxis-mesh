@@ -218,7 +218,10 @@ praxismesh plugin profile Minimal            # 停用非核心插件，Core 仍�
 
 ## Runtime 与能力边界
 
-- Claude Code、Codex、OpenCode：复用原生 CLI，不重写 Harness，不注入 bypass flags。
+首次启动自动识别当前用户安装的 Claude Code、Codex、OpenCode 和 DeepSeek Harness（`dsh`），无需手工注册。安装输出的 `installed_runtimes` 是当时的快照；工作台加载时重新检测，选中任务即可选择已安装的 Runtime。没装 Agent 也能使用平台。发现不等于授权，不改默认路由、账号或客户端配置。
+
+- `praxismesh runtimes --installed` 查看当前可检测到的入口；`praxismesh run TASK_ID --runtime dsh` 才启动一次原生任务，可能消耗额度。
+- Claude Code、Codex、OpenCode、dsh：复用原生 CLI，不重写 Harness，不注入 bypass flags。
 - ACP：可选 `.[acp]`，复用官方 SDK；Agent 需显式提供。权限请求保持拒绝，能力未提供时返回 Unsupported。
 - 支持本机及按需 Worktree、SSH、Container；只有实际完成测试的范围才能视为可用，远端进程清理不能从本机 SSH 退出推断。
 - 已识别 Claude/SeatMux 收据与普通未知结果分开；未识别协议保留 Unknown。

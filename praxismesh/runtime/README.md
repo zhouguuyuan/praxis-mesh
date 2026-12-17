@@ -2,6 +2,14 @@
 
 本模块管理已安装的官方 Agent CLI 的进程和原始事件，不实现模型推理循环，不审批工具权限，不判断用户目标是否完成。
 
+## 本机发现
+
+安装探针、CLI 和工作台共享 Runtime 注册表。内置本机 CLI 优先使用 PATH，然后查当前用户的 `~/.local/bin`、`~/.npm-global/bin`、`~/.bun/bin`、`~/.opencode/bin`。仅检查已支持的入口，不遍历全盘、不运行未知程序、不自动安装或导入账号。新增或移除后刷新工作台或执行 `praxismesh runtimes --installed`；若改变的是服务进程的 PATH，需重新启动该实例。未知协议仍须可信适配器或显式 ACP 配置。
+
+- `DshRuntime`：复用 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/)（MIT）的 [headless CLI](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.md)，不引入额外 SDK。核对 npm 包 `@deepseek-ai/dsh` 的 `lib/bin.js`，不把 Distributed Shell 或未知包装器当作 Agent。包标识用于辨别同名程序，不是签名验证。
+- `praxismesh run TASK_ID --runtime dsh` 以 `dsh headless --json -` 从 stdin 读取任务；留空模型，使用原生配置。恢复时追加 `--resume-from RUN_ID`，仅恢复当前任务同 Runtime 的会话。支持 Local/Worktree，不宣称 PTY 或原生只读沙箱。只有完整的 completed 终态和正常退出才表示轮次成功，仍须验收任务。
+- 复现：`python3 -m pytest tests/test_agent_discovery.py -q`。使用隔离 HOME 和测试进程，不验证真实模型。
+
 ## 已实现
 
 - `ClaudeCodeRuntime`：`claude --print --verbose --output-format stream-json`，支持明确 session ID 的恢复。

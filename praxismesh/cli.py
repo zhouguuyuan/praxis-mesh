@@ -35,7 +35,8 @@ def parser():
     from .organization_cli import configure as configure_organization
     configure_organization(commands)
     commands.add_parser("status")
-    commands.add_parser("runtimes")
+    runtimes = commands.add_parser("runtimes", help="自动发现本机 Agent 和已部署 Runtime，不启动模型")
+    runtimes.add_argument("--installed", action="store_true", help="仅显示已检测到安装的 Runtime，不代表已登录")
     from .git_cli import configure as configure_git
     configure_git(commands)
     from .client_install import configure as configure_integration
@@ -294,7 +295,8 @@ def dispatch(args, platform):
                 "workspaces": len(platform.workspaces.list()), "capabilities": platform.capabilities(),
                 "production_deployment": "not_inspected", "this_command_model_calls": 0}
     if args.command == "runtimes":
-        return platform.runtime_capabilities()
+        rows = platform.runtime_capabilities()
+        return [row for row in rows if row["installed"] is True] if args.installed else rows
     if args.command == "git":
         from .git_cli import dispatch as dispatch_git
         return dispatch_git(args, platform)

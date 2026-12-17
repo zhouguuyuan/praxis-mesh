@@ -29,6 +29,13 @@ def classify_receipt(receipt: dict, process_exit_code: int | None) -> dict:
             return outcome("unknown", "SeatMux 退出码不是实际整数证据")
         if seatmux_exit != 0:
             return outcome("failed", "SeatMux 退出码非零")
+    if receipt.get("protocol") == "dsh-headless":
+        reason = receipt.get("reason")
+        if (receipt.get("type") == "final" and isinstance(reason, dict) and reason.get("kind") == "completed"
+                and isinstance(receipt.get("sessionId"), str) and receipt["sessionId"].strip()
+                and isinstance(receipt.get("text"), str)):
+            return outcome("succeeded", "dsh 原生轮次明确完成；用户任务仍需验收")
+        return outcome("unknown", "dsh 缺少完整的原生完成证据")
     if receipt.get("protocol") == "acp":
         if status != "success" or receipt.get("auth_method") != "oauth-personal" or receipt.get("stop_reason") != "end_turn":
             return outcome("unknown", "ACP 成功收据证据不完整")
