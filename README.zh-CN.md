@@ -77,7 +77,7 @@ praxismesh task runs task_ID
 praxismesh events wsp_ID --task-id task_ID
 ```
 
-`Run succeeded` 只表示已识别原生成功收据，Task 进入 `awaiting_acceptance`。调用方提供每条验收条件的实际证据后，才能使用 `task complete --evidence evidence.json`；平台将其明确记录为调用方验收声明，不冒充独立验证或实盘授权。退出码 0、正文非空、`end_turn` 不能单独证明用户任务完成。
+`Run succeeded` 只表示已识别原生成功收据，Task 进入 `awaiting_acceptance`。调用方提供每条验收条件的实际证据后，才能使用 `task complete --evidence evidence.json`；平台将其明确记录为调用方验收声明，不冒充独立验证或实盘授权。退出码 0、正文非空、`end_turn` 不能单独证明用户任务完成。Command 幂等、ExecutionGrant、RunAttempt、Observation、Receipt 与 Attestation 的边界见[执行协议](docs/PROTOCOL.md)。
 
 ## 持久项目：接入后知道怎么用
 

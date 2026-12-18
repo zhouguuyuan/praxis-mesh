@@ -54,8 +54,17 @@ def test_real_process_event_to_same_task_state(sample, tmp_path):
     with Platform(home, runtime_factory=factory) as platform:
         workspace = platform.workspaces.attach(project)
         task = platform.tasks.create(workspace.id, "write file", acceptance=["file exists"])
-        result = platform.run(task.id, "claude-code")
+        result = platform.run(task.id, "claude-code", idempotency_key="run-once")
         assert result.status == "succeeded"
+        assert platform.run(task.id, "claude-code", idempotency_key="run-once").id == result.id
+        attempt = platform.store.connection.execute(
+            "SELECT * FROM run_attempts WHERE run_id=?", (result.id,)).fetchone()
+        assert attempt["status"] == "succeeded"
+        assert attempt["command_id"] is not None
+        observations = platform.execution.observe_attempt(attempt["id"])
+        assert [item.cursor for item in observations] == list(range(1, len(observations) + 1))
+        assert platform.store.connection.execute(
+            "SELECT 1 FROM protocol_receipts WHERE attempt_id=?", (attempt["id"],)).fetchone()
         assert result.process_exit_code == 0
         assert result.session_id == "fixture-session"
         assert Path(result.result["stdout_path"]).is_file()
@@ -127,6 +136,36 @@ def test_same_task_resume_new_run(sample, tmp_path):
         platform.tasks.finish_run(previous.id, "unknown", {}, 0, "same-session")
         result = platform.run(task.id, "claude-code", session_id="same-session")
         assert result.id != previous.id and result.status == "succeeded"
+
+
+def test_resume_uses_attempt_status_not_compatibility_run_status(sample):
+    project, home = sample
+    from praxismesh.commands import request
+    from praxismesh.core.protocol import RunAttempt
+
+    with Platform(home) as platform:
+        workspace = platform.workspaces.attach(project)
+        task = platform.tasks.create(workspace.id, "resume consistency", acceptance=["pass"])
+        grant = platform.execution.grant_execution(task.id, "fixture", session_id="same-session")
+        old = platform.tasks.create_run(task.id, "fixture")
+        attempt = RunAttempt(task.id, grant.grant_id, "fixture", status="running", run_id=old.id)
+        with platform.store.transaction() as db:
+            db.execute(
+                "INSERT INTO run_attempts(id,task_id,grant_id,run_id,runtime,status,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (attempt.attempt_id, attempt.task_id, attempt.grant_id, attempt.run_id,
+                 attempt.runtime, attempt.status, attempt.created_at, attempt.updated_at),
+            )
+            # 模拟兼容投影已终结但 Attempt 尚未终结；恢复必须以事实账本为准。
+            db.execute("UPDATE runs SET status='succeeded' WHERE id=?", (old.id,))
+
+        coordinator = platform.execution
+        coordinator.submit_attempt = lambda command, resumed_grant: pytest.fail(
+            "running Attempt 不应进入新的 dispatch")
+        command = request("execution.resume", "resume-consistency", task_id=task.id,
+                          grant_id=grant.grant_id)
+        with pytest.raises(PermissionError, match="恢复必须来自同一 Task"):
+            coordinator.resume_attempt(command, attempt.attempt_id, grant)
 
 
 def test_cross_request_cancel_only_live_handle(sample, tmp_path):

@@ -58,6 +58,19 @@ def role_org(platform, task):
     return platform.organization.get_role(task.owner_role_id).organization_id
 
 
+def test_runtime_factory_failure_finishes_unstarted_execution(scope):
+    platform, _, _, task, _, appointment, execution = scope
+    platform._runtime_factory = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError('factory failed'))
+
+    with pytest.raises(RuntimeError, match='factory failed'):
+        platform.run(task.id, 'python', execution_id=execution.id, token=appointment.token)
+
+    current = platform.organization.get_execution(execution.id)
+    assert current.status == 'blocked' and current.cleanup == 'not_started'
+    assert platform.tasks.get(task.id).status == 'blocked'
+    assert platform.tasks.runs(task.id) == []
+
+
 @pytest.mark.parametrize('identity', ['missing', 'stale', 'wrong_task'])
 def test_invalid_authority_never_calls_program_or_creates_run(scope, identity):
     platform, workspace, _, task, _, appointment, execution = scope

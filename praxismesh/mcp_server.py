@@ -230,29 +230,34 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
     if enable_execution:
         @server.tool()
         async def task_run(runtime: str = "claude-code", model: str | None = None,
-                           timeout: float = 600, session_id: str | None = None) -> dict[str, Any]:
+                           timeout: float = 600, session_id: str | None = None,
+                           idempotency_key: str | None = None) -> dict[str, Any]:
             """明确执行当前 Task；仍走 Platform.run 和原生审批，不重试、不自动验收。"""
             if not math.isfinite(timeout) or timeout <= 0:
                 raise ValueError("timeout 必须是有限正数")
             # 不阻塞 stdio 事件循环，其他读取／明确 run_cancel 请求仍可处理。
             return await asyncio.to_thread(execute_run, lambda api: api.run(
-                task_id, runtime, model=model, timeout=timeout, session_id=session_id))
+                task_id, runtime, model=model, timeout=timeout, session_id=session_id,
+                idempotency_key=idempotency_key))
 
         if bindings:
             @server.tool()
-            async def task_run_adaptive(features: dict[str, Any]) -> dict[str, Any]:
+            async def task_run_adaptive(features: dict[str, Any],
+                                        idempotency_key: str | None = None) -> dict[str, Any]:
                 """对尚无 Run 的固定 Task 一次派工；只消费宿主绑定，不接受历史或升级批准。"""
                 requirements = _features(features)
+                if idempotency_key is not None:
+                    raise ValueError("adaptive execution 暂不接受幂等键；请使用固定 Runtime 的 task_run")
                 return await asyncio.to_thread(execute_run, lambda api: api.run_adaptive(
                     task_id, requirements, bindings=bindings, profiles=profiles,
                     transport="native", allow_upgrade=False), fresh=True)
 
         @server.tool()
-        async def run_cancel(run_id: str) -> dict[str, Any]:
+        async def run_cancel(run_id: str, idempotency_key: str | None = None) -> dict[str, Any]:
             """明确取消当前 Task 的 Run；不根据历史 PID 杀进程。"""
             with platform() as api:
                 scoped_run(api, run_id)
-                return {"result": api.cancel(run_id)}
+                return {"result": api.cancel(run_id, idempotency_key=idempotency_key)}
 
     return server
 

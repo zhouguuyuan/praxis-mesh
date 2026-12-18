@@ -57,6 +57,12 @@ app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 
 Run POST 当前是同步执行请求；其他线程仍可消费实际 SSE、查询 Run、请求取消。浏览器断开不等于取消 Runtime。不要把 HTTP 完成、进程退出或模型回合结束当作任务目标完成。
 
+### 写请求幂等与协议事实
+
+`POST /api/tasks`、`POST /api/tasks/{id}/runs`、取消、恢复和完成请求可在 JSON 中携带可选 `idempotency_key`。同一 key 必须重复提交相同 command 与 payload，已应用请求返回第一次持久化结果；payload 不同返回 HTTP 409 `conflict`，已有 pending 请求返回 `in_flight`，历史失败请求返回 `already_failed`，均不自动重放。带宿主 callback、Runtime 对象或私有运行参数的请求不能通过 key 复用。
+
+平台在同一 SQLite 真源中记录协议 `CommandEnvelope`、`ExecutionGrant`、`RunAttempt`、`Observation`、`Receipt` 与 `Attestation`，同时维护旧 Task／Run／Events JSON 投影。HTTP 返回的 Run 仍是兼容投影；需要核对一次执行的事实时，应读取 Run、事件和明确的恢复／验收状态，而不能把 HTTP 200 或 Run 结束当作业务完成。详见[协议说明](PROTOCOL.md)。
+
 Task 完成接口记录的是显式 `caller_attestation`，不是服务端独立验证了测试／业务结果；调用方应提供真实可核验的产物与证据。没有证据时保持等待验收。
 
 ## 工作空间记忆管理

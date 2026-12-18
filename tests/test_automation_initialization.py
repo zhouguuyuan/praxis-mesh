@@ -148,7 +148,7 @@ def test_partial_schema_is_completed_without_replacing_existing_jobs(scope):
     service = automation.AutomationService(store)
     assert len(objects(store)) == 4
     assert service.job("retained")["callback"] == "trusted"
-    assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 7
+    assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 8
 
 
 def test_concurrent_cold_initialization_uses_independent_connections(scope):

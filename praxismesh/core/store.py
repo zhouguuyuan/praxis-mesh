@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import sqlite3
+import stat
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -78,12 +79,16 @@ class Store:
     def __init__(self, home: str | Path | None = None):
         self.home = data_home(home)
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if stat.S_IMODE(self.home.stat().st_mode) & 0o077:
+            raise PermissionError("PraxisMesh 数据目录必须是私有目录（仅所有者可访问）；不会自动 chmod 用户数据")
         self.path = self.home / "platform.sqlite3"
         if self.path.is_symlink():
             raise ValueError("平台数据库不能是符号链接")
         # 在 SQLite 打开前限制新文件权限；不改变调用方 umask。
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         os.close(fd)
+        if stat.S_IMODE(self.path.stat().st_mode) & 0o077:
+            raise PermissionError("PraxisMesh 数据库必须是私有文件（仅所有者可访问）；不会自动 chmod 用户数据")
         self.connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys=ON")
@@ -92,12 +97,17 @@ class Store:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4, 5, 6, 7):
+            if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8):
                 raise ValueError(f"不支持数据库版本 {version}；请使用匹配版本，不能自动降级")
             mode = self.connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode.lower() != "wal":
                 self.connection.execute("PRAGMA journal_mode=WAL")
-            if version < 7:
+            attempt_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(run_attempts)")}
+            grant_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(execution_grants)")}
+            needs_protocol_upgrade = (version < 8 or
+                                      not {"command_id", "execution_id"}.issubset(attempt_columns) or
+                                      "execution_id" not in grant_columns)
+            if needs_protocol_upgrade:
                 from .organization_schema import migrate
                 # 初建、历史升级与组织迁移是同一次提交；executescript 会隐式提交，
                 # 因此与组织迁移一样逐条执行受控 DDL，不在失败时留下中间版本。
@@ -140,7 +150,7 @@ class Store:
             raise
 
     @contextmanager
-    def schema_transaction(self):
+    def atomic(self):
         """扩展初始化独立提交或使用 savepoint；不取得调用方事务的提交权。"""
         if not self.connection.in_transaction:
             with self.transaction() as db:
@@ -157,6 +167,8 @@ class Store:
                 self.connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
                 self.connection.execute(f"RELEASE SAVEPOINT {name}")
             raise
+
+    schema_transaction = atomic
 
     @staticmethod
     def emit(db, kind: str, *, workspace_id=None, task_id=None, run_id=None, payload=None):

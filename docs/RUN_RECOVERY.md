@@ -10,7 +10,7 @@
 - 其 Runtime 当前可用且声明 `resume` 能力（不支持时在该行说明原因）；
 - 任务没有活跃 Run，且未验收成功。
 
-确认后创建一次新 Run，使用同一 Runtime 与 Session；可能消耗原生额度，不会自动重试、换模型或判定任务完成。平台仍校验 Session 必须来自当前 Task 且 Runtime 相同，不能借此接入其他任务的会话。等价 CLI：
+确认后创建一次新 Run 和新的 `RunAttempt`，使用同一 Runtime 与 Session；旧 Attempt／Run 不覆写。可能消耗原生额度，不会自动重试、换模型或判定任务完成。平台仍校验 Session 必须来自当前 Task 且 Runtime 相同，不能借此接入其他任务的会话。恢复请求可携带 `idempotency_key`；同一 key 重试只返回原 Run，pending 或失败命令不会自动重放。等价 CLI：
 
 ```bash
 praxismesh run TASK_ID --runtime RUNTIME --resume-from RUN_ID

@@ -363,7 +363,7 @@ class OrganizationService:
             raise ValueError('context 必须为文本')
         if slice_id is not None:
             slice_id = text(slice_id, 'slice_id')
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             workspace = db.execute('SELECT * FROM workspaces WHERE id=?', (workspace_id,)).fetchone()
             if workspace is None or workspace['status'] == 'recycled':
                 raise ValueError('工作空间不存在或已回收')
@@ -396,7 +396,7 @@ class OrganizationService:
 
     def accept_task(self, task_id, evidence):
         """人类宿主验收入口；不冒充失效 Agent 的带 token 提交。"""
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             task = self.tasks.get(task_id)
             if task.owner_role_id is None or task.status in {'done','succeeded','cancelled'}:
                 raise ValueError('任务不属于组织或已终结')
@@ -530,7 +530,7 @@ class OrganizationService:
     def checkpoint(self, execution_id, token, data):
         if not isinstance(data, dict) or len(encode(data)) > 256_000:
             raise ValueError('检查点须为不超过 256000 字符的 JSON 对象')
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             execution = self._execution(execution_id, token)
             db.execute('UPDATE executions SET checkpoint_json=?,updated_at=? WHERE id=?', (encode(data), self.clock(), execution_id))
             Store.emit(db, 'execution.checkpoint', task_id=execution.task_id, payload={'execution_id': execution_id})
@@ -539,7 +539,7 @@ class OrganizationService:
     def finish(self, execution_id, token, status, evidence=None):
         if status not in {'done', 'failed', 'blocked', 'interrupted', 'cancelled'}:
             raise ValueError('未知执行终态')
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             execution = self._execution(execution_id, token)
             task = self.tasks.get(execution.task_id)
             if execution.cleanup in {'active', 'unknown'} or db.execute("SELECT 1 FROM internal_executors WHERE execution_id=? AND status='active'", (execution_id,)).fetchone():
@@ -1107,7 +1107,7 @@ class OrganizationService:
                 run = self.tasks.get_run(execution.run_id)
                 if run.status in {'pending', 'running'}:
                     result = run.result | {'organization_cleanup': 'confirmed', 'owner_stopped': True, 'evidence': evidence, 'outcome': 'unknown'}
-                    db.execute("UPDATE runs SET status='unknown',result_json=?,updated_at=? WHERE id=?", (encode(result), self.clock(), run.id))
+                    self.tasks._finish_run(db, run.id, "unknown", result, run.process_exit_code, run.session_id)
             Store.emit(db, 'execution.cleanup_confirmed', task_id=execution.task_id, payload={'execution_id': execution_id, 'evidence': evidence, 'authority': 'caller_attestation'})
         return self.get_execution(execution_id)
 

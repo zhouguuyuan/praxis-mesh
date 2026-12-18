@@ -131,7 +131,7 @@ def test_v6_upgrade_is_atomic_and_preserves_legacy_scope_without_guessing(scoped
     def reopen(_):
         with Platform(platform.store.home) as restored:
             row = restored.organization.get_directive(original['id'])
-            assert restored.store.connection.execute('PRAGMA user_version').fetchone()[0] == 7
+            assert restored.store.connection.execute('PRAGMA user_version').fetchone()[0] == 8
             assert row['workspace_id'] is None and row['role_id'] == roles[0].id
             assert row['content'] == original['content']
             assert restored.store.connection.execute('PRAGMA foreign_key_check').fetchall() == []

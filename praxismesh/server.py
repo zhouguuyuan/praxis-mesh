@@ -17,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .commands import CommandAlreadyFailed, CommandError, CommandInFlight
+
 _LOCAL = {"localhost", "127.0.0.1", "::1"}
 _MAX_BODY = 256 * 1024
 
@@ -66,6 +68,7 @@ class TaskInput(BaseModel):
     context: str = Field(default="", max_length=64_000)
     constraints: list[str] = Field(default_factory=list, max_length=100)
     acceptance: list[str] = Field(min_length=1, max_length=100)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class RunInput(BaseModel):
@@ -78,17 +81,20 @@ class RunInput(BaseModel):
     terminal: StrictBool = False
     execution_mode: Literal["managed", "native"] | None = None
     channel: str | None = Field(default=None, min_length=1, max_length=64)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class RecoverInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # 只接受调用方明确确认原宿主已停止；缺省或 false 均拒绝。
     owner_stopped: Literal[True]
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class CompletionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence: dict[str, str] = Field(min_length=1, max_length=100)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class PluginDirectoryInput(BaseModel):
@@ -319,6 +325,12 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
+    @app.exception_handler(CommandError)
+    async def command_conflict(request: Request, exc: CommandError):
+        code = "in_flight" if isinstance(exc, CommandInFlight) else (
+            "already_failed" if isinstance(exc, CommandAlreadyFailed) else "conflict")
+        return JSONResponse({"detail": str(exc), "code": code, "automatic_retry": False}, status_code=409)
+
     @app.exception_handler(ValueError)
     async def invalid_input(request: Request, exc: ValueError):
         code = getattr(exc, "code", None)
@@ -431,7 +443,7 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
         with platform() as service:
             return _data(service.create_task(body.workspace_id, body.goal, context=body.context,
                                              constraints=body.constraints, acceptance=body.acceptance,
-                                             role_id=body.role_id))
+                                             role_id=body.role_id, idempotency_key=body.idempotency_key))
 
     @app.get("/api/tasks/{task_id}/runs")
     def runs(task_id: str):
@@ -445,12 +457,13 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             options = {key: getattr(body, key) for key in ("execution_mode", "channel")
                        if getattr(body, key) is not None}
             return _data(service.run(task_id, body.runtime, model=body.model, timeout=body.timeout,
-                                     session_id=body.session_id, access=body.access, terminal=body.terminal, **options))
+                                     session_id=body.session_id, access=body.access, terminal=body.terminal,
+                                     idempotency_key=body.idempotency_key, **options))
 
     @app.post("/api/tasks/{task_id}/complete")
     def complete(task_id: str, body: CompletionInput):
         with platform() as service:
-            return _data(service.complete_task(task_id, body.evidence))
+            return _data(service.complete_task(task_id, body.evidence, idempotency_key=body.idempotency_key))
 
     @app.post("/api/runs/{run_id}/cancel")
     def cancel(run_id: str):
@@ -648,7 +661,8 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/tasks/{task_id}/runs/{run_id}/recover")
     def recover_run(task_id: str, run_id: str, body: RecoverInput):
         # 与 CLI recover 同一实现：本服务仍持有时拒绝；不杀进程、不重放，只把孤儿 Run 标为 Unknown。
-        return _data(terminal_call(task_id, run_id, "recover", owner_stopped=body.owner_stopped))
+        return _data(terminal_call(task_id, run_id, "recover", owner_stopped=body.owner_stopped,
+                                    idempotency_key=body.idempotency_key))
 
     @app.get("/api/tasks/{task_id}/runs/{run_id}/logs")
     def run_logs(task_id: str, run_id: str, stream: Literal["stdout", "stderr"] = "stdout",

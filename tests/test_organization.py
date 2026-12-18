@@ -1,4 +1,5 @@
 """组织核心的真实 SQLite/文件系统验收，不调用模型。"""
+import os
 import sqlite3
 
 import pytest
@@ -222,15 +223,19 @@ def test_idle_agent_lifecycle_is_independent_from_appointment(organization):
 
 def test_v3_migration_does_not_assign_old_tasks_or_import_deployment(tmp_path):
     home = tmp_path / 'data'
-    home.mkdir()
-    db = sqlite3.connect(home / 'platform.sqlite3')
+    home.mkdir(mode=0o700)
+    db_path = home / 'platform.sqlite3'
+    fd = os.open(db_path, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    db_path.chmod(0o600)
+    db = sqlite3.connect(db_path)
     db.executescript(_SCHEMA)
     db.execute("INSERT INTO workspaces VALUES('old-w',?,'persistent','active',1,1,'deny')", (str(tmp_path),))
     db.execute("INSERT INTO tasks VALUES('old-t','old-w','old-s','old goal','','[]','[\"accept\"]','pending',1,1)")
     db.commit()
     db.close()
     with Platform(home) as p:
-        assert p.store.connection.execute('PRAGMA user_version').fetchone()[0] == 7
+        assert p.store.connection.execute('PRAGMA user_version').fetchone()[0] == 8
         assert p.tasks.get('old-t').owner_role_id is None
         assert p.organization.list() == []
         assert len(p.store.connection.execute('PRAGMA table_info(tasks)').fetchall()) == 10

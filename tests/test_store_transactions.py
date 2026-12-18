@@ -1,4 +1,5 @@
 """数据库迁移与领域事件共用显式事务，失败不能留下半成品。"""
+import os
 import sqlite3
 
 import pytest
@@ -11,8 +12,11 @@ from praxismesh.workspaces import WorkspaceManager
 @pytest.mark.parametrize("version", [0, 1, 2, 3])
 def test_migration_failure_rolls_back_entire_upgrade(tmp_path, monkeypatch, version):
     home = tmp_path / "data"
-    home.mkdir()
+    home.mkdir(mode=0o700)
     path = home / "platform.sqlite3"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    path.chmod(0o600)
     with sqlite3.connect(path) as db:
         if version:
             db.executescript(_SCHEMA)
@@ -45,13 +49,40 @@ def test_migration_failure_rolls_back_entire_upgrade(tmp_path, monkeypatch, vers
     # 修复后可直接重开同一个目录，无需删除失败数据库或猜测迁移归属。
     monkeypatch.setattr(organization_schema, "migrate", migrate)
     with Store(home) as store:
-        assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert store.connection.execute("PRAGMA user_version").fetchone()[0] == 8
         if version:
             assert WorkspaceManager(store).get("existing").status == "active"
         else:
             project = tmp_path / "project"
             project.mkdir()
             WorkspaceManager(store).attach(project)
+
+
+def test_v8_draft_database_adds_missing_protocol_columns(tmp_path):
+    home = tmp_path / "draft"
+    with Store(home) as store:
+        with store.transaction() as db:
+            db.execute("DROP INDEX attempt_by_command_id")
+            db.execute("CREATE UNIQUE INDEX legacy_fencing_unique ON execution_grants(fencing_token)")
+            db.execute("ALTER TABLE run_attempts DROP COLUMN command_id")
+            db.execute("ALTER TABLE run_attempts DROP COLUMN execution_id")
+            db.execute("ALTER TABLE execution_grants DROP COLUMN execution_id")
+            db.execute("PRAGMA user_version=8")
+
+    with Store(home) as upgraded:
+        attempts = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(run_attempts)")}
+        grants = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(execution_grants)")}
+        assert {"command_id", "execution_id"} <= attempts
+        assert "execution_id" in grants
+        assert upgraded.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='attempt_by_command_id'"
+        ).fetchone()
+        fencing_indexes = upgraded.connection.execute(
+            "PRAGMA index_list(execution_grants)"
+        ).fetchall()
+        assert not any(row[2] and [item[2] for item in upgraded.connection.execute(
+            f"PRAGMA index_info({row[1]!r})"
+        )] == ["fencing_token"] for row in fencing_indexes)
 
 
 def test_sqlite_automatic_rollback_preserves_original_error(tmp_path):

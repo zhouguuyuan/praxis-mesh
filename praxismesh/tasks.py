@@ -5,6 +5,7 @@ import json
 import time
 from dataclasses import asdict
 
+from .core.attempts import project_run
 from .core.models import TERMINAL_RUN, TERMINAL_TASK, Run, Task
 from .core.store import Store, encode, new_id
 
@@ -107,7 +108,7 @@ class TaskManager:
             raise ValueError("touch_workspace 必须是明确 bool，仅表示本次操作是否属于项目使用")
         runtime, now = text(runtime, "runtime"), time.time()
         run_id = new_id("run")
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             task = self.get(task_id)
             if task.owner_role_id is not None:
                 from .organization import OrganizationService
@@ -140,11 +141,12 @@ class TaskManager:
                 raise ValueError("只能启动 pending 运行")
             db.execute("UPDATE runs SET status='running',updated_at=? WHERE id=?", (time.time(), run_id))
             task = self.get(run.task_id)
+            project_run(db, self.get_run(run_id), task.workspace_id)
             Store.emit(db, "run.started", workspace_id=task.workspace_id, task_id=task.id, run_id=run_id)
         return self.get_run(run_id)
 
     def finish_run(self, run_id: str, status: str, result: dict, process_exit_code=None, session_id=None) -> Run:
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             return self._finish_run(db, run_id, status, result, process_exit_code, session_id)
 
     def _finish_run(self, db, run_id, status, result, process_exit_code=None, session_id=None):
@@ -161,12 +163,13 @@ class TaskManager:
         next_task = {"succeeded": "awaiting_acceptance", "blocked": "blocked", "unknown": "unknown", "failed": "failed", "cancelled": "cancelled"}[status]
         if task.owner_role_id is None:
             db.execute("UPDATE tasks SET status=?,updated_at=? WHERE id=?", (next_task, now, task.id))
+        project_run(db, self.get_run(run_id), task.workspace_id)
         Store.emit(db, "run." + status, workspace_id=task.workspace_id, task_id=task.id, run_id=run_id, payload=result)
         return self.get_run(run_id)
 
     def complete(self, task_id: str, evidence: dict[str, str]) -> Task:
         """调用方对每条验收给出实际证据；平台不冒充领域验收者。"""
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             task = self.get(task_id)
             if task.owner_role_id is not None:
                 raise PermissionError("角色任务须由带 fencing token 的 Execution 完成")

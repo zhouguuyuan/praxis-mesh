@@ -8,6 +8,12 @@
 
 Core 仅包含纯数据对象和 SQLite。Workspace、Task、Run、Agent、Context、Capability 分别表达项目身份、用户目标、一次执行、逻辑执行者、作用域资料及可协商能力。Coordinator/Worker 是逻辑分工，不是自动授权。API 与 MCP 是薄适配，不维护任务镜像。
 
+### v3 执行协议
+
+执行控制面通过 [`docs/PROTOCOL.md`](PROTOCOL.md) 中的 `CommandEnvelope`、`ExecutionGrant`、`RunAttempt`、`Observation`、`Receipt` 和 `Attestation` 分离请求、授权、尝试、事实与验收声明。`Platform.run()` 仍是兼容 façade，实际编排集中在 `ExecutionCoordinator`；旧 `Task`／`Run`／`Events` 是兼容投影，协议表与它们共享同一 SQLite 事务，不创建第二状态源。`Run succeeded` 只推进 `awaiting_acceptance`，不自动完成 Task。
+
+所有入口的可重试写操作可携带 `idempotency_key`。同一 key 只返回原结果；payload 冲突、pending、已失败命令分别保留为冲突、in-flight 或失败事实，不自动重放。Runtime、Provider、账号、模型、费用和原生审批仍由外部 Runtime 拥有；无法真实 enforce 的 capability／budget 不会被协议字段伪装成授权。
+
 ## 唯一状态与事务
 
 - `platform.sqlite3` 保存工作空间、任务、运行、事件、显式记忆和项目地图。领域写入与事件同事务提交。

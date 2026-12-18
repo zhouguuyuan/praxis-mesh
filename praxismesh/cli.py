@@ -90,6 +90,7 @@ def parser():
     create.add_argument("--context", default="")
     create.add_argument("--constraint", action="append", default=[])
     create.add_argument("--accept", action="append", required=True, help="可重复的明确验收条件")
+    create.add_argument("--idempotency-key", help="可选持久幂等键；同键不同目标会拒绝")
     listing = tasks.add_parser("list")
     listing.add_argument("workspace_id")
     for action in ("show", "runs", "cancel"):
@@ -99,6 +100,7 @@ def parser():
     complete.add_argument("id")
     complete.add_argument("--evidence", type=Path, required=True, help="验收条件到实际证据的 JSON 对象；不代表平台独立验收")
     complete.add_argument("--git-path", action="append", help="显式启用本次 Auto Git：验收后为这些相对文件创建隔离快照；不移动分支")
+    complete.add_argument("--idempotency-key", help="可选持久幂等键；同键不同证据会拒绝")
     depend = tasks.add_parser("depend")
     depend.add_argument("id")
     depend.add_argument("source_task_id")
@@ -133,6 +135,7 @@ def parser():
     run.add_argument("--timeout", type=float)
     run.add_argument("--resume-from", help="当前任务的历史 Run ID")
     run.add_argument("--access", choices=["read-only", "read-write"], default="read-write")
+    run.add_argument("--idempotency-key", help="可选持久幂等键；带宿主私有 Runtime 参数时不能使用")
     adaptive = commands.add_parser("run-adaptive", help="按任务需求选择显式绑定的 Sub/Super，一次执行，不自动升级或重放")
     adaptive.add_argument("task_id")
     adaptive.add_argument("--features", type=Path, required=True, help="TaskFeatures JSON；不能用模型名猜能力")
@@ -142,8 +145,10 @@ def parser():
     recover = commands.add_parser("recover", help="原宿主崩溃后的显式状态恢复；不自动重放或假称进程已清理")
     recover.add_argument("run_id")
     recover.add_argument("--owner-stopped", action="store_true", help="调用方确认原宿主已停止；仍须核实原生副作用")
+    recover.add_argument("--idempotency-key", help="可选持久幂等键；同键不同 Run 会拒绝")
     cancel = commands.add_parser("cancel", help="仅取消本服务进程仍持有的 Run；不能凭旧 PID 杀进程")
     cancel.add_argument("run_id")
+    cancel.add_argument("--idempotency-key", help="可选持久幂等键；同键重复请求返回原结果")
     maps = commands.add_parser("map").add_subparsers(dest="action", required=True)
     for action in ("scan", "show"):
         cmd = maps.add_parser(action)
@@ -356,7 +361,8 @@ def dispatch(args, platform):
         if args.action == "create":
             return platform.create_task(args.workspace_id, args.goal, context=args.context,
                                         constraints=args.constraint, acceptance=args.accept,
-                                        role_id=args.role_id, slice_id=args.slice_id)
+                                        role_id=args.role_id, slice_id=args.slice_id,
+                                        idempotency_key=args.idempotency_key)
         if args.action == "list":
             return manager.list(args.workspace_id)
         if args.action == "show":
@@ -366,8 +372,9 @@ def dispatch(args, platform):
         if args.action == "complete":
             evidence = json.loads(args.evidence.read_text(encoding="utf-8"))
             if args.git_path:
-                return platform.complete_with_git(args.id, evidence, paths=args.git_path)
-            return platform.complete_task(args.id, evidence)
+                return platform.complete_with_git(args.id, evidence, paths=args.git_path,
+                                                  idempotency_key=args.idempotency_key)
+            return platform.complete_task(args.id, evidence, idempotency_key=args.idempotency_key)
         if args.action == "depend":
             return manager.depend(args.id, args.source_task_id, args.summary)
         if args.action == "message":
