@@ -72,7 +72,7 @@ def test_v8_draft_database_adds_missing_protocol_columns(tmp_path):
     with Store(home) as upgraded:
         attempts = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(run_attempts)")}
         grants = {row[1] for row in upgraded.connection.execute("PRAGMA table_info(execution_grants)")}
-        assert {"command_id", "execution_id"} <= attempts
+        assert {"command_id", "execution_id", "resumed_from_attempt_id"} <= attempts
         assert "execution_id" in grants
         assert upgraded.connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='index' AND name='attempt_by_command_id'"

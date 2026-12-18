@@ -367,10 +367,30 @@ class Platform:
             active = (str(self.store.home), run_id) in _ACTIVE
         if active or owner_stopped is not True:
             raise ValueError("原运行仍在本服务中，或尚未确认原宿主已停止；先联系原宿主，不自动重复执行")
-        return self.tasks.finish_run(run_id, "unknown", {
+        run = self.tasks.finish_run(run_id, "unknown", {
             "reason": "调用方确认原宿主已停止，释放状态占用；原生进程和副作用需另行核实",
             "authority": "caller_attestation", "native_cleanup": "unknown", "automatic_replay": False,
         })
+        # 若宿主在 command handler 中崩溃，原 command 可能仍是 pending。
+        # 恢复只把它终结为不可自动重放的 failed，不凭恢复动作重放 Runtime。
+        with self.store.atomic() as db:
+            row = db.execute(
+                "SELECT a.command_id, c.command FROM run_attempts a "
+                "LEFT JOIN protocol_commands c ON c.id=a.command_id WHERE a.run_id=?",
+                (run_id,),
+            ).fetchone()
+            if row and row["command_id"] and row["command"]:
+                error = {"type": "UnknownExecution", "message": "宿主已停止；原 command 不可自动重放"}
+                if db.execute(
+                    "UPDATE protocol_commands SET status='failed',error_json=?,updated_at=? "
+                    "WHERE id=? AND status='pending'",
+                    (encode(error), time.time(), row["command_id"]),
+                ).rowcount:
+                    Store.emit(db, "command.failed", workspace_id=self.tasks.get(run.task_id).workspace_id,
+                               task_id=run.task_id,
+                               payload={"command_id": row["command_id"], "command": row["command"],
+                                        "reason": error["message"]})
+        return run
 
     def program(self, task_id, operation, callback, *, touch_workspace=True, execution_id=None, token=None):
         """可信宿主同步操作；角色任务须显式绑定有效 Execution，不创建替身 Agent。

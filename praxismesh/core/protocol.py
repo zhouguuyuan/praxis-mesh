@@ -191,6 +191,7 @@ class RunAttempt:
     attempt_id: str = field(default_factory=lambda: protocol_id("attempt"))
     run_id: str | None = None
     unknown_reason: str | None = None
+    resumed_from_attempt_id: str | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -201,6 +202,7 @@ class RunAttempt:
             raise ValueError("未知 attempt status")
         object.__setattr__(self, "run_id", _optional_text(self.run_id, "run_id"))
         object.__setattr__(self, "unknown_reason", _optional_text(self.unknown_reason, "unknown_reason", max_length=2000))
+        object.__setattr__(self, "resumed_from_attempt_id", _optional_text(self.resumed_from_attempt_id, "resumed_from_attempt_id"))
         object.__setattr__(self, "created_at", _finite(self.created_at, "created_at"))
         object.__setattr__(self, "updated_at", _finite(self.updated_at, "updated_at"))
 

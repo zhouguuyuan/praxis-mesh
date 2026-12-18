@@ -131,21 +131,29 @@ class ExecutionCoordinator:
 
     def submit_attempt(self, command: CommandEnvelope, grant: ExecutionGrant) -> RunAttempt:
         name = "execution.resume" if grant.session_id is not None else "execution.submit"
+        expected = {"task_id": grant.task_id, "grant_id": grant.grant_id}
+        if name == "execution.resume":
+            source = command.payload.get("resume_from_attempt_id")
+            if not isinstance(source, str) or not source.strip():
+                raise PermissionError("恢复命令必须明确指定历史 Attempt")
+            expected["resume_from_attempt_id"] = source
         if (command.command != name or command.actor != grant.actor or command.authority != grant.authority
-                or command.payload != {"task_id": grant.task_id, "grant_id": grant.grant_id}):
+                or command.payload != expected):
             raise PermissionError("命令与授权范围不一致")
 
         def submit(cmd):
             if self._grant(grant.grant_id) != grant:
                 raise PermissionError("授权已变化")
             return self._execute(cmd, grant, grant.task_id, grant.runtime, access=grant.access,
-                                 session_id=grant.session_id).id
+                                 session_id=grant.session_id,
+                                 resume_from_attempt_id=expected.get("resume_from_attempt_id")).id
 
         return self.attempt_for(self.commands.dispatch(command, submit))
 
     def attempt_for(self, run_id):
         row = self.store.connection.execute(
-            "SELECT id AS attempt_id,task_id,grant_id,run_id,runtime,status,unknown_reason,created_at,updated_at "
+            "SELECT id AS attempt_id,task_id,grant_id,run_id,runtime,status,unknown_reason,"
+            "resumed_from_attempt_id,created_at,updated_at "
             "FROM run_attempts WHERE run_id=?", (run_id,)).fetchone()
         if not row:
             raise ValueError("Run 没有对应 Attempt")
@@ -155,7 +163,9 @@ class ExecutionCoordinator:
         row = self.store.connection.execute(
             "SELECT a.status AS attempt_status, r.* FROM run_attempts a "
             "JOIN runs r ON a.run_id=r.id WHERE a.id=?", (attempt_id,)).fetchone()
-        if (not row or not grant.session_id or row["attempt_status"] in ("pending", "running")
+        if (command.command != "execution.resume"
+                or command.payload.get("resume_from_attempt_id") != attempt_id
+                or not row or not grant.session_id or row["attempt_status"] in ("pending", "running")
                 or (row["task_id"], row["runtime"], row["session_id"]) !=
                    (grant.task_id, grant.runtime, grant.session_id)):
             raise PermissionError("恢复必须来自同一 Task 和 Runtime 的历史 Session")
@@ -215,6 +225,7 @@ class ExecutionCoordinator:
         return Attestation(**data)
 
     def _execute(self, command, grant, task_id, runtime=None, *, model=None, timeout=None, session_id=None,
+            resume_from_attempt_id=None,
             access: Literal["read-only", "read-write"] = "read-write", terminal=False, on_started=None,
             execution_id=None, token=None,
             owner_protection=False, execution_mode=None, channel=None, include_retrieval=True, **runtime_options):
@@ -332,11 +343,13 @@ class ExecutionCoordinator:
                     raise CommandConflict("授权已消费")
                 run = self.platform.tasks.create_run(task_id, runtime, resume=session_id is not None,
                                                      execution_id=execution_id, token=token)
-                attempt = RunAttempt(task_id, grant.grant_id, runtime, run_id=run.id)
+                attempt = RunAttempt(task_id, grant.grant_id, runtime, run_id=run.id,
+                                     resumed_from_attempt_id=resume_from_attempt_id)
                 db.execute("INSERT INTO run_attempts(id,task_id,grant_id,run_id,runtime,status,created_at,"
-                           "updated_at,command_id,execution_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           "updated_at,command_id,execution_id,resumed_from_attempt_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                            (attempt.attempt_id, task_id, grant.grant_id, run.id, runtime, attempt.status,
-                            attempt.created_at, attempt.updated_at, command.command_id, execution_id))
+                            attempt.created_at, attempt.updated_at, command.command_id, execution_id,
+                            resume_from_attempt_id))
                 Store.emit(db, "attempt.created", workspace_id=workspace.id, task_id=task_id, run_id=run.id,
                            payload={"attempt_id": attempt.attempt_id, "command_id": command.command_id})
                 if terminal or selection:

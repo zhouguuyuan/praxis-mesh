@@ -434,9 +434,11 @@ def dispatch(args, platform):
         if args.terminal:
             from .cli_terminal import run_terminal
             return run_terminal(platform, args.task_id, runtime, model=args.model, timeout=args.timeout,
-                                session_id=session_id, access=args.access, **options)
+                                session_id=session_id, access=args.access,
+                                idempotency_key=args.idempotency_key, **options)
         return platform.run(args.task_id, runtime, model=args.model, timeout=args.timeout,
-                            session_id=session_id, access=args.access, **options)
+                            session_id=session_id, access=args.access,
+                            idempotency_key=args.idempotency_key, **options)
     if args.command == "run-adaptive":
         from .orchestration import TaskFeatures, Failure, ModelProfile, RuntimeBinding
 
@@ -471,9 +473,10 @@ def dispatch(args, platform):
         return platform.run_adaptive(args.task_id, features, bindings=bindings, profiles=profiles,
                                      transport=args.transport)
     if args.command == "recover":
-        return platform.recover(args.run_id, owner_stopped=args.owner_stopped)
+        return platform.recover(args.run_id, owner_stopped=args.owner_stopped,
+                                idempotency_key=args.idempotency_key)
     if args.command == "cancel":
-        cancelled = platform.cancel(args.run_id)
+        cancelled = platform.cancel(args.run_id, idempotency_key=args.idempotency_key)
         if not cancelled:
             raise ValueError("当前服务没有可取消的活跃 Runtime；请向启动该运行的 API 服务请求，不根据旧 PID 强杀")
         return {"cancel_requested": True, "run_id": args.run_id}

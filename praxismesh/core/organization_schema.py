@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS run_attempts (
  created_at REAL NOT NULL,
  updated_at REAL NOT NULL,
  command_id TEXT REFERENCES protocol_commands(id),
- execution_id TEXT REFERENCES executions(id)
+ execution_id TEXT REFERENCES executions(id),
+ resumed_from_attempt_id TEXT REFERENCES run_attempts(id)
 );
 
 CREATE INDEX IF NOT EXISTS run_attempts_task ON run_attempts(task_id, created_at);
@@ -81,6 +82,26 @@ CREATE TABLE IF NOT EXISTS protocol_attestations (
 );
 CREATE INDEX IF NOT EXISTS protocol_attestations_task ON protocol_attestations(task_id, created_at);
 """
+
+
+_ATTEMPT_BINDING_TRIGGERS = (
+    """
+    CREATE TRIGGER IF NOT EXISTS run_attempt_task_match_insert
+    BEFORE INSERT ON run_attempts
+    WHEN NEW.run_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM runs WHERE id=NEW.run_id AND task_id=NEW.task_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'run_attempt task does not match run'); END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS run_attempt_task_match_update
+    BEFORE UPDATE OF run_id, task_id ON run_attempts
+    WHEN NEW.run_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM runs WHERE id=NEW.run_id AND task_id=NEW.task_id
+    )
+    BEGIN SELECT RAISE(ABORT, 'run_attempt task does not match run'); END
+    """,
+)
 
 
 def _has_global_fencing_unique(db):
@@ -122,10 +143,11 @@ def _rebuild_protocol_tables_without_global_fence_unique(db):
     attempt_columns = {row[1] for row in db.execute("PRAGMA table_info(run_attempts_legacy_fence)")}
     db.execute(
         "INSERT INTO run_attempts "
-        "(id,task_id,grant_id,run_id,runtime,status,unknown_reason,created_at,updated_at,command_id,execution_id) "
+        "(id,task_id,grant_id,run_id,runtime,status,unknown_reason,created_at,updated_at,command_id,execution_id,resumed_from_attempt_id) "
         "SELECT id,task_id,grant_id,run_id,runtime,status,unknown_reason,created_at,updated_at,"
         f"{'command_id' if 'command_id' in attempt_columns else 'NULL'},"
-        f"{'execution_id' if 'execution_id' in attempt_columns else 'NULL'} "
+        f"{'execution_id' if 'execution_id' in attempt_columns else 'NULL'},"
+        f"{'resumed_from_attempt_id' if 'resumed_from_attempt_id' in attempt_columns else 'NULL'} "
         "FROM run_attempts_legacy_fence"
     )
     db.execute(
@@ -169,6 +191,8 @@ def migrate(db, version=3):
             if statement.strip():
                 db.execute(statement)
     _rebuild_protocol_tables_without_global_fence_unique(db)
+    for statement in _ATTEMPT_BINDING_TRIGGERS:
+        db.execute(statement)
     # 草稿库没有命令关联；保留历史空值，不猜测归属。重复派工记录会使升级原子失败。
     grant_columns = {row[1] for row in db.execute('PRAGMA table_info(execution_grants)')}
     if 'execution_id' not in grant_columns:
@@ -178,6 +202,8 @@ def migrate(db, version=3):
         db.execute('ALTER TABLE run_attempts ADD COLUMN command_id TEXT REFERENCES protocol_commands(id)')
     if 'execution_id' not in attempt_columns:
         db.execute('ALTER TABLE run_attempts ADD COLUMN execution_id TEXT REFERENCES executions(id)')
+    if 'resumed_from_attempt_id' not in attempt_columns:
+        db.execute('ALTER TABLE run_attempts ADD COLUMN resumed_from_attempt_id TEXT REFERENCES run_attempts(id)')
     db.execute('DROP INDEX IF EXISTS one_attempt_per_command')
     db.execute('DROP INDEX IF EXISTS protocol_observations_cursor')
     for column in ('command_id', 'grant_id', 'run_id'):

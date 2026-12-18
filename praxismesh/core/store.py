@@ -105,7 +105,7 @@ class Store:
             attempt_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(run_attempts)")}
             grant_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(execution_grants)")}
             needs_protocol_upgrade = (version < 8 or
-                                      not {"command_id", "execution_id"}.issubset(attempt_columns) or
+                                      not {"command_id", "execution_id", "resumed_from_attempt_id"}.issubset(attempt_columns) or
                                       "execution_id" not in grant_columns)
             if needs_protocol_upgrade:
                 from .organization_schema import migrate
