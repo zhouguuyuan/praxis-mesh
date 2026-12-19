@@ -99,7 +99,7 @@ jobs:
       - name: Check routing, triggers and MCP
         run: python -m pytest tests/test_orchestration.py tests/test_automation.py tests/test_mcp_server.py -q
       - name: Check MCP CLI host contract
-        run: python -m pytest tests/test_mcp_cli.py -q
+        run: python -m pytest tests/test_mcp_cli.py tests/test_agent_setup.py -q
       - name: Check real PTY lifecycle and public runtime registry
         run: python -m pytest tests/test_terminal_runtime.py tests/test_terminal_sdk.py tests/test_runtime_registry.py -q
       - name: Check native model negotiation and actual adaptive runs
@@ -209,7 +209,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: lscpu && free -h && uptime && df -h .
-      - run: python -m pip install -e '.[api,plugins]'
+      - run: python -m pip install -e '.[api,plugins,mcp]'
       - run: npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix apps/web test
       - run: npm --prefix apps/web run build

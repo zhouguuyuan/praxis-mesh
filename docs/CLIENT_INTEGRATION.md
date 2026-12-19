@@ -4,6 +4,18 @@ PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本�
 
 项目内的使用说明与客户端配置是两件事：持久项目可以显式使用 `workspace attach ... --kind persistent --onboard` 写入说明及 `AGENTS.md` 引用，也可选择一次 Agent 项目说明任务；该操作不安装 skill／Hook。预览、文件保护、参数及验收边界见[持久项目接入](PROJECT_ONBOARDING.md)。
 
+## 工作台：选择本机 Agent
+
+完整安装 `python3 scripts/bootstrap.py --open-browser` 后，选择一个已登记的工作空间，打开 **扩展 → 部署到本机 Agent**。检测针对服务所在电脑，不启动 CLI。点「选择部署」核对用户级文件和工作空间，再「确认部署」。没有账号或模型调用步骤。缺少客户端时，安装后点「重新检测」。
+
+- Claude Code：合并两份内置技能、`~/.claude/settings.json` 的 SessionStart（只登记工作区），以及 `~/.claude.json` 的 `mcpServers.praxismesh`。自定义 `CLAUDE_CONFIG_DIR` 时不猜测路径。
+- Codex：两份共享技能及 `${CODEX_HOME:-~/.codex}/config.toml` 的 `mcp_servers.praxismesh`。OpenCode 和 dsh 只接入两份共享技能，不写 Codex 配置。它们共享 `~/.agents`，选择 Codex 部署后无需再装一遍；切换管理入口前先从原入口撤销。
+- MCP 固定到该实例和选定工作空间，**用户的其他项目会话也可读取此工作空间**，不开放任务执行。只需项目级技能时用下方单项预览，不选择整套部署。重开会话验证技能、`/hooks`（Claude Code）及 MCP 的 `workspace_get`，检查返回的工作空间 ID。
+
+在同一入口「撤销部署 → 确认撤销」，然后重开会话。撤销保留原有 bootstrap 技能及其他无关配置；修改已有配置前在原目录生成私有 `.praxismesh-settings-backup-*`，不要上传。自有内容漂移、同名 MCP、跨实例绑定均停止写入。先核对备份，不要用整份旧文件覆盖后续修改。删除实例前先撤销，再按需卸载 bootstrap 的单项接入。
+
+实现沿用 Runtime 发现和 `integration` 的计划、锁与补偿，参考 [Claude Code MCP 作用域](https://code.claude.com/docs/en/mcp) 和 [Codex 配置](https://developers.openai.com/codex/mcp/)。采用 MIT 的 [TOML Kit](https://github.com/python-poetry/tomlkit) 保留无关注释，不引入另一套 [Skills CLI](https://github.com/vercel-labs/skills) 安装器。验证：在已安装 `.[dev,api,mcp]` 的环境执行 `python -m pytest tests/test_agent_setup.py -q`。
+
 ## 适用范围
 
 一键部署 `python3 scripts/bootstrap.py` 默认安装两个内置技能，不注册 Hook、不写 settings。加 `--no-client-skills` 跳过；加 `--with-client-hooks` 会为检测到的 Claude Code 合并 SessionStart，同时保留其他客户端的技能。指定 `--client` 与 `--client-home` 则替代自动部署，仅对该目标部署 platform 和 skills 两个 bundle，包括受支持的 Hook。普通 CLI 使用和工作台刷新不自动写入客户端。

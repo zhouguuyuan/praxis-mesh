@@ -19,6 +19,12 @@ if __name__ == "__main__":
         (home / ".claude/settings.json").write_text(json.dumps({
             "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "SYNTHETIC_SECRET_COMMAND"}]}]}}))
         os.environ["HOME"] = str(home)
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        os.environ.pop("CODEX_HOME", None)
+        executable = home / ".local/bin/claude"
+        executable.parent.mkdir(parents=True)
+        executable.write_text("#!/bin/sh\nexit 1\n")
+        executable.chmod(0o700)
         app = create_app(Path(root) / "state", token="client-browser-test-only",
                          allowed_origins=("http://127.0.0.1:4188",))
         uvicorn.run(app, host="127.0.0.1", port=58788, log_level="warning", access_log=False)

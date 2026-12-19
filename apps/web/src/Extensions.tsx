@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { request } from './api';
+import { AgentSetup } from './AgentSetup';
 import { ClientCapabilities } from './ClientCapabilities';
 import { Marketplace } from './Marketplace';
 
@@ -30,6 +31,7 @@ export function Extensions({workspaceId}:{workspaceId?:string}) {
   const apply=useMutation({mutationFn:()=>request<{blocked:Array<{id:string;message:string}>}>('/profile',{method:'POST',body:JSON.stringify({name:profile})}),onSuccess:changed});
   const error=list.error??install.error??toggle.error??apply.error;
   return <section>
+    <AgentSetup key={`agent-${workspaceId??'user'}`} workspaceId={workspaceId}/>
     <Marketplace/>
     <ClientCapabilities key={workspaceId??'user'} workspaceId={workspaceId}/>
     <h2>平台插件与 Profile</h2><p className="muted">默认禁用。声明权限不是 OS 沙箱；没有受验证隔离的第三方进程不能启用。</p>

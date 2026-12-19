@@ -185,6 +185,10 @@ def _project_guard(root, client, bundle="platform"):
     return path, block, marker.encode()
 
 
+def _client_command(python, home):
+    return [python, "-I", "-m", "praxismesh", "--data-home", str(home)]
+
+
 def _plan(action, client, root, scope, home, python, bundle="platform", *, skill_only=False):
     base, skill, settings_path, receipt_path = _paths(client, root, scope, bundle)
     report = {"status": "planned", "client": client, "bundle": bundle, "scope": scope, "client_home": str(root),
@@ -253,7 +257,7 @@ def _plan(action, client, root, scope, home, python, bundle="platform", *, skill
             changes.append((settings_path, snapshots[settings_path], _encode(settings)))
         changes.append((receipt_path, snapshots[receipt_path], None))
     else:
-        command = shlex.join([python, "-I", "-m", "praxismesh", "--data-home", str(home)])
+        command = shlex.join(_client_command(python, home))
         resource = "SKILL.md" if bundle == "platform" else "DISCOVERY.md"
         content = files("praxismesh").joinpath(f"_client/{resource}").read_text(encoding="utf-8").replace("{{command}}", command)
         hook = {"type": "command", "command": command + " hook --client claude-code", "timeout": 10} if settings_path else None
@@ -318,6 +322,32 @@ def _lock(base):
         yield
 
 
+def _commit(changes):
+    done = []
+    backups = []
+    try:
+        for path, old, new in changes:
+            if path.name in ("settings.json", "settings.local.json", ".claude.json", "config.toml") and old is not None:
+                fd, backup = tempfile.mkstemp(prefix=".praxismesh-settings-backup-", dir=path.parent)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(old)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                backups.append(backup)
+            _replace(path, old, new)
+            done.append((path, old, new))
+    except (OSError, ValueError) as exc:
+        unrestored = []
+        for path, old, new in reversed(done):
+            try:
+                _replace(path, new, old)
+            except (OSError, ValueError):
+                unrestored.append(str(path))
+        detail = f"；补偿恢复未完成，请保留现场：{unrestored}" if unrestored else "；本次已写内容已补偿恢复"
+        raise ValueError(f"接入写入失败：{type(exc).__name__}: {exc}{detail}") from exc
+    return backups
+
+
 def manage(action, *, client, client_home, data_home, scope="user", apply=False, python=None, bundle="platform", skill_only=False):
     """plan/status 无写入；安装和卸载须显式 apply，目标必须由调用者选择。"""
     if client not in CLIENTS or bundle not in ("platform", "skills") or scope not in ("user", "project") or action not in ("plan", "install", "status", "uninstall"):
@@ -333,6 +363,8 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
         raise ValueError("客户端根目录不能包含控制字符，以免破坏本地配置和 Git 忽略规则")
     _safe(root)
     def planned():
+        if scope == "user" and action == "uninstall" and _read(_paths(client, root, scope)[0] / ".praxismesh-agent.json"):
+            raise ValueError("此客户端由工作台整套管理；先在扩展页撤销部署")
         return _plan(action, client, root, scope, home, python, bundle, skill_only=skill_only)
     try:
         report, changes = planned()
@@ -342,28 +374,7 @@ def manage(action, *, client, client_home, data_home, scope="user", apply=False,
             report, changes = planned()
             if not changes:
                 return report
-            done = []
-            backups = []
-            try:
-                for path, old, new in changes:
-                    if path.name in ("settings.json", "settings.local.json") and old is not None:
-                        fd, backup = tempfile.mkstemp(prefix=".praxismesh-settings-backup-", dir=path.parent)
-                        with os.fdopen(fd, "wb") as stream:
-                            stream.write(old)
-                            stream.flush()
-                            os.fsync(stream.fileno())
-                        backups.append(backup)
-                    _replace(path, old, new)
-                    done.append((path, old, new))
-            except (OSError, ValueError) as exc:
-                unrestored = []
-                for path, old, new in reversed(done):
-                    try:
-                        _replace(path, new, old)
-                    except (OSError, ValueError):
-                        unrestored.append(str(path))
-                detail = f"；补偿恢复未完成，请保留现场：{unrestored}" if unrestored else "；本次已写内容已补偿恢复"
-                raise ValueError(f"接入写入失败：{type(exc).__name__}: {exc}{detail}") from exc
+            backups = _commit(changes)
             report["status"] = "removed" if action == "uninstall" else "installed"
             if not skill_only:
                 report["hook_registered"] = bool(client == "claude-code" and bundle == "platform" and action != "uninstall")

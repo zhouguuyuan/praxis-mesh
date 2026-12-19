@@ -62,3 +62,26 @@ test('项目级技能指南预览、确认安装、发现与卸载，不写 sett
     await rm(root,{recursive:true,force:true});
   }
 });
+
+
+test('选择本机 Agent，预览工作空间、安装两份技能和 MCP，再撤销', async({page})=>{
+  const root=await mkdtemp(join(tmpdir(),'praxismesh-agent-'));
+  try {
+    const response=await page.request.post('/api/workspaces',{headers,data:{path:root}});
+    const workspace=(await response.json()).id;
+    await connect(page,workspace);
+    const setup=page.getByRole('region',{name:'本机 Agent 部署'});
+    const row=setup.getByRole('article').filter({hasText:'Claude Code'});
+    await row.getByRole('button',{name:'选择部署'}).click();
+    const preview=page.getByRole('dialog');
+    await expect(preview).toContainText(workspace);
+    await expect(preview).toContainText('.claude.json');
+    await expect(preview).toContainText('settings.json');
+    await expect(preview).toContainText('praxismesh-skills/SKILL.md');
+    await preview.getByRole('button',{name:'确认部署'}).click();
+    await expect(setup).toContainText('已写入配置');
+    await row.getByRole('button',{name:'撤销部署'}).click();
+    await preview.getByRole('button',{name:'确认撤销'}).click();
+    await expect(setup).toContainText('已撤销本次部署');
+  } finally {await rm(root,{recursive:true,force:true});}
+});

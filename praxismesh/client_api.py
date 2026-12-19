@@ -15,7 +15,41 @@ class IntegrationInput(BaseModel):
     apply: StrictBool = False
 
 
+class AgentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client: Literal["claude-code", "codex", "dsh", "opencode"]
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=200)
+    apply: StrictBool = False
+
+
 def install_client_api(app, platform):
+    def installed():
+        with platform() as service:
+            return {row["runtime"] for row in service.runtime_capabilities() if row["installed"]}
+
+    @app.get("/api/agent-setup")
+    def agents():
+        from .agent_setup import inventory
+        return {"agents": inventory(installed())}
+
+    @app.post("/api/agent-setup/{action}")
+    def setup(action: Literal["install", "uninstall"], body: AgentInput):
+        from .agent_setup import deploy
+        from .core.store import data_home
+        workspace = None
+        if action == "install":
+            if body.client not in installed():
+                raise HTTPException(409, "未检测到所选 Agent，请刷新列表")
+            if body.client in ("claude-code", "codex"):
+                workspace = body.workspace_id
+                if not workspace or not project_root(workspace):
+                    raise HTTPException(422, "请先选择 MCP 绑定的工作空间")
+        try:
+            return deploy(body.client, data_home(app.state.data_home), workspace,
+                          remove=action == "uninstall", apply=body.apply)
+        except (ValueError, TypeError, OSError) as exc:
+            raise HTTPException(409, str(exc)) from None
+
     def project_root(workspace_id):
         if workspace_id is None:
             return None
