@@ -179,7 +179,7 @@ def perform(policy, apply=False):
                 args.append('--dry-run')
             result.update(command(args + ['-'], input_text=native))
             result['status'] = 'success' if result['returncode'] == 0 else 'failed'
-        elif kind in {'claude_sessions', 'claude_outputs'}:
+        elif kind in {'claude_sessions', 'claude_outputs', 'system_tmp'}:
             context = live_references()
             candidates, skipped = collect(policy, context=context)
             result.update(candidate_groups=len(candidates), estimated_allocated_bytes=sum(c.allocated for c in candidates),

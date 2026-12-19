@@ -29,6 +29,17 @@
       "minimum": 0,
       "default": 1.5
     },
+    "swap_io_mb_per_second": {
+      "type": "number",
+      "minimum": 0,
+      "default": 20
+    },
+    "memory_pressure_some_avg10": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 10
+    },
     "consecutive_samples": {
       "type": "integer",
       "minimum": 1,

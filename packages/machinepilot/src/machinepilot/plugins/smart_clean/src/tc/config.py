@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 HOME = Path.home()
 CONFIG = Path(os.environ.get('TC_REGISTRY', Path(os.environ.get('XDG_CONFIG_HOME', HOME / '.config')) / 'machinepilot/clean/registry.json'))
 STATE = Path(os.environ.get('TC_STATE', Path(os.environ.get('XDG_STATE_HOME', HOME / '.local/state')) / 'machinepilot/clean'))
-KINDS = ['directory', 'claude_sessions', 'claude_outputs', 'package_cache', 'legacy_gc', 'system']
+KINDS = ['directory', 'claude_sessions', 'claude_outputs', 'package_cache', 'legacy_gc', 'system', 'system_tmp']
+# 仅显式启用的共享临时目录，不能泛化为任意系统路径。
+SYSTEM_TMP_ROOTS = {'/tmp'}
 # schema 与运行时类型校验共用这一份字段定义。
 FIELDS = {
     'id': {'type': 'string', 'pattern': '^[a-z][a-z0-9-]{0,63}$'},
@@ -82,6 +84,9 @@ def validate_policy(p):
         raise ValueError('不支持的固定动作')
     if p.get('calendar') and p['kind'] != 'legacy_gc':
         raise ValueError('特殊日历只用于迁移的既有任务')
+    if p['kind'] == 'system_tmp':
+        if p.get('root') not in SYSTEM_TMP_ROOTS or p.get('retention_days', 14) < 3:
+            raise ValueError('系统临时目录只接受 /tmp，至少保留 3 天')
     if p['kind'] in {'directory', 'claude_sessions', 'claude_outputs', 'legacy_gc'}:
         root = Path(p.get('root', '')).expanduser()
         if not root.is_absolute() or root == HOME or root in HOME.parents or not root.is_relative_to(HOME):

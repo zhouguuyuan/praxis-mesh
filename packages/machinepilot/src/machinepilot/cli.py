@@ -20,6 +20,7 @@ def parser():
     root.add_argument("--home", help="隔离配置与状态根目录（演示/测试推荐）")
     root.add_argument("--version", action="version", version=__version__)
     sub = root.add_subparsers(dest="command", required=True)
+    sub.add_parser("memory", add_help=False, help="内存/swap 优化（zswap、外置 USB swap）；mach memory --help")
     for family in ("clean", "git", "migrate"):
         sub.add_parser(family, add_help=False, help="完整插件入口；使用此子命令 --help 查看")
     for command in ("serve", "daemon", "console", "plugin", "automation", "market", "task"):
@@ -281,6 +282,10 @@ def _execute(args, paths, data):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["memory"]:
+        # 独立的标准库模块：sudo 下也不依赖平台配置、锁或第三方包。
+        from .memory import main as memory_main
+        return memory_main(argv[1:])
     try:
         from .platform_cli import route, dispatch as platform_dispatch
         platform_route = route(argv)

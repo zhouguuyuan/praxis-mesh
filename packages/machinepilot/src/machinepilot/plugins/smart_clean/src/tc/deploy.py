@@ -31,16 +31,19 @@ def cli(action):
 
 def cleanup_unit(data):
     paths = {str(config.STATE), str(config.CONFIG.parent), str(config.HOME / '.npm/_logs')}
+    shared_tmp = False
     for p in data['policies']:
         if not p['enabled']:
             continue
-        if p['kind'] in {'directory', 'claude_sessions', 'claude_outputs'}:
+        if p['kind'] in {'directory', 'claude_sessions', 'claude_outputs', 'system_tmp'}:
             paths.add(p['root'])
+        shared_tmp = shared_tmp or p['kind'] == 'system_tmp'
         if p['kind'] == 'package_cache':
             paths.add(str(config.HOME / ('.npm/_cacache' if p['action'] == 'npm' else '.cache/' + p['action'])))
     return MARKER + '[Unit]\nDescription=T-C registered cleanup dispatcher\n\n[Service]\nType=oneshot\n' + \
         'ExecStart=' + cli('dispatch') + '\nEnvironment=TC_ACTIVITY_SOURCE=systemd\nEnvironment="PATH=' + str(config.HOME / '.local/bin') + ':/usr/local/bin:/usr/bin:/bin"\nNice=15\nIOSchedulingClass=idle\nMemoryHigh=512M\nMemoryMax=768M\n' + \
-        'CPUQuota=100%\nTimeoutStartSec=30min\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\n' + \
+        'CPUQuota=100%\nTimeoutStartSec=30min\nNoNewPrivileges=true\n' + \
+        ('' if shared_tmp else 'PrivateTmp=true\n') + 'ProtectSystem=strict\n' + \
         'UMask=0077\nReadWritePaths=' + ' '.join('-' + sq(p) for p in sorted(paths)) + '\n'
 
 

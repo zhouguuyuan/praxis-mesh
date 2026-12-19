@@ -8,13 +8,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import HOME, validate_policy
+from .config import HOME, validate_policy  # noqa: F401 - 兼容引用 engine.HOME 的调用方
 
 UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 PROTECTED = {'memory', 'LocalHistory', 'scratch', 'scratches', '.git', '.ssh', '.gnupg',
              '.venv', 'venv', 'secret', 'secrets', 'credentials.json', 'settings.json', 'settings.local.json',
              'CLAUDE.md', '.env', 'auth.json', 'tokens.json', 'Cookies', 'Login Data', 'Web Data',
              'backups', 'backup', 'Archive', 'archive'}
+# 显示锁、会话 socket 目录等由系统/会话管理，不论多旧都不碰。
+SYSTEM_TMP_KEEP = ('.X*-lock', '.X11-unix', '.ICE-unix', '.XIM-unix', '.font-unix', '.Test-unix',
+                   'systemd-private-*', 'snap-private-tmp', 'tmux-*', 'ssh-*', 'pulse-*', '.com.google.Chrome.*')
 # 这些认证/会话管理守护进程不是已注册缓存的消费者；不读取其受保护内存或凭据。
 INFRA = {'systemd', '(sd-pam)', 'gpg-agent', 'ssh-agent', 'gcr-ssh-agent'}
 
@@ -94,7 +97,8 @@ class Candidate:
         return ', '.join(str(p) for p in self.roots)
 
 
-def tree(paths, *, budget, exclusions=()):
+def tree(paths, *, budget, exclusions=(), volatile=False):
+    """volatile=True 用于共享 tmpfs：符号链接只作为叶子删除链接本身，仍保留仓库和凭据。"""
     records, blocks, newest, seen = [], 0, 0, set()
     for root in paths:
         stack = [Path(root)]
@@ -104,12 +108,17 @@ def tree(paths, *, budget, exclusions=()):
             if budget[0] < 0 or time.monotonic() > budget[1]:
                 raise Blocked('本批扫描预算已用完；未执行删除，请缩小目录')
             s = p.lstat()
-            if stat.S_ISLNK(s.st_mode) or p.resolve() != p:
+            link = stat.S_ISLNK(s.st_mode)
+            if (link and not volatile) or (p.parent.resolve() / p.name) != p or (not link and p.resolve() != p):
                 raise Protected('符号链接或祖先链接，保留：' + str(p))
             if s.st_uid != os.getuid():
                 raise Blocked('非当前用户所属文件，保留：' + str(p))
             if p.name in PROTECTED or any(fnmatch.fnmatch(str(p), pat) or fnmatch.fnmatch(p.name, pat) for pat in exclusions):
                 raise Protected('命中保护/排除项：' + str(p))
+            if link:
+                records.append((p, stamp(s)))
+                newest = max(newest, s.st_mtime)
+                continue
             if not (stat.S_ISREG(s.st_mode) or stat.S_ISDIR(s.st_mode)):
                 raise Blocked('特殊文件，保留：' + str(p))
             records.append((p, stamp(s)))
@@ -195,6 +204,26 @@ def collect(policy, *, context=None, now=None):
                     skipped.append(str(exc))
                 except (OSError, Blocked) as exc:
                     raise Blocked('会话扫描未完成，整项保留：' + str(exc)) from exc
+    elif kind == 'system_tmp':
+        # bind mount 可能与 /tmp 同设备，不可只用 st_dev 判断。保留含任何挂载的整个顶层条目。
+        mounts = set()
+        for line in Path('/proc/self/mountinfo').read_text().splitlines():
+            mount = Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))
+            if root in mount.parents:
+                mounts.add(mount.relative_to(root).parts[0])
+        for p in sorted(root.iterdir()):
+            try:
+                s = p.lstat()
+                if s.st_uid != os.getuid() or not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)):
+                    continue
+                if p.name in mounts or any(fnmatch.fnmatch(p.name, pat) for pat in SYSTEM_TMP_KEEP):
+                    skipped.append('系统/会话临时条目，保留：' + str(p))
+                    continue
+                # 每个顶层条目独立计数预算，一个巨型 venv 不会让后续条目全部扣留。
+                c = tree([p], budget=[50000, budget[1]], exclusions=policy.get('exclude', []), volatile=True)
+                groups.append(c)
+            except (Blocked, OSError) as exc:
+                skipped.append(str(exc))
     else:
         raise ValueError('该适配器不是目录策略')
     eligible = []
@@ -228,7 +257,7 @@ def remove_candidate(c, context):
         raise Blocked('执行前发现活动引用：' + c.label)
     # 先验证整组；之后也只删除预览过的普通文件，不递归删除后来新增内容。
     for path, expected in c.records:
-        if stamp(path.lstat()) != expected or path.resolve() != path:
+        if stamp(path.lstat()) != expected or path.parent.resolve() != path.parent:
             raise Blocked('执行前文件身份/内容已改变：' + str(path))
     deleted, allocated = 0, 0
     for path, expected in sorted(c.records, key=lambda row: len(row[0].parts), reverse=True):
