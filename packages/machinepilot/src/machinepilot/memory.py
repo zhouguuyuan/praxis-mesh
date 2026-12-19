@@ -237,15 +237,21 @@ def attach(config, *, optional=False):
         raise MemoryError_('PARTUUID 已变化，拒绝激活')
     path = os.path.realpath(link)
     swaps = current_swaps()
-    if any(row['path'] == path for row in swaps):
-        return []
-    if not any(internal_swap(row) for row in swaps):
+    active = next((row for row in swaps if row['path'] == path), None)
+    # Linux 7.0 的默认值固定为 -1，加入顺序不再保证优先级。先检查主交换区再写入。
+    primary = [row['priority'] for row in swaps if row['path'] != path and internal_swap(row)]
+    if not primary:
         raise MemoryError_('未发现已启用的主 swap，拒绝将 USB 盘用作主交换区')
-    # 不显式传 -p：内核给后加入的 swap 分配更低的负优先级。
+    if active:
+        if active['priority'] >= min(primary):
+            raise MemoryError_('USB swap 已在线但不是低优先级，请先 detach；切勿直接拔盘')
+        return []
+    if min(primary) < 0:
+        raise MemoryError_('内置 swap 仍为默认负优先级；先在 fstab 设置 pri=100，正常重启后再接入 USB')
     run(['/usr/sbin/swapon', str(link)])
     active = next((row for row in current_swaps() if row['path'] == path), None)
-    if not active or active['priority'] >= min(row['priority'] for row in swaps):
-        raise MemoryError_('未确认外置 swap 已按最低优先级启用；查看 swapon --show，切勿拔盘')
+    if not active or active['priority'] >= min(primary):
+        raise MemoryError_('未确认外置 swap 已低于内置优先级；查看 swapon --show，切勿拔盘')
     return ['swapon ' + path]
 
 

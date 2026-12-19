@@ -53,15 +53,25 @@ lsblk -b -s -o PATH,TYPE,SERIAL,UUID,SIZE,MOUNTPOINTS "$src"
 
 不建议将唯一备份盘或有掉线记录的 USB 链路用于 swap。掉线可能导致数据页丢失、进程崩溃或系统挂起。未加密的 swap 可能保留敏感数据。优先使用独立、可靠的交换设备。若日后要从 NTFS 中划出 32 GiB，须先有可恢复的独立备份、稳定的硬件、健康卷和通过的离线缩容预演。分区操作另行核对；MachinePilot 不缩容、不格式化、不会按卷标自动认领设备。
 
-在内部 swap 已启用时，从 `lsblk` 取新 **swap 分区**的 UUID 与父盘序列号，不能用 NTFS 的 UUID：
+先用 `swapon --show` 检查内置交换区。优先级数字越大越先使用。[Linux 7.0 的默认优先级](https://github.com/torvalds/linux/blob/v7.0/mm/swapfile.c)是 `-1`，不能靠接入顺序区分主次；同级可能让机械盘参与日常换页。若内置交换区仍为负优先级，先备份 `/etc/fstab`，只在已有内置 swap 条目的选项中加入 `pri=100`（保留其他选项，勿重复添加条目）。例如：
+
+```fstab
+/swap.img none swap sw,pri=100 0 0
+```
+
+`systemctl daemon-reload` 只更新配置，不改变在线交换区的优先级。等下次正常开机，确认 `swapon --show` 中内置优先级已为 `100`；不要为切换优先级强行停用繁忙的内置 swap。USB swap 只由 MachinePilot 管理，不另写入 fstab。
+
+从 `lsblk` 取新 **swap 分区**的 UUID 与父盘序列号，不能用数据卷的 UUID：
 
 ```sh
 sudo "$(command -v mach)" memory install --usb-swap-uuid "$swap_uuid" --confirm-serial "$disk_serial"
 swapon --show
 ```
 
-开机发现已登记分区才启用；未插盘时跳过。热插入后用 `sudo "$(command -v mach)" memory attach`。每次核对传输类型、分区、序列号、UUID、PARTUUID 和 swap 签名。内核应给后加入的设备更低优先级。拔出前执行 `sudo "$(command -v mach)" memory detach`，检查 `swapon --show`，还须安全卸载同盒全部文件系统。停用失败时不要拔盘。
+开机发现已登记分区才尝试启用；未插盘时跳过。热插入后用 `sudo "$(command -v mach)" memory attach`。每次核对传输类型、分区、序列号、UUID、PARTUUID 和 swap 签名。未找到已启用的内置交换区或其优先级仍为负时拒绝新接入。用 `swapon --show` 确认 USB 的 `PRIO` 严格低于所有内置交换区（例如 `-1` 对 `100`）。若已在线但同级，程序会报错，不会擅自停用。
 
-回滚：在已登记的交换盘仍连接时运行 `sudo "$(command -v mach)" memory uninstall`，恢复首次记录的值并移除托管文件。若升级后源码和原安装版本不一致，请使用原安装的 `sudo /usr/bin/python3 -I /usr/local/libexec/machinepilot-memory uninstall`。不删除分区或用户数据。
+拔出前执行 `sudo "$(command -v mach)" memory detach`，检查 `swapon --show`，还须等待备份等写入结束并安全卸载同盒全部文件系统。停用失败时不要拔盘。`detach` 保留登记，下一次开机仍会尝试接入。
+
+回滚：在已登记的交换盘仍连接时运行 `sudo "$(command -v mach)" memory uninstall`，恢复首次记录的值并移除托管文件。若升级后源码和原安装版本不一致，请使用原安装的 `sudo /usr/bin/python3 -I /usr/local/libexec/machinepilot-memory uninstall`。不删除分区或用户数据。`/etc/fstab` 不由本工具改写；如需恢复内置优先级，卸载后只还原对应选项，勿覆盖后续挂载变更，待正常重启生效。
 
 依据：[内核 zswap 文档](https://docs.kernel.org/admin-guide/mm/zswap.html)、[swapon](https://man7.org/linux/man-pages/man8/swapon.8.html)、[GNU ddrescue](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html)、[ntfsfix](https://manpages.ubuntu.com/manpages/noble/man8/ntfsfix.8.html)、[chkdsk](https://learn.microsoft.com/windows-server/administration/windows-commands/chkdsk)。这些系统工具以外部命令调用，不捆绑或复制其实现。

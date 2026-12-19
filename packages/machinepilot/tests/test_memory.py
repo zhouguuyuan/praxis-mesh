@@ -63,6 +63,7 @@ def usb(tmp_path, monkeypatch):
     rows = [{'type': 'part', 'path': str(path), 'fstype': 'swap', 'uuid': UUID, 'partuuid': USB['usb_partuuid'], 'mountpoints': []},
             {'type': 'disk', 'tran': 'usb', 'serial': 'demo'}]
     active = memory.parse_swaps(SWAPS)[:1]
+    active[0]['priority'] = 100
     calls = []
 
     def run(cmd):
@@ -76,7 +77,7 @@ def usb(tmp_path, monkeypatch):
                 return f'TYPE=swap\nUUID={UUID}\n'
             case 'swapon':
                 assert cmd[1:] == [str(path)]
-                active.append({**memory.parse_swaps(SWAPS)[1], 'path': str(path)})
+                active.append({**memory.parse_swaps(SWAPS)[1], 'path': str(path), 'priority': -1})
             case 'swapoff':
                 assert cmd[1:] == [str(path)]
                 active.pop()
@@ -108,6 +109,21 @@ def test_refuse_data_disks_and_identity_drift(usb, row, field, bad):
     with pytest.raises(memory.MemoryError_):
         memory.attach(USB)
     assert '/usr/sbin/swapon' not in calls
+
+
+def test_linux7_default_priority_tie_is_not_overflow(usb):
+    rows, active, calls = usb
+    active[0]['priority'] = -1
+    with pytest.raises(memory.MemoryError_, match='pri=100'):
+        memory.attach(USB, optional=True)
+    assert '/usr/sbin/swapon' not in calls
+    active.append({**memory.parse_swaps(SWAPS)[1], 'path': rows[0]['path'], 'priority': -1})
+    with pytest.raises(memory.MemoryError_, match='不是低优先级'):
+        memory.attach(USB)
+    assert memory.detach()['detached'] == [rows[0]['path']]
+    active[0]['priority'] = 100
+    assert memory.attach(USB, optional=True)
+    assert [row['priority'] for row in active] == [100, -1]
 
 
 def test_missing_primary_or_missing_usb(usb):
