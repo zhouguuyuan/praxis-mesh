@@ -21,6 +21,8 @@ orchestra doctor
 orchestra url
 ```
 
+只想在前端选择客户端？执行 `orchestra deploy --mode manual`，在 `/channels` 的「选择本机 Agent」预览、部署或撤销 Claude Code / Codex 接入。见[本机入口](docs/local-entry.md)。
+
 在 `orchestra url` 输出地址打开 `/channels`，管理连接、运行中目标、候选池和只读额度；`/dashboard` 提供 HTTP 上游运行管理。首次使用选择 `service-only`，先体验控制台，保留客户端现有接入；需要本机客户端接线时，再阅读下述说明并选择 `orchestra deploy --mode local`。空配置表示控制台已启动；账号、额度和实际推理需分别验证。
 
 标准实例位于 `${ORCHESTRA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/orchestra}`，端口、配置、账本与自有 systemd unit 都从 `service.json` 派生。没有登记就明确失败，不猜测固定端口，不回退到旧网关。

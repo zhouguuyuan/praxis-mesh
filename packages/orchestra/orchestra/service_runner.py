@@ -34,7 +34,8 @@ def main(argv=None):
     cfg, setup_only = load_configuration(args.config, setup_mode=args.setup_mode)
     from .app import create_app
     import uvicorn
-    app = create_app(cfg, str(args.ledger))
+    # unit 的 WorkingDirectory 是登记目录；--config 可以位于其他目录。
+    app = create_app(cfg, str(args.ledger), service_home=Path.cwd())
     if setup_only:
         from fastapi.routing import APIRoute
         def setup_health():

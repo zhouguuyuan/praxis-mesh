@@ -1,10 +1,8 @@
 """部署接线的唯一字段定义；只合并路由，不修改权限或原生登录文件。"""
 from __future__ import annotations
 
-import fcntl
 import json
 import os
-import uuid
 from pathlib import Path
 
 from .config import ConfigError
@@ -76,38 +74,12 @@ def inspect_claude_settings(cfg, state):
 
 
 def sync_claude_settings(home, state):
-    from .service import _atomic_write, _regular
+    from .agent_routes import change
     from .service_runner import load_configuration
 
-    if client_mode(state) == "service-only":
-        return {"status": "skipped", "reason": "service_only", "changed": False}
+    if client_mode(state) != "local":
+        return {"status": "skipped", "reason": client_mode(state).replace("-", "_"), "changed": False}
     cfg, setup = load_configuration(state["config"], setup_mode=True)
     if setup or not available_pools(cfg):
         return {"status": "skipped", "reason": "canonical_pools_unavailable", "changed": False}
-    path = settings_path(state)
-    _regular(path)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock = path.parent / "orchestra-settings.lock"
-    _regular(lock)
-    with lock.open("a+") as stream:
-        lock.chmod(0o600)
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        original = path.read_text() if path.exists() else None
-        settings = json.loads(original) if original is not None else {}
-        updated = merged_settings(settings, state)
-        result = {"status": "bound", "path": str(path), "changed": updated != settings}
-        if updated == settings:
-            return result
-        backup = None
-        if original is not None:
-            backups = home / "backups"
-            _regular(backups)
-            backups.mkdir(mode=0o700, exist_ok=True)
-            backup = backups / ("claude-settings-" + uuid.uuid4().hex + ".json")
-            _atomic_write(backup, original)
-        if (path.read_text() if path.exists() else None) != original:
-            raise ConfigError("Claude Code settings.json 已并发修改；保留当前文件，请重新执行部署命令")
-        _atomic_write(path, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
-        if backup is not None:
-            result["backup"] = str(backup)
-        return result
+    return change(home, state, "claude-code", remove=False, apply=True, automatic=True)

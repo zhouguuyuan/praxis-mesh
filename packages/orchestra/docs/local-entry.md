@@ -2,6 +2,17 @@
 
 标准入口是安装后的 `orchestra`。`gw.sh` 仅作薄转交；旧启动、切换、迁账本和 staging 发布入口已经退役，不默认回到旧目录或固定端口。
 
+## 从控制台选择本机 Agent
+
+要自己选择客户端而不自动接管 Claude Code，安装后运行 `orchestra deploy --mode manual`，打开 `orchestra url` 输出地址的 `/channels`。如需升级已运行的实例，先按照下节的流程重载。配置并发布目标后，在「选择本机 Agent」点「重新检测 → 选择部署」，核对端点、用户配置路径和字段，最后「确认部署」。只操作服务所在电脑；远程和 `service-only` 模式禁止此写入。
+
+- Claude Code：使用原有 `settings.json` 合并器，将 Messages 路由和环境变量绑定至 Super/Sub，保留权限、插件和 Hooks。`local` 仍有自动接入行为，`manual` 不自动写入。
+- Codex：需要支持 Responses 的 Super 池。在 `${CODEX_HOME:-~/.codex}/config.toml` 设置默认模型与 `model_providers.orchestra`，复用临时会话的本机 `/v1` 定义，不复制原生凭据。其他检测到但没有适配器的 CLI 只展示状态。
+
+已有文件修改前私有备份到实例 `backups/`。重开原生会话验证；显式 CLI 参数、项目配置和 profile 可能覆盖默认值。控制台不发送模型请求。点「撤销接入 → 确认撤销」只恢复原路由字段，保留后来新增的无关设置；之后自动同步不会再次接管，需重新选择部署。自有字段漂移时暂停，请核对备份。旧版本未记录归属的既有绑定不猜测原值，须核对旧备份。
+
+使用 MIT [TOML Kit](https://github.com/python-poetry/tomlkit) 局部编辑 [Codex 配置](https://github.com/openai/codex/blob/main/codex-rs/config/src/config_toml.rs)，无需生成整份新配置或导入第三方同步工具。隔离验证：`python -m pytest tests/test_agent_routes.py -q`，浏览器：`node --test tests/test_deployment_console.mjs`。
+
 ## 部署场景与统一入口
 
 当前常驻部署面向 Linux 用户级 systemd，不宣称 Windows、无 systemd 容器或系统级服务已经适配。安装包更新和实例发布是两件事：先通过已有安装渠道升级包，再用 `deploy --restart` 重载受影响实例；不要把启动健康检查当作模型验收。

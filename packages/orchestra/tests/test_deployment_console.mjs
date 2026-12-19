@@ -31,7 +31,9 @@ async function open(options = {}) {
   await page.route('**/admin/**', async route => {
     const path = new URL(route.request().url()).pathname, method = route.request().method(); calls.push({ path, method });
     let body = {}, status = 200;
-    if (path === '/admin/deployment') {
+    if (path === '/admin/agent-routes' && options.routes) {
+      body = options.routes(method === 'GET' ? null : route.request().postDataJSON());
+    } else if (path === '/admin/deployment') {
       attempt++;
       if (options.failOnce && attempt === 1) { status = 404; body = { detail: '旧版缺少部署诊断' }; } else body = data;
     } else if (path === '/admin/model-config') body = { revision: 'a'.repeat(64), running: {}, candidate: { providers: [], execution_targets: [], model_pools: {} }, diff: { changed: false } };
@@ -107,4 +109,29 @@ test('深色手机布局无页面横向溢出且动态内容不执行 HTML', asy
     await page.screenshot({ path: join(artifacts, 'deployment-mobile-dark.png'), fullPage: true });
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
+});
+
+
+test('手机上选择 Codex，先预览再写入并撤销', async()=>{
+  let managed=false;
+  const writes=[];
+  const {page,errors}=await open({mobile:true,routes:body=>{
+    if(!body)return {agents:[{client:'codex',installed:true,supported:true,ready:true,managed}]};
+    writes.push(body);
+    if(body.apply)managed=!body.remove;
+    return {path:'/synthetic/config.toml',fields:['model','model_provider'],url:'http://127.0.0.1:45678',changed:true,
+      status:body.apply?managed?'bound':'removed':'planned'};
+  }});
+  try {
+    const panel=page.locator('#agent-routes');
+    await panel.getByRole('button',{name:'选择部署'}).click();
+    await page.getByRole('dialog').filter({hasText:'config.toml'}).waitFor();
+    assert.deepEqual(writes,[{client:'codex',remove:false,apply:false}]);
+    await page.getByRole('button',{name:'确认部署'}).click();
+    await panel.getByRole('button',{name:'撤销接入'}).click();
+    await page.getByRole('button',{name:'确认撤销'}).click();
+    await page.locator('#route-result').filter({hasText:'已撤销接入'}).waitFor();
+    assert.deepEqual(writes.map(row=>[row.remove,row.apply]),[[false,false],[false,true],[true,false],[true,true]]);
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
 });

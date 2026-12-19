@@ -25,6 +25,12 @@ class CodexSession:
         return [self.executable, *options, *arguments]
 
 
+def gateway_provider(url):
+    """临时会话和持久接入共用同一个无凭据的 Responses 定义。"""
+    return {"name": "Orchestra", "base_url": url.rstrip("/") + "/v1", "wire_api": "responses",
+            "requires_openai_auth": False, "supports_websockets": False}
+
+
 def prepare_codex_session(channel: str, cwd: str, model: str | None = None,
                           gateway_url: str | None = None) -> CodexSession:
     if channel != "codex-gateway":
@@ -52,8 +58,7 @@ def prepare_codex_session(channel: str, cwd: str, model: str | None = None,
                 or parsed.path not in {"", "/"}):
             raise ValueError("Codex 网关地址须为无凭据、无路径的本机 HTTP(S) 地址")
         # 整张子表替换，避免继承同名 provider 的认证头；不加载或转发原生 token。
-        provider = ('{name="Orchestra",base_url=' + json.dumps(gateway_url.rstrip("/") + "/v1")
-                    + ',wire_api="responses",requires_openai_auth=false,supports_websockets=false}')
+        provider = "{" + ",".join(f"{key}={json.dumps(value)}" for key, value in gateway_provider(gateway_url).items()) + "}"
         overrides = ('model_provider="orchestra"', "model_providers.orchestra=" + provider)
         for key in ("NO_PROXY", "no_proxy"):
             environment[key] = ",".join(dict.fromkeys(

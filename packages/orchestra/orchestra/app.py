@@ -178,6 +178,7 @@ def create_app(
     ledger_path: str | Path,
     model_candidate_path: str | Path | None = None,
     execution_policy_path: str | Path | None = None,
+    *, service_home: Path | None = None,
 ) -> FastAPI:
     gw = Gateway(cfg, ledger_path)
     # 候选模型手动增删：默认对应 GW 仓库的 staging/providers.candidate.yaml；
@@ -323,6 +324,10 @@ def create_app(
             )
         return None
 
+    def instance_home():
+        from .service import default_home
+        return service_home or (Path(cfg.source_path).parent if cfg.source_path else default_home())
+
     @app.get("/admin/deployment")
     async def admin_deployment(request: Request):
         # 设置诊断包含宿主路径；只允许本机读取，浏览器不会获得配置正文或密钥。
@@ -330,9 +335,7 @@ def create_app(
         if rejection is not None:
             return rejection
         from .deployment import describe
-        from .service import default_home
-
-        home = Path(cfg.source_path).parent if cfg.source_path else default_home()
+        home = instance_home()
         sessions = gw.native_messages.sessions
         count = sum(bool(getattr(session, "pending", None))
                     or getattr(session, "lock", asyncio.Lock()).locked()
@@ -459,6 +462,31 @@ def create_app(
             if request.headers.get("origin", "").rstrip("/") != str(request.base_url).rstrip("/"):
                 return JSONResponse({"detail": "认证操作要求明确的同源 Origin"}, status_code=403)
         return None
+
+    @app.get("/admin/agent-routes")
+    @app.post("/admin/agent-routes")
+    async def agent_routes(request: Request):
+        write = request.method == "POST"
+        rejection = _auth_guard(request, write=write)
+        if rejection is not None:
+            return rejection
+        from .agent_routes import CLIENTS, manage
+
+        options = {}
+        if write:
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            if (not isinstance(body, dict) or set(body) != {"client", "remove", "apply"}
+                    or not isinstance(body["client"], str) or body["client"] not in CLIENTS
+                    or type(body["remove"]) is not bool or type(body["apply"]) is not bool):
+                return JSONResponse({"detail": "请选择支持的客户端和明确的操作"}, status_code=422)
+            options = body
+        try:
+            return await asyncio.to_thread(manage, cfg, request.url.port, home=instance_home(), **options)
+        except (ValueError, OSError) as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=409)
 
     async def _auth_action(request: Request, keys, action):
         rejection = _auth_guard(request, write=True)

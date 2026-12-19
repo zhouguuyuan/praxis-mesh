@@ -81,6 +81,7 @@ def describe(home, *, cfg=None, active_native_sessions=None, runtime_version=Non
             "runtime": {"generation_verified": False, "active_native_sessions": active_native_sessions,
                         "restart_safe": active_native_sessions == 0 if active_native_sessions is not None else None},
             "commands": {"deploy_local": command + " --mode local",
+                         "deploy_manual": command + " --mode manual",
                          "deploy_service_only": command + " --mode service-only",
                          "check": "orchestra doctor --home " + shlex.quote(str(home))}, "warnings": warnings}
 

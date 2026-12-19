@@ -297,7 +297,7 @@ def main(argv=None):
     parser.add_argument("--ledger", type=Path, help="显式复用既有账本；不复制或重置额度数据")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-client-settings", action="store_true", help="只部署服务，不更新本机 Claude Code 接入设置")
-    parser.add_argument("--mode", choices=("local", "service-only"), help="deploy：持久保存本机接入或仅服务模式；SSH 首次部署默认仅服务")
+    parser.add_argument("--mode", choices=("local", "manual", "service-only"), help="deploy：本机自动接入、控制台手动选择或仅服务模式；SSH 首次部署默认仅服务")
     parser.add_argument("--check", action="store_true", help="deploy：只读检查，不创建目录、发布、重启或修改设置")
     parser.add_argument("--restart", action="store_true", help="deploy：重载已升级的服务代码；存在活动原生会话时拒绝")
     args = parser.parse_args(argv)
