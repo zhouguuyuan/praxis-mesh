@@ -1,4 +1,3 @@
-from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -50,7 +49,16 @@ def test_real_process_event_to_same_task_state(sample, tmp_path):
         'print(json.dumps({"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}),flush=True)\n'
         'print(json.dumps({"type":"result","subtype":"success","is_error":False,"permission_denials":[],"session_id":"fixture-session","result":"done","usage":{"input_tokens":3}}),flush=True)\n')
     executable.chmod(0o700)
-    factory = lambda name, data, **options: ClaudeCodeRuntime(data, executable=str(executable))
+    requests = []
+
+    class RecordingRuntime(ClaudeCodeRuntime):
+        def start(self, request):
+            requests.append(request)
+            return super().start(request)
+
+    def factory(name, data, **options):
+        return RecordingRuntime(data, executable=str(executable))
+
     with Platform(home, runtime_factory=factory) as platform:
         workspace = platform.workspaces.attach(project)
         task = platform.tasks.create(workspace.id, "write file", acceptance=["file exists"])
@@ -61,6 +69,10 @@ def test_real_process_event_to_same_task_state(sample, tmp_path):
             "SELECT * FROM run_attempts WHERE run_id=?", (result.id,)).fetchone()
         assert attempt["status"] == "succeeded"
         assert attempt["command_id"] is not None
+        request, = requests
+        assert request.task_spec.goal == task.goal and request.task_spec.acceptance == task.acceptance
+        assert request.grant_ref == attempt['grant_id'] and request.context_ref == result.id
+        assert request.grant_ref not in request.prompt and 'data_only' in request.prompt
         observations = platform.execution.observe_attempt(attempt["id"])
         assert [item.cursor for item in observations] == list(range(1, len(observations) + 1))
         assert platform.store.connection.execute(
@@ -72,9 +84,12 @@ def test_real_process_event_to_same_task_state(sample, tmp_path):
         assert platform.tasks.get(task.id).status == "awaiting_acceptance"
         kinds = {e["kind"] for e in platform.events(workspace.id, task_id=task.id)}
         assert {"run.created", "run.started", "agent.message", "usage.updated", "run.succeeded"} <= kinds
-        assert platform.tasks.complete(task.id, {"file exists": "delivered.txt actual output"}).status == "succeeded"
+        evidence = {"file exists": "delivered.txt actual output"}
+        assert platform.complete_task(task.id, evidence, idempotency_key='attest-once').status == 'succeeded'
     with Platform(home) as fresh:
-        assert fresh.tasks.get(task.id).status == "succeeded"
+        assert fresh.complete_task(task.id, evidence, idempotency_key='attest-once').status == 'succeeded'
+        rows = fresh.store.connection.execute('SELECT authority FROM protocol_attestations WHERE task_id=?', (task.id,))
+        assert [row[0] for row in rows] == ['caller_attestation']
         assert fresh.tasks.get_run(result.id).result["receipt"]["usage"] == {"input_tokens": 3}
 
 
@@ -157,13 +172,11 @@ def test_resume_uses_attempt_status_not_compatibility_run_status(sample):
                  attempt.runtime, attempt.status, attempt.created_at, attempt.updated_at),
             )
             # 模拟兼容投影已终结但 Attempt 尚未终结；恢复必须以事实账本为准。
-            db.execute("UPDATE runs SET status='succeeded' WHERE id=?", (old.id,))
+            db.execute("UPDATE runs SET status='succeeded',session_id='same-session' WHERE id=?", (old.id,))
 
         coordinator = platform.execution
-        coordinator.submit_attempt = lambda command, resumed_grant: pytest.fail(
-            "running Attempt 不应进入新的 dispatch")
         command = request("execution.resume", "resume-consistency", task_id=task.id,
-                          grant_id=grant.grant_id)
+                          grant_id=grant.grant_id, resume_from_attempt_id=attempt.attempt_id)
         with pytest.raises(PermissionError, match="恢复必须来自同一 Task"):
             coordinator.resume_attempt(command, attempt.attempt_id, grant)
 

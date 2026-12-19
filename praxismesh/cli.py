@@ -142,6 +142,10 @@ def parser():
     adaptive.add_argument("--bindings", type=Path, required=True, help="sub/super 到 runtime/model 的显式 JSON 绑定")
     adaptive.add_argument("--profiles", type=Path, help="可选公开模型能力与价格元数据 JSON")
     adaptive.add_argument("--transport", choices=["native", "gateway"], default="native")
+    commands.add_parser("pending-commands", help="列出尚未终结的命令及关联 Run，不显示请求正文")
+    interrupted = commands.add_parser("resolve-command", help="终结孤立的 pending command，不重放")
+    interrupted.add_argument("command_id", help="command.accepted 事件中的 command_id")
+    interrupted.add_argument("--owner-stopped", action="store_true", required=True, help="确认原宿主已停止")
     recover = commands.add_parser("recover", help="原宿主崩溃后的显式状态恢复；不自动重放或假称进程已清理")
     recover.add_argument("run_id")
     recover.add_argument("--owner-stopped", action="store_true", help="调用方确认原宿主已停止；仍须核实原生副作用")
@@ -256,6 +260,7 @@ def parser():
     manual.add_argument("--request-id", required=True, help="调用方去重ID；排队不等于执行成功")
     tick = automation.add_parser("tick", help="显式执行已启用任务，可能调用其配置的模型服务")
     tick.add_argument("--limit", type=int, default=10)
+    tick.add_argument("--idempotency-key", help="重试同一批次，不消费下一批")
     worker = automation.add_parser("worker", help="前台持续调用同一 tick；只执行已启用 job，可能消费其模型额度")
     worker.add_argument("--limit", type=int, default=10)
     worker.add_argument("--poll-interval", type=float, default=5)
@@ -393,7 +398,7 @@ def dispatch(args, platform):
         task = platform.tasks.get(args.task_id)
         root = platform.workspaces.get(task.workspace_id).root
         runtime = resolve(platform.store.home, root, runtime=args.runtime)["runtime"]
-        options = {}
+        options = {"resume_from_run_id": args.resume_from} if args.resume_from else {}
         if args.execution_mode is not None:
             options["execution_mode"] = args.execution_mode
         if args.channel is not None:
@@ -432,6 +437,8 @@ def dispatch(args, platform):
             else:
                 raise ValueError("选定环境缺少明确位置参数；请查看 run --help")
         if args.terminal:
+            if args.idempotency_key is not None:
+                raise ValueError('交互式终端依赖本次 TTY 回调，不能复用幂等键')
             from .cli_terminal import run_terminal
             return run_terminal(platform, args.task_id, runtime, model=args.model, timeout=args.timeout,
                                 session_id=session_id, access=args.access,
@@ -472,6 +479,10 @@ def dispatch(args, platform):
             raise ValueError("路由 JSON 不符合 TaskFeatures/ModelProfile/RuntimeBinding 契约") from exc
         return platform.run_adaptive(args.task_id, features, bindings=bindings, profiles=profiles,
                                      transport=args.transport)
+    if args.command == "pending-commands":
+        return platform.commands.pending()
+    if args.command == "resolve-command":
+        return platform.commands.resolve_interrupted(args.command_id, owner_stopped=args.owner_stopped)
     if args.command == "recover":
         return platform.recover(args.run_id, owner_stopped=args.owner_stopped,
                                 idempotency_key=args.idempotency_key)
@@ -592,7 +603,7 @@ def dispatch(args, platform):
                 if args.max_ticks is None or count < args.max_ticks:
                     time.sleep(args.poll_interval)
             return None
-        return service.tick(limit=args.limit)
+        return service.tick(limit=args.limit, idempotency_key=args.idempotency_key)
     if args.command == "models":
         from .orchestration import TaskFeatures, ModelProfile, Failure, propose
         features = json.loads(args.features.read_text(encoding="utf-8"))

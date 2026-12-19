@@ -59,7 +59,7 @@ Run POST 当前是同步执行请求；其他线程仍可消费实际 SSE、查�
 
 ### 写请求幂等与协议事实
 
-`POST /api/tasks`、`POST /api/tasks/{id}/runs`、取消、恢复和完成请求可在 JSON 中携带可选 `idempotency_key`。同一 key 必须重复提交相同 command 与 payload，已应用请求返回第一次持久化结果；payload 不同返回 HTTP 409 `conflict`，已有 pending 请求返回 `in_flight`，历史失败请求返回 `already_failed`，均不自动重放。带宿主 callback、Runtime 对象或私有运行参数的请求不能通过 key 复用。
+创建 Task、启动 Run、取消、恢复、完成和 `POST /api/automation/tick` 均支持可选 HTTP 头 `Idempotency-Key`。除取消与 tick 外，也可在 JSON 中传 `idempotency_key`；两者不一致返回 400。工作台每次主动提交生成新键，同一请求重发沿用原键；不自动重试。恢复 Session 可额外传 `resume_from_run_id` 精确指定来源。周期 job 不能预置固定键。同一 key 必须重复提交相同 command 与 payload，已应用请求返回第一次持久化结果；payload 不同返回 HTTP 409 `conflict`，已有 pending 请求返回 `in_flight`，历史失败请求返回 `already_failed`，均不自动重放。带宿主 callback、Runtime 对象或私有运行参数的请求不能通过 key 复用。
 
 平台在同一 SQLite 真源中记录协议 `CommandEnvelope`、`ExecutionGrant`、`RunAttempt`、`Observation`、`Receipt` 与 `Attestation`，同时维护旧 Task／Run／Events JSON 投影。HTTP 返回的 Run 仍是兼容投影；需要核对一次执行的事实时，应读取 Run、事件和明确的恢复／验收状态，而不能把 HTTP 200 或 Run 结束当作业务完成。详见[协议说明](PROTOCOL.md)。
 

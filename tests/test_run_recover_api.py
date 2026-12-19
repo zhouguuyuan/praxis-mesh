@@ -40,6 +40,37 @@ def test_requires_auth_explicit_attestation_and_task_scope(orphan):
         assert api.tasks.get_run(run.id).status == "pending"
 
 
+def test_command_retries_and_conflicts_across_sdk_and_http(orphan):
+    home, task, _, run = orphan
+    path = f"/api/tasks/{task.id}/runs/{run.id}/recover"
+    headers = HEADERS | {"Idempotency-Key": "resolve"}
+    body = {"owner_stopped": True}
+    with client_for(home) as client, Platform(home) as api:
+        def conflict(key, code):
+            response = client.post(path, json=body, headers=HEADERS | {"Idempotency-Key": key})
+            assert response.status_code == 409
+            assert response.json()["code"] == code and response.json()["automatic_retry"] is False
+
+        assert client.post(path, json=body | {"idempotency_key": "other"}, headers=headers).status_code == 400
+        api.create_task(task.workspace_id, "不同操作", acceptance=["pass"], idempotency_key="taken")
+        conflict("taken", "conflict")
+        from praxismesh.commands import request
+
+        cmd = request("execution.recover", "busy", task_id=task.id, run_id=run.id, owner_stopped=True)
+
+        def fail(_):
+            conflict("busy", "in_flight")
+            raise RuntimeError("interrupted")
+
+        with pytest.raises(RuntimeError, match="interrupted"):
+            api.commands.dispatch(cmd, fail)
+        conflict("busy", "already_failed")
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200
+        retry = client.post(path, json=body | {"idempotency_key": "resolve"}, headers=HEADERS)
+        assert retry.status_code == 200 and retry.json() == response.json()
+
+
 def test_marks_unknown_without_replay_and_refuses_second_recover(orphan):
     home, task, _, run = orphan
     path = f"/api/tasks/{task.id}/runs/{run.id}/recover"

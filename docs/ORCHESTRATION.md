@@ -134,6 +134,12 @@ native 模式完全绕过 GatewayDiscovery；网关未运行或目录未知不�
 
 `RouteProposal.served_model / usage / cost_usd` 始终为 `None`，因为选路建议还没有发生推理。真实数据继续由实际 gateway／Runtime 记录所有；不能从候选 ID、请求模型、角色或 alias 推断。明确给出的免费单价可产生零估算，但不能因此把真实费用填零。
 
+## 协议与派工
+
+`sub` / `super` 是默认需求策略，不是授权或实际服务模型的证明。模型派工经 `Platform.run()` 写入[执行协议](PROTOCOL.md)，组织服务核验 Execution、Task、登记的 Runtime 和 fencing token。一次授权最多消费一次；Runtime 请求包含任务定义、Run 上下文引用和授权 ID，外部适配器仍可只读兼容 prompt。预算或能力要求若不能由 Runtime 强制执行，不会被记作已经生效的授权。
+
+`automation tick --idempotency-key <批次键>` 可重取同一批结果而不消费下一批。下一次主动调度要用新键；无键轮询仍使用原有 Trigger 认领和去重，不产生空轮询命令。批次已应用不代表其 Trigger 全部成功，更不代表任务通过验收。
+
 ## 故障恢复不自动重放
 
 ```python

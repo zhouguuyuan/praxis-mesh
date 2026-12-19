@@ -2,7 +2,6 @@
 import hashlib
 import hmac
 import json
-from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -166,6 +165,19 @@ def test_manual_idempotency_dispatches_only_once_and_does_not_complete_task(fixt
     # 认证／业务层已接受的同一事件，在停用后仍可返回原确认，但不会重放。
     assert service.manual("job", request_id="request-1", payload={"data":1})["state"] == "dispatched"
     assert len(api.calls) == 1
+
+
+def test_retry_tick_does_not_consume_next_trigger(fixture):
+    _, service, api, _, workspace, _ = fixture
+    create(service, workspace)
+    service.set_enabled("job", True)
+    service.manual("job", request_id="one")
+    batch = service.tick(limit=1, idempotency_key="tick-one")
+    service.manual("job", request_id="two")
+    assert service.tick(limit=1, idempotency_key="tick-one") == batch
+    assert len(api.calls) == 1
+    assert service.tick(limit=1, idempotency_key="tick-two")[0]["id"] != batch[0]["id"]
+    assert len(api.calls) == 2
 
 
 def test_interval_coalesces_missed_runs_and_advances_atomically(fixture):

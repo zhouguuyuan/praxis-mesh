@@ -262,6 +262,20 @@ def test_snapshot_event_failure_reports_already_published_ref(project, monkeypat
         assert events[-1]["payload"]["published_commit"] == git(root, "rev-parse", f"refs/praxismesh/tasks/{source.id}")
 
 
+def test_auto_git_retry_returns_original_snapshot_and_binds_paths(project):
+    from praxismesh.commands import CommandConflict
+
+    api, workspace, root = project
+    source = task(api, workspace, root, accepted=False)
+    evidence = {'artifact checked': 'checked fixture'}
+    first = api.complete_with_git(source.id, evidence, paths=['result.txt'], idempotency_key='archive')
+    (root / 'result.txt').write_text('later edits')
+    assert api.complete_with_git(source.id, evidence, paths=['result.txt'], idempotency_key='archive') == first
+    with pytest.raises(CommandConflict):
+        api.complete_with_git(source.id, evidence, paths=['other.txt'], idempotency_key='archive')
+    assert git(root, 'rev-parse', first['git']['ref']) == first['git']['commit']
+
+
 def test_auto_git_keeps_acceptance_fact_when_database_becomes_read_only(project, monkeypatch):
     api, workspace, root = project
     source = task(api, workspace, root, accepted=False)

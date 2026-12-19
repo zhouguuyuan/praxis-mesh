@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import sqlite3
 import time
 from typing import Any, Callable
 
@@ -78,50 +77,70 @@ class CommandBus:
         error = json.loads(row["error_json"]) if row["error_json"] is not None else None
         return CommandRecord(row["id"], row["idempotency_key"], row["command"], row["status"], result, error)
 
+    def pending(self):
+        """只读排查入口，不输出请求正文、幂等键或错误详情。"""
+        return [dict(row) for row in self.store.connection.execute(
+            "SELECT c.id AS command_id,c.command,c.created_at,a.run_id FROM protocol_commands c "
+            "LEFT JOIN run_attempts a ON a.command_id=c.id WHERE c.status='pending' ORDER BY c.created_at,c.id")]
+
+    @staticmethod
+    def _scope(db, payload):
+        task_id = payload.get('task_id')
+        if isinstance(task_id, str):
+            row = db.execute('SELECT workspace_id FROM tasks WHERE id=?', (task_id,)).fetchone()
+            if row:
+                return {'workspace_id': row[0], 'task_id': task_id}
+        elif isinstance(payload.get('workspace_id'), str):
+            return {'workspace_id': payload['workspace_id']}
+        return {}
+
+    def resolve_interrupted(self, command_id: str, *, owner_stopped: bool) -> CommandRecord:
+        """只终结调用方已确认失去宿主的保留记录，不推断业务结果。"""
+        if owner_stopped is not True:
+            raise PermissionError("须先确认原 command 宿主已停止")
+        with self.store.atomic() as db:
+            row = db.execute("SELECT * FROM protocol_commands WHERE id=?", (command_id,)).fetchone()
+            if not row or row["status"] != "pending":
+                raise CommandConflict("只能终结已有的 pending command")
+            if db.execute("SELECT 1 FROM run_attempts WHERE command_id=? AND status IN ('pending','running')",
+                          (command_id,)).fetchone():
+                raise CommandConflict("关联 Run 尚未终结；请先用 recover 恢复 Run")
+            payload = json.loads(row["payload_json"])
+            error = {"type": "UnknownExecution", "message": "调用方确认原宿主已停止；结果未知，不自动重放"}
+            db.execute("UPDATE protocol_commands SET status='failed',error_json=?,updated_at=? WHERE id=?",
+                       (encode(error), time.time(), command_id))
+            Store.emit(db, "command.failed", **self._scope(db, payload),
+                       payload={"command_id": command_id, "command": row["command"], "reason": error["message"]})
+            return CommandRecord(command_id, row["idempotency_key"], row["command"], "failed", error=error)
+
     def dispatch(self, envelope: CommandEnvelope, handler: Callable[[CommandEnvelope], Any], *,
                  atomic=False) -> Any:
-        meta = {"command_id": envelope.command_id, "command": envelope.command}
-        scope = {}
-        try:
-            with self.store.transaction() as db:
-                existing = self._existing(envelope)
-                if existing is not None:
-                    if existing.status == "applied":
-                        return existing.result
-                    if existing.status == "pending":
-                        raise CommandInFlight("command 已被另一调用者保留，不能并发重放")
-                    detail = (existing.error or {}).get("message", "command 已失败")
-                    raise CommandAlreadyFailed(detail)
-
-                if envelope.expected_version is not None:
-                    raise NotImplementedError("尚无可比较的领域版本，拒绝 expected_version")
-                task_id = envelope.payload.get("task_id")
-                if isinstance(task_id, str):
-                    row = db.execute("SELECT workspace_id FROM tasks WHERE id=?", (task_id,)).fetchone()
-                    if row:
-                        scope = {"workspace_id": row[0], "task_id": task_id}
-                elif isinstance(envelope.payload.get("workspace_id"), str):
-                    scope = {"workspace_id": envelope.payload["workspace_id"]}
-                db.execute(
-                    "INSERT INTO protocol_commands "
-                    "(id,command,idempotency_key,actor,authority,correlation_id,causation_id,"
-                    "expected_version,payload_json,status,created_at,updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?)",
-                    (envelope.command_id, envelope.command, envelope.idempotency_key,
-                     envelope.actor, envelope.authority, envelope.correlation_id,
-                     envelope.causation_id, envelope.expected_version, encode(envelope.payload),
-                     envelope.created_at, envelope.created_at),
-                )
-                Store.emit(db, "command.accepted", payload=meta, **scope)
-        except sqlite3.IntegrityError as exc:
+        meta = {"command_id": envelope.command_id, "command": envelope.command,
+                "actor": envelope.actor, "authority": envelope.authority,
+                "correlation_id": envelope.correlation_id, "causation_id": envelope.causation_id}
+        # BEGIN IMMEDIATE 在查键前取得唯一写锁。其他完整性错误不是并发重试。
+        with self.store.transaction() as db:
             existing = self._existing(envelope)
-            if existing is None:
-                raise
-            if existing.status == "applied":
-                return existing.result
-            if existing.status == "pending":
-                raise CommandInFlight("command 已被另一调用者保留，不能并发重放") from exc
-            raise CommandAlreadyFailed((existing.error or {}).get("message", "command 已失败")) from exc
+            if existing is not None:
+                if existing.status == "applied":
+                    return existing.result
+                if existing.status == "pending":
+                    raise CommandInFlight("command 已被另一调用者保留，不能并发重放")
+                raise CommandAlreadyFailed((existing.error or {}).get("message", "command 已失败"))
+            if envelope.expected_version is not None:
+                raise NotImplementedError("尚无可比较的领域版本，拒绝 expected_version")
+            scope = self._scope(db, envelope.payload)
+            db.execute(
+                "INSERT INTO protocol_commands "
+                "(id,command,idempotency_key,actor,authority,correlation_id,causation_id,"
+                "expected_version,payload_json,status,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?)",
+                (envelope.command_id, envelope.command, envelope.idempotency_key,
+                 envelope.actor, envelope.authority, envelope.correlation_id,
+                 envelope.causation_id, envelope.expected_version, encode(envelope.payload),
+                 envelope.created_at, envelope.created_at),
+            )
+            Store.emit(db, "command.accepted", payload=meta, **scope)
 
         def apply(db, value):
             if db.execute("UPDATE protocol_commands SET status='applied',result_json=?,updated_at=? "
@@ -141,9 +160,9 @@ class CommandBus:
         except BaseException as exc:
             error = {"type": type(exc).__name__, "message": str(exc)[:2000]}
             with self.store.transaction() as db:
-                db.execute("UPDATE protocol_commands SET status='failed',error_json=?,updated_at=? "
-                           "WHERE id=? AND status='pending'", (encode(error), time.time(), envelope.command_id))
-                Store.emit(db, "command.failed", payload=meta, **scope)
+                if db.execute("UPDATE protocol_commands SET status='failed',error_json=?,updated_at=? "
+                              "WHERE id=? AND status='pending'", (encode(error), time.time(), envelope.command_id)).rowcount:
+                    Store.emit(db, "command.failed", payload=meta, **scope)
             raise
 
     def get(self, idempotency_key: str) -> CommandRecord | None:

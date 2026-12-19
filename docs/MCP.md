@@ -78,6 +78,8 @@ praxismesh --data-home /path/to/platform-state mcp \
 
 当前不提供从 MCP 任意安装插件、写长期记忆、创建任意任务、执行 Shell、修改工作空间权限或放行工具审批的入口。
 
+固定任务的 `task_run` 和 `run_cancel` 可传 `idempotency_key`，与 CLI、SDK、HTTP 共用[同一命令账本](PROTOCOL.md)。键不是权限，不允许改变 Task、Runtime 或请求内容。并发执行仍由宿主锁直接拒绝，不排队。`task_run_adaptive` 只接受 `features`，不支持键或历史重放；MCP 请求取消不证明原生进程已停止。
+
 ## 自适应执行：消费同一 P3 服务
 
 宿主既选择 Task、显式启用执行，又提供非空 `routing_bindings` 时，才额外注册 `task_run_adaptive(features)`。它在线程内调用同一 `Platform.run_adaptive()` **一次**，不维护模型池、调度状态或重试循环。`capabilities_get.adaptive_execution_enabled` 报告实际注册状态。

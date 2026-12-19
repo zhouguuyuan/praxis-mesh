@@ -275,7 +275,7 @@ with Platform(sys.argv[1],runtime_factory=factory) as p:
             host.stderr.close()
 
 
-@pytest.mark.parametrize('legacy_group_facts', [False, True], ids=['no-facts', 'old-group-not-tree'])
+@pytest.mark.parametrize('legacy_group_facts', [False, True, None], ids=['no-facts', 'old-group-not-tree', 'bare-confirmed'])
 def test_restarting_platform_does_not_claim_unknown_process_cleanup(tmp_path, legacy_group_facts):
     p, s, w, o, r, a = setup(tmp_path, _SUCCESS)
     now = [time.time()]
@@ -285,7 +285,11 @@ def test_restarting_platform_does_not_claim_unknown_process_cleanup(tmp_path, le
     execution = s.claim(lease.id, lease.token)
     run = p.tasks.create_run(task.id, 'claude-code', execution_id=execution.id, token=lease.token)
     home = p.store.home
-    if legacy_group_facts:
+    if legacy_group_facts is None:
+        with p.store.transaction() as db:
+            db.execute("UPDATE runs SET status='unknown',process_exit_code=0,result_json=? WHERE id=?",
+                       ('{"organization_cleanup":"confirmed"}', run.id))
+    elif legacy_group_facts:
         # 旧版本只证明原 PGID/SID 清空，不能据此确认正常新 SID 子孙已被清理。
         import json
         fact = {'schema': 'agentos.owner/1', 'run_id': run.id, 'scope': 'process_group',
@@ -304,7 +308,7 @@ def test_restarting_platform_does_not_claim_unknown_process_cleanup(tmp_path, le
         service.clock = lambda: now[0]
         service.reap()
         assert service.get_execution(execution.id).cleanup == 'unknown'
-        assert recovered.tasks.get_run(run.id).status == ('unknown' if legacy_group_facts else 'pending')
+        assert recovered.tasks.get_run(run.id).status == ('pending' if legacy_group_facts is False else 'unknown')
         successor = service.register(o.id, w.id, 'claude-code')
         new_lease = service.acquire(successor.id, r.id)
         with pytest.raises(ValueError, match='清理'):

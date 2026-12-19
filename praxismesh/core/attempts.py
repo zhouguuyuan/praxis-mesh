@@ -15,18 +15,11 @@ def observe(db, attempt_id, kind, payload, evidence: EvidenceClass = "observed")
 
 
 def project_run(db, run, workspace_id):
-    row = db.execute(
-        "SELECT a.id, a.task_id FROM run_attempts a "
-        "JOIN runs r ON r.id=a.run_id AND r.task_id=a.task_id "
-        "WHERE a.run_id=?", (run.id,)).fetchone()
-    mismatched = db.execute(
-        "SELECT 1 FROM run_attempts WHERE run_id=? AND task_id<>? LIMIT 1",
-        (run.id, run.task_id),
-    ).fetchone()
-    if mismatched:
-        raise ValueError("RunAttempt 与兼容 Run 的 Task 不一致")
+    row = db.execute("SELECT id,task_id FROM run_attempts WHERE run_id=?", (run.id,)).fetchone()
     if row is None:
         return
+    if row[1] != run.task_id:
+        raise ValueError("RunAttempt 与兼容 Run 的 Task 不一致")
     identity = row[0]
     result = run.result
     reason = None

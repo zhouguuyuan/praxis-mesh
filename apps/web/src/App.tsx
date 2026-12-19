@@ -7,6 +7,7 @@ import type { ActivityEvent, ProjectMap, Region, Run, RuntimeInfo, Task, Workspa
 import { collection, formatTime, mergeEvents, reportedCost, semanticRegions, statusLabel, statusTone } from './data';
 import { clearBrowserSession, getAuthenticationError, request, setAccessToken, subscribeEvents } from './api';
 import { Activity } from './Activity';
+import { useTaskCommands } from './useTaskCommands';
 import { TaskList } from './TaskList';
 import { TaskDefinition } from './TaskDefinition';
 import { RunOptions, useRunOptions } from './RunOptions';
@@ -32,7 +33,6 @@ const pages = [
 ] as const;
 type Page = typeof pages[number][0];
 type Navigation = {page:Page; workspaceId:string; taskId:string};
-type TaskTarget = {taskId:string; workspaceId:string};
 type TaskDraft = {
   goal:string; context:string; constraints:string; acceptance:string; sourceTaskId?:string;
   constraintItems?:string[]; acceptanceItems?:string[];
@@ -145,46 +145,15 @@ export default function App() {
       void cache.invalidateQueries({queryKey:['workspaces']});
       scan.mutate(workspace.id);
     }});
-  const addTask = useMutation({mutationFn:(input:typeof taskInput)=>request<Task>('/tasks',{method:'POST',body:JSON.stringify(input)}),
-    onSuccess:(task)=>{
-      cache.setQueryData<Task[]>(['tasks',task.workspace_id],current=>[...(current??[]).filter(item=>item.id!==task.id),task]);
-      setTaskDrafts(current=>({...current,[task.workspace_id]:emptyTaskDraft}));setTaskDialog(false);
-      navigate({page:'tasks',workspaceId:task.workspace_id,taskId:task.id});
-      void cache.invalidateQueries({queryKey:['tasks',task.workspace_id]});
-    }});
-  function refreshTask(target:TaskTarget) {
-    return Promise.all([
-      cache.invalidateQueries({queryKey:['runs',target.taskId]}),
-      cache.invalidateQueries({queryKey:['tasks',target.workspaceId]}),
-    ]);
-  }
-  const launch = useMutation({mutationKey:['task-launch',taskId],
-    mutationFn:(target:TaskTarget&{runtime:string;terminal:boolean;execution_mode?:'managed'|'native';channel?:string;model?:string;timeout?:number;session_id?:string})=>request(`/tasks/${target.taskId}/runs`,{method:'POST',body:JSON.stringify({runtime:target.runtime,terminal:target.terminal,...(target.session_id?{session_id:target.session_id}:{}),...(target.execution_mode?{execution_mode:target.execution_mode}:{}),...(target.channel?{channel:target.channel}:{}),...(target.model?{model:target.model}:{}),...(target.timeout!==undefined?{timeout:target.timeout}:{})})}),
-    onSuccess:(_data,target)=>refreshTask(target)});
-  const complete = useMutation({mutationKey:['task-complete',taskId],
-    mutationFn:(target:TaskTarget&{evidence:Record<string,string>})=>request(`/tasks/${target.taskId}/complete`,{method:'POST',body:JSON.stringify({evidence:target.evidence})}),
-    onSuccess:(_data,target)=>cache.invalidateQueries({queryKey:['tasks',target.workspaceId]})});
+  const {addTask,launch,complete,cancel,recover} = useTaskCommands(taskId,task=>{
+    setTaskDrafts(current=>({...current,[task.workspace_id]:emptyTaskDraft}));setTaskDialog(false);
+    navigate({page:'tasks',workspaceId:task.workspace_id,taskId:task.id});
+  });
   const scan = useMutation({mutationKey:['map-scan',id],
     mutationFn:(workspaceId:string)=>request<ProjectMap>(`/workspaces/${workspaceId}/scan`,{method:'POST'}),
     onSuccess:(data,workspaceId)=>cache.setQueryData(['map',workspaceId],data)});
-  const cancel = useMutation({mutationKey:['run-cancel',taskId],
-    mutationFn:(target:TaskTarget&{runId:string})=>request(`/runs/${target.runId}/cancel`,{method:'POST'}),
-    onSuccess:(_data,target)=>refreshTask(target)});
-  const recover = useMutation({mutationKey:['run-recover',taskId],
-    mutationFn:(target:TaskTarget&{runId:string})=>request<Run>(`/tasks/${target.taskId}/runs/${target.runId}/recover`,{method:'POST',body:JSON.stringify({owner_stopped:true})}),
-    onSuccess:(_data,target)=>refreshTask(target)});
-  const recoverStates = useMutationState({filters:{mutationKey:['run-recover',taskId],exact:true}});
-  const recoverPending = recoverStates.some(state=>state.status==='pending');
-  const launchStates = useMutationState({filters:{mutationKey:['task-launch',taskId],exact:true}});
-  const completeStates = useMutationState({filters:{mutationKey:['task-complete',taskId],exact:true}});
-  const cancelStates = useMutationState({filters:{mutationKey:['run-cancel',taskId],exact:true}});
   const scanStates = useMutationState({filters:{mutationKey:['map-scan',id],exact:true}});
-  const launchPending = launchStates.some(state=>state.status==='pending');
-  const completePending = completeStates.some(state=>state.status==='pending');
-  const cancelPending = cancelStates.some(state=>state.status==='pending');
   const scanPending = scanStates.some(state=>state.status==='pending');
-  const lastCancel = cancelStates.at(-1);
-  const cancelledRunId = (lastCancel?.variables as {runId:string}|undefined)?.runId;
   const logout = useMutation({
     mutationFn:()=>request<{authenticated:boolean}>('/auth/logout',{method:'POST'}),
     onSettled:()=>{
@@ -253,7 +222,7 @@ export default function App() {
   function resumeBlocker(run:Run) {
     const info = runtimes.data?.find(item=>item.id===run.runtime);
     if (!run.session_id) return '';
-    if (!runs.isSuccess || activeRun || launchPending || !task || ['succeeded','done'].includes(task.status)) return '';
+    if (!runs.isSuccess || activeRun || launch.pending || !task || ['succeeded','done'].includes(task.status)) return '';
     if (!info?.available) return `${run.runtime} 当前不可用，不能恢复此 Session。`;
     if (info.capabilities?.resume !== true) return `${run.runtime} 未声明 Session 恢复能力。`;
     return null;
@@ -261,10 +230,10 @@ export default function App() {
   function resumeRun(run:Run) {
     if (resumeBlocker(run)!==null || !id) return;
     if (!window.confirm(`将用 ${run.runtime} 恢复原生 Session ${run.session_id} 并新建一次 Run。\n这会调用原生 Runtime，可能消耗额度；不会自动重试或判定任务完成。继续？`)) return;
-    launch.mutate({taskId,workspaceId:id,runtime:run.runtime,terminal:false,session_id:run.session_id});
+    launch.mutate({taskId,workspaceId:id,runtime:run.runtime,terminal:false,session_id:run.session_id,resume_from_run_id:run.id});
   }
   function recoverRun(run:Run) {
-    if (!id || recoverPending) return;
+    if (!id || recover.pending) return;
     if (!window.confirm('仅在已确认原宿主进程已停止时继续。\n平台只把此 Run 标为“未知”并释放任务占用，不会结束原生进程、清理副作用或重新执行。\n如果原进程仍在其他终端运行，请先在原处停止。继续？')) return;
     recover.mutate({taskId,workspaceId:id,runId:run.id});
   }
@@ -337,7 +306,7 @@ export default function App() {
           {page==='overview'&&active&&<><div className="section-title"><h2>当前任务</h2><button className="quiet-button" onClick={()=>setPage('tasks')}>查看任务</button></div><TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={value=>navigate({page:'tasks',workspaceId:id??'',taskId:value})} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/></>}
         </>}
         {page==='intelligence'&&<><div className="workspace-toolbar"><div><h2>认识这个项目</h2><p className="muted">一键识别源码模块、启动入口和测试方式，无需填写模型参数。</p></div><button className="secondary-button" disabled={!id||scanPending} onClick={()=>{if(id)scan.mutate(id);}}><RefreshCw size={15}/>{scanPending?'正在识别项目…':'一键识别项目'}</button></div><Failure error={scanStates.at(-1)?.error}/>{map.data?<Suspense fallback={<p className="muted">正在加载关系图…</p>}><ProjectGraph map={map.data} selected={region?.id} onSelect={setRegion} connecting={addWorkspace.isPending} onConnect={root=>addWorkspace.mutate({path:root,kind:'persistent'})}/></Suspense>:<Empty title={scanPending?'正在识别项目':'还没有识别这个项目'}>点击“一键识别项目”即可生成模块、入口和测试概况；只读取本机文件。</Empty>}{!scanPending&&!map.data&&map.error&&!String(map.error.message).includes('还没有项目地图')&&<Failure error={map.error}/>}{id&&<Suspense fallback={<p className="muted">正在读取周期维护…</p>}><SemanticAnalysis key={`semantic/${id}`} workspaceId={id} runtimes={runtimes.data??[]} onTasks={()=>{void cache.invalidateQueries({queryKey:['tasks',id]});navigate({page:'tasks',taskId:''});}}/><details className="advanced-settings"><summary>自动更新与高级设置</summary><MapMaintenance key={id} workspaceId={id} onAutomation={()=>setPage('automation')}/></details></Suspense>}</>}
-        {page==='tasks'&&<>{id?<TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>:<Empty title="先选择工作空间">在“工作空间”中接入本机目录，再创建任务。</Empty>}{task&&<section className="run-panel"><div className="section-title"><h2>实际执行</h2><Badge value={task.status}/></div><p>{task.goal}</p><TaskDefinition task={task} disabled={addTask.isPending} onReuse={()=>reuseTaskDefinition(task)}/><div className="run-controls"><select aria-label="选择 Runtime" value={runtime} disabled={launchPending} onChange={e=>setRuntime(e.target.value)}><option value="">选择已安装的 Runtime</option>{runtimes.data?.map(rt=><option key={rt.id} value={rt.id} disabled={!rt.available}>{rt.id}{!rt.available?'（不可用）':''}</option>)}</select><RunOptions runtime={runtime} state={runOptions} disabled={launchPending}/><label className="terminal-opt-in"><input type="checkbox" checked={terminalMode} disabled={launchPending||selectedRuntime?.capabilities?.terminal_opt_in!==true} onChange={event=>setTerminalMode(event.target.checked)}/>显式启用原生 PTY 交互</label><button className="primary-button" disabled={!selectedRuntime?.available||launchPending||!!executionBlocker} onClick={()=>launch.mutate({taskId,workspaceId:id!,runtime,...runOptions.parameters,terminal:terminalMode&&selectedRuntime?.capabilities?.terminal_opt_in===true})}>{launchPending?'执行请求处理中…':'开始执行'}</button></div><p className="hint">执行保留原生 Runtime 的权限与费用规则；退出码不单独证明任务成功。</p>{executionBlocker&&<p className="hint">{executionBlocker}</p>}{launchPending&&<p className="hint" role="status">请求尚未返回；运行是否开始以执行记录和事件为准。</p>}<Failure error={runtimes.error}/>{runtimes.isError&&<button className="secondary-button" disabled={runtimes.isFetching} onClick={()=>void runtimes.refetch()}>重试读取 Runtime</button>}<Failure error={launchStates.at(-1)?.error}/><Failure error={lastCancel?.error}/><Failure error={recoverStates.at(-1)?.error}/>{lastCancel?.status==='success'&&runs.data?.some(run=>run.id===cancelledRunId&&['pending','running'].includes(run.status))&&<p className="hint" role="status">取消请求已发送，等待 Runtime 确认；不代表运行已结束。</p>}<Failure error={completeStates.at(-1)?.error}/>{runs.isPending&&<p className="muted" role="status">正在读取执行记录…</p>}<Failure error={runs.error}/>{runs.isError&&<button className="secondary-button" disabled={runs.isFetching} onClick={()=>void runs.refetch()}>重试读取执行记录</button>}{(task.status==='awaiting_acceptance'||(task.status==='running'&&runs.data?.at(-1)?.status==='succeeded'))&&<form onSubmit={event=>submit(event,()=>{if(!completePending)complete.mutate({taskId,workspaceId:id!,evidence:{...evidence}});})}><h3>提交目标验收证据</h3><p className="hint">这是调用方验收声明，不代表平台独立验证了产物。请逐项填写实际证据，未验证时保持等待。</p>{task.acceptance?.map(criterion=><label key={criterion}>{criterion}<textarea required disabled={completePending} value={evidence[criterion]??''} onChange={event=>setEvidence(current=>({...current,[criterion]:event.target.value}))}/></label>)}<button className="primary-button" disabled={completePending||!task.acceptance?.length||!task.acceptance.every(criterion=>evidence[criterion]?.trim())}>{completePending?'提交中…':'提交验收声明'}</button></form>}{runs.data?.map(run=><div className="run-row" key={run.id}><span><strong>{run.runtime}</strong><small>{run.id}</small></span><Badge value={run.status}/><span>退出码 {run.process_exit_code??'未知'}</span><button className="quiet-button" onClick={()=>setLogRun(run.id)}>查看原始日志</button>{run.result?.terminal===true&&<button className="quiet-button" onClick={()=>setTerminalRun(run.id)}>打开原生终端 / 回放</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={cancelPending} onClick={()=>cancel.mutate({taskId,workspaceId:id!,runId:run.id})}>{cancelPending?'取消请求中…':'取消'}</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={recoverPending} onClick={()=>recoverRun(run)}>{recoverPending?'标记中…':'原宿主已停止，标为未知'}</button>}{(()=>{const blocker=resumeBlocker(run);return blocker===null?<button className="quiet-button" onClick={()=>resumeRun(run)}>恢复此 Session</button>:blocker?<small className="hint">{blocker}</small>:null;})()}{run.result&&Object.keys(run.result).length>0&&<details className="run-receipt"><summary>查看执行请求与收据</summary><p className="hint">execution 记录本次请求，receipt 保留执行器收据；未知模型与账号不作推断。轮次成功仍须提交目标验收证据。</p><pre>{JSON.stringify(run.result,null,2)}</pre></details>}</div>)}{logRun&&<Suspense fallback={<p className="muted">正在加载日志查看器…</p>}><RunLogs key={`${taskId}/${logRun}/${connectionRevision}`} taskId={taskId} runId={logRun} onClose={()=>setLogRun('')}/></Suspense>}{terminalRun&&<Suspense fallback={<p className="muted">正在加载原生终端…</p>}><TerminalPanel key={`${taskId}/${terminalRun}/${connectionRevision}`} taskId={taskId} runId={terminalRun} onClose={()=>setTerminalRun('')}/></Suspense>}</section>}</>}
+        {page==='tasks'&&<>{id?<TaskList key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>:<Empty title="先选择工作空间">在“工作空间”中接入本机目录，再创建任务。</Empty>}{task&&<section className="run-panel"><div className="section-title"><h2>实际执行</h2><Badge value={task.status}/></div><p>{task.goal}</p><TaskDefinition task={task} disabled={addTask.isPending} onReuse={()=>reuseTaskDefinition(task)}/><div className="run-controls"><select aria-label="选择 Runtime" value={runtime} disabled={launch.pending} onChange={e=>setRuntime(e.target.value)}><option value="">选择已安装的 Runtime</option>{runtimes.data?.map(rt=><option key={rt.id} value={rt.id} disabled={!rt.available}>{rt.id}{!rt.available?'（不可用）':''}</option>)}</select><RunOptions runtime={runtime} state={runOptions} disabled={launch.pending}/><label className="terminal-opt-in"><input type="checkbox" checked={terminalMode} disabled={launch.pending||selectedRuntime?.capabilities?.terminal_opt_in!==true} onChange={event=>setTerminalMode(event.target.checked)}/>显式启用原生 PTY 交互</label><button className="primary-button" disabled={!selectedRuntime?.available||launch.pending||!!executionBlocker} onClick={()=>launch.mutate({taskId,workspaceId:id!,runtime,...runOptions.parameters,terminal:terminalMode&&selectedRuntime?.capabilities?.terminal_opt_in===true})}>{launch.pending?'执行请求处理中…':'开始执行'}</button></div><p className="hint">执行保留原生 Runtime 的权限与费用规则；退出码不单独证明任务成功。</p>{executionBlocker&&<p className="hint">{executionBlocker}</p>}{launch.pending&&<p className="hint" role="status">请求尚未返回；运行是否开始以执行记录和事件为准。</p>}<Failure error={runtimes.error}/>{runtimes.isError&&<button className="secondary-button" disabled={runtimes.isFetching} onClick={()=>void runtimes.refetch()}>重试读取 Runtime</button>}<Failure error={launch.last?.error}/><Failure error={cancel.last?.error}/><Failure error={recover.last?.error}/>{cancel.last?.status==='success'&&runs.data?.some(run=>run.id===cancel.target?.runId&&['pending','running'].includes(run.status))&&<p className="hint" role="status">取消请求已发送，等待 Runtime 确认；不代表运行已结束。</p>}<Failure error={complete.last?.error}/>{runs.isPending&&<p className="muted" role="status">正在读取执行记录…</p>}<Failure error={runs.error}/>{runs.isError&&<button className="secondary-button" disabled={runs.isFetching} onClick={()=>void runs.refetch()}>重试读取执行记录</button>}{(task.status==='awaiting_acceptance'||(task.status==='running'&&runs.data?.at(-1)?.status==='succeeded'))&&<form onSubmit={event=>submit(event,()=>{if(!complete.pending)complete.mutate({taskId,workspaceId:id!,evidence:{...evidence}});})}><h3>提交目标验收证据</h3><p className="hint">这是调用方验收声明，不代表平台独立验证了产物。请逐项填写实际证据，未验证时保持等待。</p>{task.acceptance?.map(criterion=><label key={criterion}>{criterion}<textarea required disabled={complete.pending} value={evidence[criterion]??''} onChange={event=>setEvidence(current=>({...current,[criterion]:event.target.value}))}/></label>)}<button className="primary-button" disabled={complete.pending||!task.acceptance?.length||!task.acceptance.every(criterion=>evidence[criterion]?.trim())}>{complete.pending?'提交中…':'提交验收声明'}</button></form>}{runs.data?.map(run=><div className="run-row" key={run.id}><span><strong>{run.runtime}</strong><small>{run.id}</small></span><Badge value={run.status}/><span>退出码 {run.process_exit_code??'未知'}</span><button className="quiet-button" onClick={()=>setLogRun(run.id)}>查看原始日志</button>{run.result?.terminal===true&&<button className="quiet-button" onClick={()=>setTerminalRun(run.id)}>打开原生终端 / 回放</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={cancel.pending} onClick={()=>cancel.mutate({taskId,workspaceId:id!,runId:run.id})}>{cancel.pending?'取消请求中…':'取消'}</button>}{['running','pending'].includes(run.status)&&<button className="quiet-button" disabled={recover.pending} onClick={()=>recoverRun(run)}>{recover.pending?'标记中…':'原宿主已停止，标为未知'}</button>}{(()=>{const blocker=resumeBlocker(run);return blocker===null?<button className="quiet-button" onClick={()=>resumeRun(run)}>恢复此 Session</button>:blocker?<small className="hint">{blocker}</small>:null;})()}{run.result&&Object.keys(run.result).length>0&&<details className="run-receipt"><summary>查看执行请求与收据</summary><p className="hint">execution 记录本次请求，receipt 保留执行器收据；未知模型与账号不作推断。轮次成功仍须提交目标验收证据。</p><pre>{JSON.stringify(run.result,null,2)}</pre></details>}</div>)}{logRun&&<Suspense fallback={<p className="muted">正在加载日志查看器…</p>}><RunLogs key={`${taskId}/${logRun}/${connectionRevision}`} taskId={taskId} runId={logRun} onClose={()=>setLogRun('')}/></Suspense>}{terminalRun&&<Suspense fallback={<p className="muted">正在加载原生终端…</p>}><TerminalPanel key={`${taskId}/${terminalRun}/${connectionRevision}`} taskId={taskId} runId={terminalRun} onClose={()=>setTerminalRun('')}/></Suspense>}</section>}</>}
         {page==='agents'&&<><Suspense fallback={<p className="muted">正在读取组织职责与任职…</p>}><Organization key={id??'all'} workspaceId={id}/></Suspense><h2 className="section-title">可发现的 Runtime</h2><p className="muted">可执行程序存在不等于已认证、已授权或模型可用。</p><Failure error={runtimes.error}/><div className="runtime-list">{runtimes.data?.map(rt=><section className="runtime-row" key={rt.id}><Bot size={22}/><div><h3>{rt.id}</h3><p>{rt.executable??rt.reason??'未报告可执行路径'}</p><div className="capability-tags">{Object.entries(rt.capabilities??{}).map(([key,value])=><span key={key}>{key}: {String(value)}</span>)}</div></div><Badge value={rt.available?'available':'unavailable'}/></section>)}</div></>}
         {page==='memory'&&(id?<Suspense fallback={<p className="muted">正在读取工作空间记忆…</p>}><Memory key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">接入目录后，可以检索和管理有来源的工作空间记忆。</Empty>)}
         {page==='changes'&&(id?<Suspense fallback={<p className="muted">正在读取代码变更…</p>}><Changes key={id} workspaceId={id}/></Suspense>:<Empty title="先选择工作空间">代码变更只读取已登记工作空间，不接受任意仓库路径。</Empty>)}

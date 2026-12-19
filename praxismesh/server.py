@@ -9,11 +9,11 @@ import hmac
 from importlib.util import find_spec
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -60,6 +60,15 @@ class CleanupScheduleInput(MapScheduleInput):
     recycle_after: float = Field(default=2592000, ge=0, allow_inf_nan=False)
 
 
+CommandKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)]
+
+
+def _command_key(header, body):
+    if header is not None and body is not None and header != body:
+        raise HTTPException(400, "Idempotency-Key 与请求体幂等键不一致")
+    return header if header is not None else body
+
+
 class TaskInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workspace_id: str = Field(min_length=1, max_length=200)
@@ -77,6 +86,7 @@ class RunInput(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     timeout: float | None = Field(default=None, gt=0, le=86400, allow_inf_nan=False)
     session_id: str | None = Field(default=None, max_length=1000)
+    resume_from_run_id: str | None = Field(default=None, min_length=1, max_length=200)
     access: Literal["read-only", "read-write"] = "read-write"
     terminal: StrictBool = False
     execution_mode: Literal["managed", "native"] | None = None
@@ -439,11 +449,11 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             return {"tasks": _data(service.tasks.list(workspace_id))}
 
     @app.post("/api/tasks", status_code=201)
-    def create_task(body: TaskInput):
+    def create_task(body: TaskInput, key: CommandKey = None):
         with platform() as service:
             return _data(service.create_task(body.workspace_id, body.goal, context=body.context,
                                              constraints=body.constraints, acceptance=body.acceptance,
-                                             role_id=body.role_id, idempotency_key=body.idempotency_key))
+                                             role_id=body.role_id, idempotency_key=_command_key(key, body.idempotency_key)))
 
     @app.get("/api/tasks/{task_id}/runs")
     def runs(task_id: str):
@@ -452,23 +462,23 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             return {"runs": _data(service.tasks.runs(task_id))}
 
     @app.post("/api/tasks/{task_id}/runs")
-    def run(task_id: str, body: RunInput):
+    def run(task_id: str, body: RunInput, key: CommandKey = None):
         with platform() as service:
-            options = {key: getattr(body, key) for key in ("execution_mode", "channel")
+            options = {key: getattr(body, key) for key in ("execution_mode", "channel", "resume_from_run_id")
                        if getattr(body, key) is not None}
             return _data(service.run(task_id, body.runtime, model=body.model, timeout=body.timeout,
                                      session_id=body.session_id, access=body.access, terminal=body.terminal,
-                                     idempotency_key=body.idempotency_key, **options))
+                                     idempotency_key=_command_key(key, body.idempotency_key), **options))
 
     @app.post("/api/tasks/{task_id}/complete")
-    def complete(task_id: str, body: CompletionInput):
+    def complete(task_id: str, body: CompletionInput, key: CommandKey = None):
         with platform() as service:
-            return _data(service.complete_task(task_id, body.evidence, idempotency_key=body.idempotency_key))
+            return _data(service.complete_task(task_id, body.evidence, idempotency_key=_command_key(key, body.idempotency_key)))
 
     @app.post("/api/runs/{run_id}/cancel")
-    def cancel(run_id: str):
+    def cancel(run_id: str, key: CommandKey = None):
         with platform() as service:
-            cancelled = service.cancel(run_id)
+            cancelled = service.cancel(run_id, idempotency_key=key)
             if not cancelled:
                 raise HTTPException(409, "此进程没有可取消的活跃 Runtime；不会伪造取消成功")
             return {"run_id": run_id, "cancel_requested": True}
@@ -624,9 +634,11 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     @app.post("/api/automation/jobs", status_code=201)
     def automation_create(body: AutomationInput):
         with platform() as service:
-            if body.run.session_id is not None or body.run.terminal:
+            if body.run.idempotency_key is not None or body.task.idempotency_key is not None:
+                raise HTTPException(422, "不能为周期任务复用固定幂等键；请为每次 tick 单独提供 Idempotency-Key")
+            if body.run.session_id is not None or body.run.resume_from_run_id is not None or body.run.terminal:
                 raise HTTPException(422, "自动化创建新 Task，不恢复其他任务 Session，也不自动打开交互终端")
-            config = {**body.task.model_dump(exclude={"workspace_id"}, exclude_none=True), **body.run.model_dump(exclude={"session_id", "terminal"})}
+            config = {**body.task.model_dump(exclude={"workspace_id"}, exclude_none=True), **body.run.model_dump(exclude={"session_id", "resume_from_run_id", "terminal", "idempotency_key"})}
             return automation(service).create_job(body.id, workspace_id=body.task.workspace_id,
                 callback="agent_task", trigger=body.trigger, config=config,
                 interval_seconds=body.interval_seconds, risk=body.risk)
@@ -647,9 +659,9 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             return {"triggers": automation(service).triggers(job_id, limit=limit)}
 
     @app.post("/api/automation/tick")
-    def automation_tick(limit: int = Query(1, ge=1, le=20)):
+    def automation_tick(limit: int = Query(1, ge=1, le=20), key: CommandKey = None):
         with platform() as service:
-            return {"triggers": automation(service).tick(limit=limit)}
+            return {"triggers": automation(service).tick(limit=limit, idempotency_key=key)}
 
     def terminal_call(task_id: str, run_id: str, operation: str, **arguments):
         with platform() as service:
@@ -659,10 +671,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             return getattr(service, operation)(run_id, **arguments)
 
     @app.post("/api/tasks/{task_id}/runs/{run_id}/recover")
-    def recover_run(task_id: str, run_id: str, body: RecoverInput):
+    def recover_run(task_id: str, run_id: str, body: RecoverInput, key: CommandKey = None):
         # 与 CLI recover 同一实现：本服务仍持有时拒绝；不杀进程、不重放，只把孤儿 Run 标为 Unknown。
         return _data(terminal_call(task_id, run_id, "recover", owner_stopped=body.owner_stopped,
-                                    idempotency_key=body.idempotency_key))
+                                    idempotency_key=_command_key(key, body.idempotency_key)))
 
     @app.get("/api/tasks/{task_id}/runs/{run_id}/logs")
     def run_logs(task_id: str, run_id: str, stream: Literal["stdout", "stderr"] = "stdout",

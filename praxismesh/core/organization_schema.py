@@ -115,6 +115,18 @@ def _has_global_fencing_unique(db):
     return False
 
 
+def needs_protocol_upgrade(db):
+    """早期 v8 草稿可能已有全部字段，但缺少绑定约束或仍有全局 token 唯一约束。"""
+    attempts = {row[1] for row in db.execute('PRAGMA table_info(run_attempts)')}
+    grants = {row[1] for row in db.execute('PRAGMA table_info(execution_grants)')}
+    required = {'attempt_by_command_id', 'attempt_by_grant_id', 'attempt_by_run_id', 'observation_position',
+                'run_attempt_task_match_insert', 'run_attempt_task_match_update'}
+    bindings = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE tbl_name IN ('run_attempts','protocol_observations')")}
+    return (not {'command_id', 'execution_id', 'resumed_from_attempt_id'} <= attempts
+            or 'execution_id' not in grants or not required <= bindings or _has_global_fencing_unique(db))
+
+
 def _rebuild_protocol_tables_without_global_fence_unique(db):
     """保留协议事实，移除 SQLite 无法直接 DROP 的内联 UNIQUE 约束。"""
     if not _has_global_fencing_unique(db):

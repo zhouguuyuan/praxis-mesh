@@ -79,7 +79,7 @@ class TaskManager:
         acceptance = texts(acceptance, "acceptance", required=True)
         task_id, now = new_id("task"), time.time()
         slice_id = text(slice_id, "slice_id") if slice_id is not None else new_id("slice")
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             workspace = db.execute("SELECT status FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
             if workspace is None or workspace["status"] == "recycled":
                 raise ValueError("工作空间不存在或已回收，请先重新接入")

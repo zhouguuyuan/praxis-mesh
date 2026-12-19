@@ -124,13 +124,13 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
         raise RuntimeError("MCP 需要官方可选依赖：安装项目的 mcp extra；不会自动安装或联网") from exc
-    with Platform(home) as platform:
-        platform.workspaces.get(workspace_id)
+    with Platform(home) as initial:
+        initial.workspaces.get(workspace_id)
         if task_id is not None:
-            task = platform.tasks.get(task_id)
+            task = initial.tasks.get(task_id)
             if task.workspace_id != workspace_id:
                 raise PermissionError("选定 Task 不属于选定 Workspace")
-        resolved_home = platform.store.home
+        resolved_home = initial.store.home
 
     server = FastMCP("PraxisMesh Workspace")
 
@@ -242,12 +242,9 @@ def create_server(home=None, *, workspace_id: str, task_id: str | None = None,
 
         if bindings:
             @server.tool()
-            async def task_run_adaptive(features: dict[str, Any],
-                                        idempotency_key: str | None = None) -> dict[str, Any]:
+            async def task_run_adaptive(features: dict[str, Any]) -> dict[str, Any]:
                 """对尚无 Run 的固定 Task 一次派工；只消费宿主绑定，不接受历史或升级批准。"""
                 requirements = _features(features)
-                if idempotency_key is not None:
-                    raise ValueError("adaptive execution 暂不接受幂等键；请使用固定 Runtime 的 task_run")
                 return await asyncio.to_thread(execute_run, lambda api: api.run_adaptive(
                     task_id, requirements, bindings=bindings, profiles=profiles,
                     transport="native", allow_upgrade=False), fresh=True)

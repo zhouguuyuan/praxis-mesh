@@ -9,7 +9,21 @@ from praxismesh.core.store import _SCHEMA, Store
 from praxismesh.workspaces import WorkspaceManager
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 3])
+@pytest.mark.parametrize('wide', ['directory', 'database'])
+def test_permissions_rejected_without_chmod(tmp_path, wide):
+    home = tmp_path / 'state'
+    home.mkdir(mode=0o700)
+    db = home / 'platform.sqlite3'
+    db.touch(mode=0o600)
+    target = home if wide == 'directory' else db
+    target.chmod(0o750 if wide == 'directory' else 0o640)
+    original_mode = target.stat().st_mode
+    with pytest.raises(PermissionError):
+        Store(home)
+    assert target.stat().st_mode == original_mode and db.stat().st_size == 0
+
+
+@pytest.mark.parametrize("version", range(8))
 def test_migration_failure_rolls_back_entire_upgrade(tmp_path, monkeypatch, version):
     home = tmp_path / "data"
     home.mkdir(mode=0o700)
@@ -24,6 +38,15 @@ def test_migration_failure_rolls_back_entire_upgrade(tmp_path, monkeypatch, vers
                 db.execute("DROP TABLE map_baselines")
             if version < 3:
                 db.execute("DROP TABLE task_dependencies")
+            if version >= 4:
+                db.executescript(organization_schema.SCHEMA)
+                if version == 4:
+                    db.execute('ALTER TABLE directives DROP COLUMN received_by')
+                    db.execute('DROP TABLE role_details')
+                if version < 7:
+                    db.execute('ALTER TABLE directives DROP COLUMN workspace_id')
+                if version >= 6:
+                    db.executescript(organization_schema.DIRECTIVE_TARGET_SCHEMA)
             db.execute("PRAGMA user_version=" + str(version))
             db.execute("INSERT INTO workspaces VALUES('existing', '/retained', 'persistent', 'active', 1, 1, 'deny')")
         before = db.execute("SELECT type,name,sql FROM sqlite_master ORDER BY type,name").fetchall()
@@ -83,6 +106,16 @@ def test_v8_draft_database_adds_missing_protocol_columns(tmp_path):
         assert not any(row[2] and [item[2] for item in upgraded.connection.execute(
             f"PRAGMA index_info({row[1]!r})"
         )] == ["fencing_token"] for row in fencing_indexes)
+
+
+def test_v8_complete_columns_still_require_protocol_bindings(tmp_path):
+    home = tmp_path / 'draft'
+    with Store(home) as store, store.transaction() as db:
+        db.execute('DROP TRIGGER run_attempt_task_match_update')
+        db.execute('DROP INDEX attempt_by_run_id')
+    with Store(home) as store:
+        names = {row[0] for row in store.connection.execute("SELECT name FROM sqlite_master WHERE tbl_name='run_attempts'")}
+        assert {'run_attempt_task_match_update', 'attempt_by_run_id'} <= names
 
 
 def test_sqlite_automatic_rollback_preserves_original_error(tmp_path):

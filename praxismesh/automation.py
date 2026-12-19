@@ -369,10 +369,17 @@ class AutomationService:
             completed.append(self.trigger(event.id))
         return completed
 
-    def tick(self, *, limit=100):
-        """调用方显式执行；不自动创建线程、守护进程、系统定时器或监听端口。"""
-        self.queue_due(limit=limit)
-        return self.run_pending(limit=limit)
+    def tick(self, *, limit=100, idempotency_key=None):
+        """显式重试同一批次时不能消费下一批；后台轮询仍按 Trigger 去重。"""
+        from .commands import CommandBus, request
+
+        def dispatch(_):
+            self.queue_due(limit=limit)
+            return self.run_pending(limit=limit)
+
+        if idempotency_key is None:
+            return dispatch(None)
+        return CommandBus(self.store).dispatch(request('automation.tick', idempotency_key, limit=limit), dispatch)
 
     def mark_interrupted(self, trigger_id, *, reason):
         text(reason, "中断原因")

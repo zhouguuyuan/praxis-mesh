@@ -102,13 +102,8 @@ class Store:
             mode = self.connection.execute("PRAGMA journal_mode").fetchone()[0]
             if mode.lower() != "wal":
                 self.connection.execute("PRAGMA journal_mode=WAL")
-            attempt_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(run_attempts)")}
-            grant_columns = {row[1] for row in self.connection.execute("PRAGMA table_info(execution_grants)")}
-            needs_protocol_upgrade = (version < 8 or
-                                      not {"command_id", "execution_id", "resumed_from_attempt_id"}.issubset(attempt_columns) or
-                                      "execution_id" not in grant_columns)
-            if needs_protocol_upgrade:
-                from .organization_schema import migrate
+            from .organization_schema import migrate, needs_protocol_upgrade
+            if version < 8 or needs_protocol_upgrade(self.connection):
                 # 初建、历史升级与组织迁移是同一次提交；executescript 会隐式提交，
                 # 因此与组织迁移一样逐条执行受控 DDL，不在失败时留下中间版本。
                 with self.transaction() as db:

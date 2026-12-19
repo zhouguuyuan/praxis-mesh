@@ -17,14 +17,16 @@ _ACTIVE_LOCK = threading.Lock()
 
 def _runtime_cleanup_confirmed(process):
     """确认实际执行资源，不把退出码升级为完整后代树清理保证。"""
-    environment = process.environment
+    return _cleanup_evidence(process.environment, process.process_exit_code)
+
+
+def _cleanup_evidence(environment, exit_code):
     if not isinstance(environment, dict):
         return False
     ownership = environment.get('owner_watchdog')
-    if (not isinstance(ownership, dict) or ownership.get('scope') != 'process_tree'
-            or ownership.get('cleanup') != 'confirmed' or type(ownership.get('native_exit_code')) is not int):
-        return False
-    return (type(process.process_exit_code) is int and not environment.get('cleanup_error')
+    return (isinstance(ownership, dict) and ownership.get('scope') == 'process_tree'
+            and ownership.get('cleanup') == 'confirmed' and type(ownership.get('native_exit_code')) is int
+            and type(exit_code) is int and not environment.get('cleanup_error')
             and environment.get('kind') != 'ssh' and (not isinstance(environment.get('cleanup'), dict)
             or environment['cleanup'].get('status') != 'remote_unknown'))
 
@@ -69,15 +71,22 @@ class Platform:
 
     def _execution_heartbeat(self, execution_id, token, adapter, run_id, stop):
         appointment = self.organization.get_appointment(self.organization.get_execution(execution_id).appointment_id)
-        ttl = max(0.03, appointment.expires_at - time.time())
+        ttl = appointment.expires_at - time.time()
+        if ttl <= 0:
+            raise PermissionError('任职已失效，不能启动心跳')
+        interval = min(ttl / 3, 10)
+        first_due = time.monotonic() + interval
         home = self.store.home
 
         def maintain():
             from .organization import OrganizationService
+            due = first_due
             with Store(home) as store:
                 service = OrganizationService(store)
-                while not stop.wait(min(ttl / 3, 10)):
+                # 建连、锁等待与上次写入都计入周期，不在它们之后再完整等待一次。
+                while not stop.wait(max(0, due - time.monotonic())):
                     try:
+                        due = time.monotonic() + interval
                         service.heartbeat(appointment.id, token, ttl=ttl)
                     except Exception as exc:
                         with store.transaction() as db:
@@ -99,10 +108,12 @@ class Platform:
         if adapter is None:
             run = self.tasks.get_run(execution.run_id)
             if run.status not in ('pending', 'running') and run.result.get('organization_cleanup') == 'confirmed':
-                environment = run.result.get('environment', run.result.get('process', {}).get('environment', {}))
-                ownership = run.result.get('owner_watchdog', environment.get('owner_watchdog'))
-                if ownership is None or (isinstance(ownership, dict)
-                        and ownership.get('scope') == 'process_tree' and ownership.get('cleanup') == 'confirmed'):
+                if (run.result.get('execution_kind') == 'in_process'
+                        and run.result.get('cleanup_scope') == 'synchronous_callback'):
+                    return True
+                process = run.result.get('process', run.result)
+                if isinstance(process, dict) and _cleanup_evidence(
+                        process.get('environment'), process.get('process_exit_code', run.process_exit_code)):
                     return True
             # 仅消费本次私有 supervisor 已写的真实清理事实；绝不凭历史 PID 发信号。
             fact_path = self.store.home / 'runs' / run.id / 'owner.json'
@@ -375,21 +386,11 @@ class Platform:
         # 恢复只把它终结为不可自动重放的 failed，不凭恢复动作重放 Runtime。
         with self.store.atomic() as db:
             row = db.execute(
-                "SELECT a.command_id, c.command FROM run_attempts a "
-                "LEFT JOIN protocol_commands c ON c.id=a.command_id WHERE a.run_id=?",
-                (run_id,),
+                "SELECT a.command_id FROM run_attempts a JOIN protocol_commands c ON c.id=a.command_id "
+                "WHERE a.run_id=? AND c.status='pending'", (run_id,),
             ).fetchone()
-            if row and row["command_id"] and row["command"]:
-                error = {"type": "UnknownExecution", "message": "宿主已停止；原 command 不可自动重放"}
-                if db.execute(
-                    "UPDATE protocol_commands SET status='failed',error_json=?,updated_at=? "
-                    "WHERE id=? AND status='pending'",
-                    (encode(error), time.time(), row["command_id"]),
-                ).rowcount:
-                    Store.emit(db, "command.failed", workspace_id=self.tasks.get(run.task_id).workspace_id,
-                               task_id=run.task_id,
-                               payload={"command_id": row["command_id"], "command": row["command"],
-                                        "reason": error["message"]})
+            if row:
+                self.commands.resolve_interrupted(row[0], owner_stopped=owner_stopped)
         return run
 
     def program(self, task_id, operation, callback, *, touch_workspace=True, execution_id=None, token=None):
@@ -483,9 +484,15 @@ class Platform:
 
     def complete_with_git(self, task_id, evidence, *, paths, idempotency_key=None):
         """宿主显式选择的 Auto Git：验收成功后存档；失败不倒写任务或盲目重试。"""
+        if idempotency_key is not None:
+            from .commands import request
+            cmd = request('task.attest_with_git', idempotency_key, task_id=task_id, evidence=evidence, paths=paths)
+            snapshot = self.commands.dispatch(cmd, lambda c: self.complete_with_git(
+                task_id, c.payload['evidence'], paths=c.payload['paths'])['git'])
+            return {'task': self.tasks.get(task_id), 'git': snapshot}
         service = self.git(self.tasks.get(task_id).workspace_id)
         service.snapshot(task_id, paths)  # 先验证文件与仓库，不在验收前写 Git 对象。
-        task = self.complete_task(task_id, evidence, idempotency_key=idempotency_key)
+        task = self.complete_task(task_id, evidence)
         try:
             snapshot = service.snapshot(task_id, paths, apply=True)
         except Exception as exc:

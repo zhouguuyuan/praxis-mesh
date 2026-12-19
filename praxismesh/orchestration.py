@@ -184,47 +184,41 @@ def estimate_cost(profile: ModelProfile, features: TaskFeatures) -> float | None
     return result if math.isfinite(result) else None
 
 
-def _technical_fit(profile: ModelProfile, features: TaskFeatures) -> bool | None:
-    unknown = False
-    if features.required_capabilities:
+def _technical_gaps(profile: ModelProfile, capabilities, context_tokens) -> list[str]:
+    """派工策略和目录匹配共用同一能力判定；缺元数据不是已证实的不匹配。"""
+    gaps = []
+    if capabilities:
         if profile.capabilities is None:
-            unknown = True
-        elif not features.required_capabilities <= profile.capabilities:
-            return False
-    if features.context_tokens is not None:
+            gaps.append('capabilities_unknown')
+        elif not capabilities <= profile.capabilities:
+            gaps.append('missing_capabilities')
+    if context_tokens is not None:
         if profile.context_limit is None:
-            unknown = True
-        elif profile.context_limit < features.context_tokens:
-            return False
-    return None if unknown else True
+            gaps.append('context_limit_unknown')
+        elif profile.context_limit < context_tokens:
+            gaps.append('context_limit_insufficient')
+    return gaps
+
+
+_TECHNICAL_MISMATCH = {'missing_capabilities', 'context_limit_insufficient'}
 
 
 def match_profile(profile: ModelProfile, requirement: ModelRequirement,
                   features: TaskFeatures) -> ProfileMatch:
     reasons = []
-    unknown = False
     estimate = estimate_cost(profile, features)
     if profile.tier != requirement.tier:
         reasons.append("tier_mismatch")
-    if requirement.capabilities:
-        if profile.capabilities is None:
-            reasons.append("capabilities_unknown")
-            unknown = True
-        elif not requirement.capabilities <= profile.capabilities:
-            reasons.append("missing_capabilities")
-    if requirement.context_tokens is not None:
-        if profile.context_limit is None:
-            reasons.append("context_limit_unknown")
-            unknown = True
-        elif profile.context_limit < requirement.context_tokens:
-            reasons.append("context_limit_insufficient")
+    gaps = _technical_gaps(profile, requirement.capabilities, requirement.context_tokens)
+    reasons.extend(gaps)
+    unknown = bool(gaps)
     if requirement.budget_usd is not None:
         if estimate is None:
             reasons.append("cost_unknown")
             unknown = True
         elif estimate > requirement.budget_usd:
             reasons.append("over_budget")
-    incompatible = {"tier_mismatch", "missing_capabilities", "context_limit_insufficient", "over_budget"}
+    incompatible = _TECHNICAL_MISMATCH | {"tier_mismatch", "over_budget"}
     if incompatible.intersection(reasons):
         status = "incompatible"
     elif profile.availability in {"busy", "unavailable"}:
@@ -238,26 +232,8 @@ def match_profile(profile: ModelProfile, requirement: ModelRequirement,
     return ProfileMatch(profile.id, status, tuple(reasons), estimate)
 
 
-def propose(features: TaskFeatures, *, profiles: Sequence[ModelProfile] = (),
-            discovery: GatewayDiscovery | None = None, transport="gateway") -> RouteProposal:
-    """纯建议，不启动、重试、降级、选号或改配置；候选顺序保持调用方目录顺序。"""
-    if transport not in {"gateway", "native"}:
-        raise ValueError("transport 只能是 gateway 或 native")
-    if profiles and discovery is not None:
-        raise ValueError("profiles 与 discovery 只能选择一个目录来源")
-    if features.deterministic:
-        return RouteProposal(ModelRequirement(
-            "deterministic", features.required_capabilities, features.context_tokens,
-            features.budget_usd, ("explicit_deterministic_operation",),
-        ), transport, (), ("no_model_discovery_or_inference_needed",))
-    # native 模式不触发网关发现；没有网关不妨碍原生 Agent 使用。
-    if discovery is not None and transport == "gateway":
-        profiles = tuple(discovery.model_profiles())
-    profiles = tuple(profiles)
-    if any(not isinstance(profile, ModelProfile) for profile in profiles):
-        raise ValueError("目录必须返回 ModelProfile")
-    if len({profile.id for profile in profiles}) != len(profiles):
-        raise ValueError("模型目录 id 重复；不能合并为另一套隐式优先级")
+def _default_requirement(features: TaskFeatures, profiles: Sequence[ModelProfile]) -> ModelRequirement:
+    """默认 sub/super 策略只产生需求，不持有派工、发现或重试权限。"""
     tier: Tier = "sub"
     reasons = ["bounded_local_cognition"]
     if features.complexity == "high":
@@ -277,12 +253,38 @@ def propose(features: TaskFeatures, *, profiles: Sequence[ModelProfile] = (),
         sub = [profile for profile in profiles if profile.tier == "sub" and profile.availability == "available"]
         strong = [profile for profile in profiles if profile.tier == "super" and profile.availability == "available"]
         # 缺少元数据不等于能力不足；只在当前公开目录有明确适配项时建议较高等级。
-        if (not any(_technical_fit(profile, features) is not False for profile in sub)
-                and any(_technical_fit(profile, features) is True for profile in strong)):
+        def gaps(profile):
+            return _technical_gaps(profile, features.required_capabilities, features.context_tokens)
+
+        if (all(_TECHNICAL_MISMATCH.intersection(gaps(profile)) for profile in sub)
+                and any(not gaps(profile) for profile in strong)):
             tier = "super"
             reasons.append("only_super_explicitly_fits_supplied_catalog")
-    requirement = ModelRequirement(tier, features.required_capabilities, features.context_tokens,
+    return ModelRequirement(tier, features.required_capabilities, features.context_tokens,
                                    features.budget_usd, tuple(reasons))
+
+
+def propose(features: TaskFeatures, *, profiles: Sequence[ModelProfile] = (),
+            discovery: GatewayDiscovery | None = None, transport: Literal["native", "gateway"] = "gateway") -> RouteProposal:
+    """纯建议，不启动、重试、降级、选号或改配置；候选顺序保持调用方目录顺序。"""
+    if transport not in {"gateway", "native"}:
+        raise ValueError("transport 只能是 gateway 或 native")
+    if profiles and discovery is not None:
+        raise ValueError("profiles 与 discovery 只能选择一个目录来源")
+    if features.deterministic:
+        return RouteProposal(ModelRequirement(
+            "deterministic", features.required_capabilities, features.context_tokens,
+            features.budget_usd, ("explicit_deterministic_operation",),
+        ), transport, (), ("no_model_discovery_or_inference_needed",))
+    # native 模式不触发网关发现；没有网关不妨碍原生 Agent 使用。
+    if discovery is not None and transport == "gateway":
+        profiles = tuple(discovery.model_profiles())
+    profiles = tuple(profiles)
+    if any(not isinstance(profile, ModelProfile) for profile in profiles):
+        raise ValueError("目录必须返回 ModelProfile")
+    if len({profile.id for profile in profiles}) != len(profiles):
+        raise ValueError("模型目录 id 重复；不能合并为另一套隐式优先级")
+    requirement = _default_requirement(features, profiles)
     matches = tuple(match_profile(profile, requirement, features) for profile in profiles)
     notes = ["proposal_only_no_execution_or_replay"]
     if not profiles:

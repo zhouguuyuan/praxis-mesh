@@ -17,6 +17,7 @@ async function fixture(page:Page, status:string, runs:FixtureRun[]) {
       {id:'no-resume',available:true,capabilities:{resume:false}},
     ]};
     else if(url.pathname==='/api/tasks/task-r/runs'&&method==='POST') {
+      expect(route.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/);
       state.launches.push(route.request().postDataJSON());
       state.status='running';
       state.runs=[...state.runs,{id:'run-new',task_id:'task-r',runtime:'resumable',status:'running',created_at:3}];
@@ -55,7 +56,7 @@ test('失败任务只能从带Session且支持恢复的Run显式恢复，取消�
   page.once('dialog',dialog=>void dialog.accept());
   await resume.click();
   await expect.poll(()=>state.launches.length).toBe(1);
-  expect(state.launches[0]).toEqual({runtime:'resumable',terminal:false,session_id:'sess-a'});
+  expect(state.launches[0]).toEqual({runtime:'resumable',terminal:false,session_id:'sess-a',resume_from_run_id:'run-a'});
   await expect(page.locator('.run-row').filter({hasText:'run-new'})).toBeVisible();
   await expect(page.getByRole('button',{name:'恢复此 Session',exact:true})).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});

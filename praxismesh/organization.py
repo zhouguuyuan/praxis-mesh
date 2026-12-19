@@ -183,6 +183,57 @@ class OrganizationService:
             raise PermissionError('执行不再有效，拒绝旧执行提交')
         return execution
 
+    def runtime_binding(self, execution_id, token, task_id, runtime):
+        execution = self._execution(execution_id, token)
+        if execution.task_id != task_id or execution.run_id is not None:
+            raise PermissionError('Execution 与 Task 不匹配或已绑定 Runtime')
+        agent = self.get_agent(execution.agent_id)
+        if runtime is not None and runtime != agent.runtime:
+            raise ValueError('Runtime 与 Agent 登记不匹配，须显式更新 Agent 能力')
+        return agent.runtime, agent.model
+
+    def claim_runtime(self, task, runtime, model):
+        """顶层宿主显式执行角色任务；任职及失败清理由组织层负责。"""
+        role = self.get_role(task.owner_role_id)
+        agent = self.register(role.organization_id, task.workspace_id, runtime, model=model)
+        try:
+            appointment = self.acquire(agent.id, role.id, ttl=60)
+            execution = self.claim(appointment.id, appointment.token, task.id)
+            assert execution is not None  # 指定 task.id 时，无法认领会抛 TaskUnavailableError。
+        except BaseException:
+            self.close_agent(agent.id)
+            raise
+        return execution.id, appointment.token, agent.id
+
+    def record_runtime_result(self, execution_id, token, run, result):
+        """和 Run 终态共用写事务；只有当前任职可提交清理、检查点与待验收状态。"""
+        with self.store.atomic() as db:
+            current = self._execution(execution_id, token)
+            if current.run_id != run.id or current.task_id != run.task_id:
+                raise PermissionError('Run 与组织 Execution 不匹配')
+            cleanup = result['organization_cleanup']
+            db.execute('UPDATE executions SET cleanup=?,updated_at=? WHERE id=?', (cleanup, self.clock(), execution_id))
+            if cleanup == 'confirmed':
+                db.execute("UPDATE internal_executors SET status='terminated' WHERE execution_id=? AND status='active'", (execution_id,))
+            self.checkpoint(execution_id, token, current.checkpoint | {'runtime_result': result, 'run_id': run.id})
+            status = result['classification']['status']
+            if status == 'succeeded':
+                db.execute("UPDATE agents SET work_status='waiting' WHERE id=?", (current.agent_id,))
+                if result['organization_auto_agent']:
+                    db.execute("UPDATE tasks SET status='awaiting_acceptance',updated_at=? WHERE id=?", (self.clock(), run.task_id))
+                    Store.emit(db, 'task.awaiting_acceptance', workspace_id=self.get_agent(current.agent_id).workspace_id,
+                               task_id=run.task_id, run_id=run.id,
+                               payload={'execution_id': execution_id, 'authority': 'human_evidence_required'})
+            elif cleanup == 'confirmed':
+                self.finish(execution_id, token, 'interrupted' if status == 'unknown' else status)
+
+    def interrupt_runtime(self, execution_id, token, cleanup):
+        with self.store.atomic() as db:
+            self._execution(execution_id, token)
+            db.execute('UPDATE executions SET cleanup=?,updated_at=? WHERE id=?', (cleanup, self.clock(), execution_id))
+            if cleanup != 'unknown':
+                self.finish(execution_id, token, 'blocked' if cleanup == 'not_started' else 'interrupted')
+
     def _acquire(self, db, agent_id, role_id, ttl):
         # reap 的外部清理可能耗时；席位有效性须在认领写事务内再次确认。
         self._expire(db, self.clock())
@@ -212,7 +263,7 @@ class OrganizationService:
             identity = self._acquire(db, agent_id, role_id, ttl)
         return self.get_appointment(identity)
 
-    def heartbeat(self, appointment_id, token, ttl=60):
+    def heartbeat(self, appointment_id, token, ttl: float = 60):
         ttl = self._ttl(ttl)
         with self.store.transaction() as db:
             appointment = self._appointment(appointment_id, token)
