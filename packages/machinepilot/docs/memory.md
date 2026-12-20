@@ -12,7 +12,7 @@ mach memory status
 
 首次安装保存当前内核值，写入系统级 oneshot 服务和 sysctl 配置，立即应用并在启动时重新应用。服务以 `python3 -I` 运行固定的 root 副本，不以 root 常驻。默认不登记外置盘，不重建现有 swap。检查 `enabled=Y`、`compressor=zstd`、池上限 25%、`mglru_min_ttl_ms=1000`、`vm.watermark_scale_factor=125` 和 `vm.page-cluster=0`。缺失的内核接口会报告 `degraded`，不能只看 `installed`。
 
-已安装 `dd8ec0c` 版或当前版时，使用 `sudo "$(command -v mach)" memory upgrade`。升级核对托管文件，保存新增参数的原值并立即应用；不重启服务、不切换在线 swap。版本或配置不匹配会拒绝覆盖。回滚见文末。
+已安装 `dd8ec0c`、`e2b53ce` 或当前版时，使用 `sudo "$(command -v mach)" memory upgrade`。升级核对托管文件，保存新增参数的原值并立即应用；不重启服务、不切换在线 swap。版本或配置不匹配会拒绝覆盖。回滚见文末。
 
 - [透明大页](https://docs.kernel.org/admin-guide/mm/transhuge.html)整理从同步 `madvise` 改为 `defer`，让后台线程处理大页分配失败；原为 `never` 时保留。不会禁用大页，代价可能是后台 CPU 开销增加、即时大页命中减少。
 - [`vm.watermark_boost_factor`](https://docs.kernel.org/admin-guide/sysctl/vm.html#watermark-boost-factor) 设为 `2500`，把碎片化附加回收上限从默认高水位的 150% 降至 25%（内核有最小页块限制），不改变基础水位。目的是减少反复回收，不是预留或释放固定比例的 RAM；高阶分配可能更难成功。
@@ -84,7 +84,7 @@ lsblk -b -s -o PATH,TYPE,SERIAL,UUID,SIZE,MOUNTPOINTS "$src"
 3. 有未读取区域或设备错误就停下，保留镜像和 mapfile，不在原盘尝试修复。`repair-copy` 不接受 root、块设备、符号链接或整盘分区表镜像。它针对已复现的第 3 条 MFT 镜像差异，先预演，再在独立目录建立工作副本并仅对副本运行 `ntfsfix`。原始文件和原盘不被修复命令写入。`ntfsfix` 不能代替 Windows `chkdsk`，也不验证用户文件。镜像应放在可信、本地、仅自己可写的目录中。
 4. `degraded` 不是修复完成。若提示检查，先保留原始镜像，在可供 Windows 访问的恢复副本上核对盘符，运行管理员命令 `chkdsk X: /f`，按工具提示完成重启和复查。对恢复出的 restic 仓库运行 `restic -r <仓库路径> check --read-data` 并验证抽样恢复。不要把工作副本直接写回原盘。
 
-## 可选：已建好的低优先级 USB swap
+## 可选：让已有 USB swap 仅接收溢出页，或参与日常换页
 
 不建议将唯一备份盘或有掉线记录的 USB 链路用于 swap。掉线可能导致数据页丢失、进程崩溃或系统挂起。未加密的 swap 可能保留敏感数据。优先使用独立、可靠的交换设备。若日后要从 NTFS 中划出 32 GiB，须先有可恢复的独立备份、稳定的硬件、健康卷和通过的离线缩容预演。分区操作另行核对；MachinePilot 不缩容、不格式化、不会按卷标自动认领设备。
 
@@ -103,7 +103,20 @@ sudo "$(command -v mach)" memory install --usb-swap-uuid "$swap_uuid" --confirm-
 swapon --show
 ```
 
-开机发现已登记分区才尝试启用；未插盘时跳过。热插入后用 `sudo "$(command -v mach)" memory attach`。每次核对传输类型、分区、序列号、UUID、PARTUUID 和 swap 签名。未找到已启用的内置交换区或其优先级仍为负时拒绝新接入。用 `swapon --show` 确认 USB 的 `PRIO` 严格低于所有内置交换区（例如 `-1` 对 `100`）。若已在线但同级，程序会报错，不会擅自停用。
+开机时自动按保存的模式接入，未插盘则跳过。热插入后用 `sudo "$(command -v mach)" memory attach` 按相同模式接入。每次核对传输类型、分区、序列号、UUID、PARTUUID 和 swap 签名。没有已启用的内置交换区或其优先级仍为负时拒绝新接入。已在线但优先级不符时，`apply` 和 `attach` 只报错，不会擅自停用。
+
+- `overflow`（默认）：USB 的 `PRIO` 严格低于所有内置交换区，例如 `-1` 对 `100`。优先使用内置盘。
+- `shared`：用 [swapon --priority](https://github.com/util-linux/util-linux/blob/master/sys-utils/swapon.8.adoc) 匹配内置最高优先级，例如 `100` 对 `100`，让机械盘参与后续换页。不迁移已有内置页，不保证均分或提速。机械盘随机读写较慢，可能增加延迟；`USED` 是已分配的交换空间，zswap 可能缓存这些页，实际写盘看 `status` 的 USB 写入速率。
+
+已登记的旧版先执行 `sudo "$(command -v mach)" memory upgrade`，无需重新登记。选择模式并核验：
+
+```sh
+sudo "$(command -v mach)" memory mode shared
+swapon --show --bytes
+mach memory status --seconds 10
+```
+
+回退到仅溢出：`sudo "$(command -v mach)" memory mode overflow`。只有显式切换且优先级不符时才会先检查回收余量，停用并重新接入登记的 USB 交换区，不停用内置 swap。读回优先级后才保存开机策略。若重新接入或保存失败，USB 可能已停用或在线模式与开机策略不同；检查 `swapon --show` 和 `mach memory status`，不要拔盘。
 
 拔出前执行 `sudo "$(command -v mach)" memory detach`，检查 `swapon --show`，还须等待备份等写入结束并安全卸载同盒全部文件系统。停用失败时不要拔盘。`detach` 保留登记，下一次开机仍会尝试接入。
 

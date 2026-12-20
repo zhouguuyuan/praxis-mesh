@@ -76,8 +76,10 @@ def usb(tmp_path, monkeypatch):
             case 'blkid':
                 return f'TYPE=swap\nUUID={UUID}\n'
             case 'swapon':
-                assert cmd[1:] == [str(path)]
-                active.append({**memory.parse_swaps(SWAPS)[1], 'path': str(path), 'priority': -1})
+                assert cmd[-1] == str(path)
+                assert cmd[1:-1] in ([], ['--priority', str(max(row['priority'] for row in active))])
+                priority = int(cmd[2]) if len(cmd) == 4 else -1
+                active.append({**memory.parse_swaps(SWAPS)[1], 'path': str(path), 'priority': priority})
             case 'swapoff':
                 assert cmd[1:] == [str(path)]
                 active.pop()
@@ -124,6 +126,105 @@ def test_linux7_default_priority_tie_is_not_overflow(usb):
     active[0]['priority'] = 100
     assert memory.attach(USB, optional=True)
     assert [row['priority'] for row in active] == [100, -1]
+
+
+@pytest.fixture
+def registered(usb, tmp_path, monkeypatch):
+    monkeypatch.setattr(memory, 'CONFIG', tmp_path / 'memory.json')
+    monkeypatch.setattr(memory, 'LIBEXEC', tmp_path / 'libexec')
+    monkeypatch.setattr(memory, 'UNIT', tmp_path / 'unit')
+    monkeypatch.setattr(memory, 'SYSCTL', tmp_path / 'sysctl')
+    memory.LIBEXEC.write_bytes(Path(memory.__file__).read_bytes())
+    memory.UNIT.write_text(memory.unit_text())
+    memory.SYSCTL.write_text(memory.sysctl_text())
+    memory.CONFIG.write_text(json.dumps({**USB, 'managed_by': 'machinepilot-memory'}))
+    monkeypatch.setattr(memory, 'configured', lambda: json.loads(memory.CONFIG.read_text()))
+    memory.attach(memory.configured())
+    return usb
+
+
+def test_explicit_shared_switch_boot_and_revert(registered):
+    rows, active, calls = registered
+    assert memory.main(['mode', 'shared']) == 0
+    assert [row['priority'] for row in active] == [100, 100]
+    assert memory.configured() == {**USB, 'managed_by': 'machinepilot-memory', 'usb_mode': 'shared'}
+    assert memory.set_mode('shared')['actions'] == []
+    assert calls.count('/usr/sbin/swapoff') == 1
+    active.pop()
+    active[0]['priority'] = 73
+    active.append({**active[0], 'path': '/second.img', 'priority': 85})
+    assert memory.attach(memory.configured(), optional=True) == ['swapon ' + rows[0]['path']]
+    assert [row['priority'] for row in active] == [73, 85, 85]
+    with pytest.raises(memory.MemoryError_, match='不是低优先级'):
+        memory.attach(USB)
+    assert memory.main(['mode', 'overflow']) == 0
+    assert [row['priority'] for row in active] == [73, 85, -1]
+    assert memory.configured()['usb_mode'] == 'overflow'
+
+
+@pytest.mark.parametrize('block', ['serial', 'headroom', 'priority', 'missing', 'mode'])
+def test_blocked_switch_keeps_live_swap_and_boot_policy(registered, block):
+    rows, active, calls = registered
+    if block == 'serial':
+        rows[1]['serial'] = 'other'
+    elif block == 'headroom':
+        active[1]['used_bytes'] = 31 << 30
+    elif block == 'priority':
+        active[0]['priority'] = -1
+    elif block == 'missing':
+        active.pop(0)
+    before = memory.CONFIG.read_bytes()
+    with pytest.raises(memory.MemoryError_):
+        memory.set_mode('bad' if block == 'mode' else 'shared')
+    assert '/usr/sbin/swapoff' not in calls and calls.count('/usr/sbin/swapon') == 1
+    assert memory.CONFIG.read_bytes() == before
+
+
+@pytest.mark.parametrize('failure', ['swapoff', 'swapon', 'identity', 'persist'])
+def test_switch_failure_reports_partial_state_without_retry(registered, monkeypatch, capsys, failure):
+    rows, active, _ = registered
+    old_run = memory.run
+    attempts = []
+
+    def fail_step(cmd):
+        name = Path(cmd[0]).name
+        if name in ('swapoff', 'swapon'):
+            attempts.append(name)
+            if name == failure:
+                raise memory.MemoryError_(name)
+        result = old_run(cmd)
+        if name == 'swapoff' and failure == 'identity':
+            rows[0]['partuuid'] = 'other'
+        return result
+
+    def fail_replace(_path, _target):
+        raise OSError('persist')
+
+    monkeypatch.setattr(memory, 'run', fail_step)
+    if failure == 'persist':
+        monkeypatch.setattr(Path, 'replace', fail_replace)
+    assert memory.main(['mode', 'shared']) == 1
+    assert 'swapon --show' in capsys.readouterr().out
+    assert 'usb_mode' not in memory.configured()
+    assert attempts == (['swapoff'] if failure in ('swapoff', 'identity') else ['swapoff', 'swapon'])
+    expected = {'swapoff': [100, -1], 'swapon': [100], 'identity': [100], 'persist': [100, 100]}
+    assert [row['priority'] for row in active] == expected[failure]
+
+
+def test_switch_does_not_persist_failed_readback(registered, monkeypatch):
+    _, active, _ = registered
+    old_run = memory.run
+
+    def wrong_priority(cmd):
+        output = old_run(cmd)
+        if cmd[0] == '/usr/sbin/swapon':
+            active[-1]['priority'] = -1
+        return output
+
+    monkeypatch.setattr(memory, 'run', wrong_priority)
+    with pytest.raises(memory.MemoryError_, match='未确认'):
+        memory.set_mode('shared')
+    assert 'usb_mode' not in memory.configured()
 
 
 def test_missing_primary_or_missing_usb(usb):
@@ -180,6 +281,9 @@ def test_hot_upgrade_keeps_baseline_and_never_switches_swap(tmp_path, monkeypatc
 
     monkeypatch.setattr(memory, 'read', state.get)
     monkeypatch.setattr(memory, 'write_value', write)
+    assert memory.main(['upgrade']) == 0
+    monkeypatch.setattr(memory, 'TUNED_LIBEXEC', memory.hashlib.sha256(b'tuned').hexdigest())
+    memory.LIBEXEC.write_text('tuned')
     assert memory.main(['upgrade']) == 0
     assert memory.main(['upgrade']) == 0
     assert writes == [(memory.THP_DEFRAG, 'defer'), (boost, '2500')]

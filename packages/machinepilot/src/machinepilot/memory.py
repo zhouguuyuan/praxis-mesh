@@ -1,4 +1,4 @@
-"""主机内存与 swap 优化：zswap、MGLRU 抗颠簸、回收水位、外置 USB 溢出 swap。
+"""主机内存与 swap 优化：zswap、MGLRU 抗颠簸、回收水位、外置 USB swap 分担或溢出。
 
 只用标准库：`sudo mach memory install` 把本文件复制为 root 所有的
 /usr/local/libexec/machinepilot-memory，开机由 systemd 以 root 调用它，
@@ -23,8 +23,10 @@ UNIT = Path('/etc/systemd/system/machinepilot-memory.service')
 BY_UUID = Path('/dev/disk/by-uuid')
 GIB = 1 << 30
 THP_DEFRAG = '/sys/kernel/mm/transparent_hugepage/defrag'
-# 只允许从已经核对过的 dd8ec0c 原版热升级，不能覆盖本机自行修改的程序。
-PREVIOUS_LIBEXEC = '1ec559a7124659d27bec813a045cf55f027f99aa74f7676c6347b72d36d8a4d2'
+# 只允许从已核对的托管版本热升级，不能覆盖本机自行修改的程序。
+PREVIOUS_LIBEXEC = '1ec559a7124659d27bec813a045cf55f027f99aa74f7676c6347b72d36d8a4d2'  # dd8ec0c
+TUNED_LIBEXEC = '3efc230ae89b07c2ed5204f35d64ca7876bdbf2a5106055b648534b7e8b3ad20'  # e2b53ce
+USB_MODES = ('overflow', 'shared')
 
 # 顺序有意义：先换压缩算法再启用 zswap。
 SYSFS = {
@@ -296,7 +298,27 @@ def internal_swap(row):
     return bool(disks) and all(len(d) == 2 and d[1] in {'ata', 'sata', 'nvme', 'mmc', 'sas'} for d in disks)
 
 
-def attach(config, *, optional=False):
+def swap_priorities(path):
+    swaps = current_swaps()
+    active = next((row['priority'] for row in swaps if row['path'] == path), None)
+    primary = [row['priority'] for row in swaps if row['path'] != path and internal_swap(row)]
+    if not primary:
+        raise MemoryError_('未发现已启用的主 swap，拒绝将 USB 盘用作主交换区')
+    return active, primary
+
+
+def matches_mode(mode, active, primary):
+    if active is None:
+        return False
+    if mode == 'shared':
+        return active == max(primary) and active >= 0
+    return active < min(primary)
+
+
+def attach(config, *, optional=False, switch=False):
+    mode = config.get('usb_mode', 'overflow')
+    if mode not in USB_MODES:
+        raise MemoryError_('未知 USB swap 模式，拒绝接入')
     uuid = config.get('usb_swap_uuid')
     if not uuid:
         if optional:
@@ -309,23 +331,43 @@ def attach(config, *, optional=False):
     if identity['usb_partuuid'] != config['usb_partuuid']:
         raise MemoryError_('PARTUUID 已变化，拒绝激活')
     path = os.path.realpath(link)
-    swaps = current_swaps()
-    active = next((row for row in swaps if row['path'] == path), None)
-    # Linux 7.0 的默认值固定为 -1，加入顺序不再保证优先级。先检查主交换区再写入。
-    primary = [row['priority'] for row in swaps if row['path'] != path and internal_swap(row)]
-    if not primary:
-        raise MemoryError_('未发现已启用的主 swap，拒绝将 USB 盘用作主交换区')
-    if active:
-        if active['priority'] >= min(primary):
-            raise MemoryError_('USB swap 已在线但不是低优先级，请先 detach；切勿直接拔盘')
+    active, primary = swap_priorities(path)
+    if matches_mode(mode, active, primary):
         return []
+    if active is not None and not switch:
+        reason = '不是低优先级' if mode == 'overflow' else '未与内置最高优先级同级'
+        raise MemoryError_(f'USB swap 已在线但{reason}，请用 mode {mode} 显式切换；切勿拔盘')
     if min(primary) < 0:
         raise MemoryError_('内置 swap 仍为默认负优先级；先在 fstab 设置 pri=100，正常重启后再接入 USB')
-    run(['/usr/sbin/swapon', str(link)])
-    active = next((row for row in current_swaps() if row['path'] == path), None)
-    if not active or active['priority'] >= min(primary):
-        raise MemoryError_('未确认外置 swap 已低于内置优先级；查看 swapon --show，切勿拔盘')
+    if active is not None:
+        # 仅用户显式切换模式时回收 USB；重新接入前再次校验身份和主交换区。
+        stopped = detach(config)['detached']
+        return [*('swapoff ' + device for device in stopped), *attach(config)]
+    options = ['--priority', str(max(primary))] if mode == 'shared' else []
+    run(['/usr/sbin/swapon', *options, str(link)])
+    if not matches_mode(mode, *swap_priorities(path)):
+        raise MemoryError_(f'未确认外置 swap 满足 {mode}；查看 swapon --show，切勿拔盘')
     return ['swapon ' + path]
+
+
+def set_mode(mode):
+    require_root()
+    config = managed_config()
+    if not config.get('usb_swap_uuid') or not all(p.is_file() for p in (LIBEXEC, UNIT, SYSCTL)):
+        raise MemoryError_('请先安装并登记 USB swap')
+    updated = {**config, 'usb_mode': mode}
+    # 先准备持久配置，内核确认实际优先级后才替换；失败时保留旧开机策略。
+    with tempfile.TemporaryDirectory(dir=CONFIG.parent) as directory:
+        pending = Path(directory) / CONFIG.name
+        pending.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + '\n')
+        pending.chmod(0o644)
+        try:
+            actions = attach(updated, switch=True)
+            if config != updated:
+                pending.replace(CONFIG)
+        except (MemoryError_, OSError, ValueError, subprocess.SubprocessError) as error:
+            raise MemoryError_(f'{error}；开机策略未更新，在线状态可能已变化，请检查 swapon --show，切勿拔盘') from error
+    return {'status': 'success', 'usb_mode': mode, 'actions': actions, 'swaps': current_swaps()}
 
 
 def apply(*, tune_only=False):
@@ -359,9 +401,10 @@ def detach_check(meminfo, swaps, usb_paths):
     return {'need_bytes': need, 'spare_bytes': spare, 'allowed': spare > need + GIB}
 
 
-def detach():
+def detach(config=None):
     require_root()
-    config = configured()
+    if config is None:
+        config = configured()
     uuid = config.get('usb_swap_uuid')
     if not uuid or not (BY_UUID / uuid).exists():
         raise MemoryError_('登记的外置分区不可见，无法确认是否仍在使用；请检查 swapon --show')
@@ -399,10 +442,12 @@ def managed_config(*, upgrade=False):
                 or not all(not p.is_symlink() and p.is_file() for p in (UNIT, SYSCTL, LIBEXEC))):
             raise MemoryError_('缺少已安装的配置或原始参数，不能热升级')
     expected = {UNIT: unit_text(), SYSCTL: sysctl_text(), LIBEXEC: Path(__file__).read_text()}
-    if upgrade and not LIBEXEC.is_symlink() and hashlib.sha256(LIBEXEC.read_bytes()).hexdigest() == PREVIOUS_LIBEXEC:
-        del expected[LIBEXEC]
+    if upgrade:
+        installed = hashlib.sha256(LIBEXEC.read_bytes()).hexdigest()
+        if installed in (PREVIOUS_LIBEXEC, TUNED_LIBEXEC):
+            del expected[LIBEXEC]
         # 允许在新 sysctl 已落盘、程序尚未替换时中断后重试。
-        if SYSCTL.read_text() != expected[SYSCTL]:
+        if installed == PREVIOUS_LIBEXEC and SYSCTL.read_text() != expected[SYSCTL]:
             expected[SYSCTL] = '# Managed by MachinePilot memory\nvm.watermark_scale_factor = 125\nvm.page-cluster = 0\n'
     for target, text in expected.items():
         if target.is_symlink() or (target.exists() and (not config or target.read_text() != text)):
@@ -469,6 +514,8 @@ def main(argv=None):
     report = sub.add_parser('status', help='RAM 大户、压缩池、换页、碎片整理与 USB 实际读写速率')
     report.add_argument('--seconds', type=int, default=1, help='采样时长，1–60 秒')
     sub.add_parser('upgrade', help='热升级已托管的内存调优，保留登记和卸载基线，不切换在线交换区')
+    mode = sub.add_parser('mode', help='立即切换并保存 USB swap 模式；只重新接入已登记的 USB 分区')
+    mode.add_argument('usb_mode', choices=USB_MODES, help='shared：同级分担；overflow：仅溢出（默认）')
     install_parser = sub.add_parser('install', help='启用 zswap(zstd)、MGLRU 抗颠簸、回收水位，并开机自动应用')
     install_parser.add_argument('--usb-swap-uuid', help='登记已有 USB swap 分区的 UUID，不会分区或格式化')
     install_parser.add_argument('--confirm-serial', help='核对 lsblk 显示的父盘序列号')
@@ -489,6 +536,8 @@ def main(argv=None):
             result = repair_copy(args.image)
         elif args.action in ('install', 'upgrade'):
             result = install(args)
+        elif args.action == 'mode':
+            result = set_mode(args.usb_mode)
         elif args.action == 'apply':
             result = apply()
         elif args.action == 'attach':
