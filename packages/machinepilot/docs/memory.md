@@ -41,13 +41,28 @@ systemctl --user show mach-clean-cleanup.service mach-git.service -p DropInPaths
 
 系统在这两个服务每次启动前检查整机内存 PSI，优先使用 `full avg60`（缺少 full 时用 some）。高于 5% 就跳过，清理和 Git 维护分别等下个分钟和半小时定时点再判断；持续高压时可能连续跳过。不是内存占用率，也不是任务完成标记。`ConditionResult` 需结合本次触发时间查看。不会暂停已启动的任务，不改变备份、健康监控、直接 CLI 操作或 swap。
 
-撤销时只移除两个匹配示例内容的文件，保留其他覆盖配置：
+Git 维护还会在 `ExecStartPre` 遍历目录和索引，在内存压力不高时也可能与换页争抢磁盘。可选地只为 `mach-git.service` 增加 [I/O PSI](https://docs.kernel.org/accounting/psi.html) 条件。先确认 `systemd-analyze --user condition 'ConditionIOPressure=10%/1min'` 能识别条件且没有同名自定义文件：
+
+```sh
+systemctl --user edit --stdin --drop-in=61-machinepilot-git-io.conf \
+  mach-git.service < examples/systemd/61-machinepilot-git-io.conf
+systemd-analyze --user verify mach-git.service
+systemctl --user show mach-git.service -p DropInPaths -p ConditionResult -p ConditionTimestamp
+```
+
+两个条件均通过才会启动。10% 是本例选择的避让阈值，指整机过去一分钟的 I/O 停顿压力，不是磁盘占用率，也不指向某一块盘。超过阈值连仓库发现也会跳过，等下个定时点再判断。若长期跳过，可单独撤销 I/O 条件。此设置不改变直接执行 `mach git run` 的行为。
+
+撤销时只移除与示例一致的文件，保留其他覆盖配置：
 
 ```sh
 for unit in mach-clean-cleanup.service mach-git.service; do
   file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.d/60-machinepilot-memory.conf"
   cmp examples/systemd/60-machinepilot-memory.conf "$file" && rm -- "$file"
 done
+file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mach-git.service.d/61-machinepilot-git-io.conf"
+if [ -f "$file" ]; then
+  cmp examples/systemd/61-machinepilot-git-io.conf "$file" && rm -- "$file"
+fi
 systemctl --user daemon-reload
 ```
 
