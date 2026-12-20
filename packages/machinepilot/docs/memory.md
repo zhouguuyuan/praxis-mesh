@@ -54,6 +54,17 @@ systemctl --user show mach-git.service -p DropInPaths -p ConditionResult -p Cond
 
 两个条件均通过才会启动。10% 是本例选择的避让阈值，指整机过去一分钟的 I/O 停顿压力，不是磁盘占用率，也不指向某一块盘。超过阈值连仓库发现也会跳过，等下个定时点再判断。若长期跳过，可单独撤销 I/O 条件。此设置不改变直接执行 `mach git run` 的行为。
 
+即使 PSI 未超限，长时间清理也可能正在读取大量文件。可让 Git 服务通过 [After=](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#Before=) 等待已排队或正在启动的清理调度、领域维护及预览。它们是 `Type=oneshot`，启动阶段持续到命令结束。此设置只排序，不拉起清理，不要求清理成功。Git 已启动后才出现的清理仍可并行，不是双向互斥。
+
+```sh
+systemctl --user edit --stdin --drop-in=62-machinepilot-git-order.conf \
+  mach-git.service < examples/systemd/62-machinepilot-git-order.conf
+systemd-analyze --user verify mach-git.service
+systemctl --user show mach-git.service -p After -p Requires -p Wants
+```
+
+检查 `mach-clean-*` 仅出现在 `After`，不由本配置添加到 `Requires` 或 `Wants`。若不希望 Git 等待长预览，单独撤销 `62` 即可。
+
 撤销时只移除与示例一致的文件，保留其他覆盖配置：
 
 ```sh
@@ -61,10 +72,12 @@ for unit in mach-clean-cleanup.service mach-git.service; do
   file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.d/60-machinepilot-memory.conf"
   cmp examples/systemd/60-machinepilot-memory.conf "$file" && rm -- "$file"
 done
-file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mach-git.service.d/61-machinepilot-git-io.conf"
-if [ -f "$file" ]; then
-  cmp examples/systemd/61-machinepilot-git-io.conf "$file" && rm -- "$file"
-fi
+for name in 61-machinepilot-git-io.conf 62-machinepilot-git-order.conf; do
+  file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mach-git.service.d/$name"
+  if [ -f "$file" ]; then
+    cmp "examples/systemd/$name" "$file" && rm -- "$file"
+  fi
+done
 systemctl --user daemon-reload
 ```
 
