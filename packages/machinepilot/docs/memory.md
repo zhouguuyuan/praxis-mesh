@@ -114,6 +114,22 @@ done
 systemctl --user daemon-reload
 ```
 
+### 让领域维护释放临时大缓冲
+
+可选的 `64` 只给上述维护和预览单元设置 [glibc 的 mmap 分配阈值](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)。固定 256 KiB 会关闭阈值自适应，让临时大块分配更容易在释放时归还系统，减少与文件缓存争用的匿名内存。不是进程内存上限，也不会释放仍在使用的对象。它会影响同一服务派生的子进程，可能增加映射次数和轻微缺页；不改 `MemoryHigh`、`MemoryMax`、交换优先级或引用复核逻辑。
+
+只用于 glibc 主机。先检查用户管理器、单元和 `EnvironmentFile`，若已有 `MALLOC_*`、`GLIBC_TUNABLES`、`LD_PRELOAD`、其他分配器设置或同名覆盖，勿直接叠加。先用下列回归检查加载器是否识别阈值（跳过不算通过）和引用结果一致性：
+
+```sh
+.venv/bin/python -m pytest -q -rs tests/smart_clean/test_maintenance_threads.py
+name=64-machinepilot-maintenance-allocator.conf
+systemctl --user edit --stdin --drop-in="$name" mach-clean-crypto-maintenance.service \
+  mach-clean-crypto-maintenance-preview.service < "examples/systemd/$name"
+systemd-analyze --user verify mach-clean-crypto-maintenance.service mach-clean-crypto-maintenance-preview.service
+```
+
+仅在下次启动生效，不为验证重启清理。隔离对照可用同版本 Python 在单核配额下重复生成、拆分 NUL 分隔路径，重建集合、引用字典并解析 JSON，比较各轮 `RssAnon`、峰值 RSS 和 CPU。观察缓存时在同样的缩比限额下反复读同一私有普通文件，分别记录 `/proc/self/io` 的 `read_bytes` 增量、cgroup `memory.stat` 的 `workingset_refault_file` 增量和 `memory.swap.current`；不要清空系统缓存。小工作集可能原本就不重读，超出余量的工作集仍会重读，不能据此推断整机收益。真实任务应等自然运行，按相近工作量比较；若耗时或内存变差，按 `63` 的撤销步骤把 `name` 换成 `64-machinepilot-maintenance-allocator.conf`，保留原线程配置。
+
 ### Git 定时扫描和审查的内存上限
 
 `mach git init` 自动发现仓库时，用 [scandir](https://peps.python.org/pep-0471/) 逐项检查 `.git` 标记和子目录，不缓存或排序普通文件。按剩余目录预算用 [nsmallest](https://docs.python.org/3/library/heapq.html#heapq.nsmallest) 保留字典序在前的子目录，多取一项判断是否截断。仍按广度优先扫描，达到上限时不把部分结果当成完整清单。运行 `python -I tests/smart_git/test_inventory.py` 可验证嵌套仓库、去重、排除和截断。测试仓库请放到扫描根以外的私有临时目录；Git 忽略规则不等于自动发现的排除规则。
