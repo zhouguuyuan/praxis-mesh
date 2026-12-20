@@ -71,6 +71,16 @@ def scan_live_references():
         except (FileNotFoundError, ProcessLookupError):
             continue
         except PermissionError as exc:
+            # 退出时 fd 可能先变为不可读，随后 PID 消失。主线程退出但仍有其他线程时不能放行。
+            try:
+                status = (proc / 'status').read_bytes().splitlines()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                status = []
+            if (any(line.split()[:2] == [b'State:', b'Z'] for line in status)
+                    and any(line.split() == [b'Threads:', b'1'] for line in status)):
+                continue
             raise Blocked('活动消费者信息不可读；保留本策略候选：' + str(proc) + ' (' + str(exc) + ')') from exc
     return {'refs': refs, 'sessions': sessions, 'commands': commands}
 
@@ -133,6 +143,10 @@ def tree(paths, *, budget, exclusions=(), volatile=False):
 
 
 def referenced(c, context):
+    # 两次扫描之间可能恢复同一会话，即便尚未重新打开某个旧输出。
+    if any(root.suffix == '.output' and root.parent.name == 'tasks'
+           and root.parent.parent.name in context['sessions'] for root in c.roots):
+        return True
     if any((root.stem if root.suffix == '.jsonl' else root.name) in context['sessions'] for root in c.roots):
         return True
     return any(ref == str(root) or ref.startswith(str(root) + '/')
