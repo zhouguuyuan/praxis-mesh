@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from collections.abc import Iterable
+from heapq import nsmallest
 import json
 import os
 import subprocess
@@ -291,6 +292,31 @@ def _is_excluded_path(path: str, excluded_paths: tuple[str, ...]) -> bool:
     return False
 
 
+def _scan_directory(
+    path: str, excluded_names: set[str], excluded_paths: tuple[str, ...], seen: set[str], slots: int,
+) -> tuple[bool, list[str]]:
+    """流式检查目录项；只保留有机会入队的子目录，另留一项用于判断截断。"""
+    has_marker = False
+
+    def children() -> Iterable[str]:
+        nonlocal has_marker
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if entry.name == '.git':
+                        # 工作树的 .git 也可能是普通文件；即使队列已满也必须检查。
+                        has_marker = not entry.is_symlink()
+                    elif entry.name not in excluded_names and entry.is_dir(follow_symlinks=False):
+                        child = os.path.realpath(entry.path)
+                        if child not in seen and not _is_excluded_path(child, excluded_paths):
+                            yield child
+                except OSError:
+                    continue
+
+    candidates = nsmallest(slots + 1, children())
+    return has_marker, candidates
+
+
 def discover(
     roots: Iterable[str],
     excluded: Iterable[str] = (),
@@ -346,39 +372,19 @@ def discover(
         current_dir = queue.popleft()
         visited_dirs += 1
 
+        slots = max(0, max_dirs - visited_dirs - len(queue))
         try:
-            with os.scandir(current_dir) as it:
-                entries = sorted(it, key=lambda e: e.name)
+            has_git_marker, child_dirs = _scan_directory(
+                current_dir, excluded_dir_names, normalized_excluded, seen_dirs, slots,
+            )
         except OSError as exc:
             errors.append({"path": current_dir, "error": f"scan failed: {exc.strerror or type(exc).__name__}"})
             continue
 
-        has_git_marker = False
-        child_dirs: list[str] = []
-
-        for entry in entries:
-            name = entry.name
-            if name == ".git":
-                # 识别 .git 目录与 .git 文件（如 worktree/submodule），但不跟随符号链接
-                try:
-                    if not entry.is_symlink():
-                        has_git_marker = True
-                except OSError:
-                    pass
-                continue
-
-            if name in excluded_dir_names:
-                continue
-
-            try:
-                # 严格不跟随符号链接
-                if entry.is_dir(follow_symlinks=False):
-                    child_real = os.path.realpath(entry.path)
-                    if not _is_excluded_path(child_real, normalized_excluded) and child_real not in seen_dirs:
-                        seen_dirs.add(child_real)
-                        child_dirs.append(child_real)
-            except OSError:
-                continue
+        if len(child_dirs) > slots:
+            truncated = True
+            child_dirs.pop()
+        seen_dirs.update(child_dirs)
 
         if has_git_marker:
             record, git_dir, repo_err = _inspect_repository(current_dir)

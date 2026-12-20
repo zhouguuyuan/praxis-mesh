@@ -51,7 +51,9 @@ done
 systemctl --user daemon-reload
 ```
 
-### Git 定时审查的内存上限
+### Git 定时扫描和审查的内存上限
+
+`mach git init` 自动发现仓库时，用 [scandir](https://peps.python.org/pep-0471/) 逐项检查 `.git` 标记和子目录，不缓存或排序普通文件。按剩余目录预算用 [nsmallest](https://docs.python.org/3/library/heapq.html#heapq.nsmallest) 保留字典序在前的子目录，多取一项判断是否截断。仍按广度优先扫描，达到上限时不把部分结果当成完整清单。运行 `python -I tests/smart_git/test_inventory.py` 可验证嵌套仓库、去重、排除和截断。测试仓库请放到扫描根以外的私有临时目录；Git 忽略规则不等于自动发现的排除规则。
 
 `mach git run` 的本地 `review` 路径会在读取跟踪文件的 `git diff --binary HEAD` 时执行原有的 8 MiB 上限，无需配置。超过上限会停止本次差异采集并报错，不修改原仓库，不用截断的补丁生成审查快照。可拆小跟踪文件改动后再审查。这个上限只针对补丁字节，不是 Git 子进程、模型或整台机器的内存上限。
 

@@ -100,6 +100,28 @@ class InventoryTestCase(unittest.TestCase):
                 ]),
             )
 
+    def test_budget_keeps_breadth_first_order_and_detects_extra_child(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'root'
+            for name in ('z', 'b', 'a', 'a/nested', 'ignored'):
+                _init_repo(root / name)
+            _init_repo(root)
+            (root / 'file').touch()
+            (root / 'alias').symlink_to(root / 'z', target_is_directory=True)
+            excluded = [str(root / 'ignored')]
+            roots = [str(root), str(root / 'b')]
+            result = inventory.discover(roots, excluded, max_dirs=3)
+            self.assertEqual(result['visited_dirs'], 3)
+            self.assertTrue(result['truncated'])
+            self.assertEqual([r['path'] for r in result['repositories']],
+                             [str(root), str(root / 'a'), str(root / 'b')])
+            result = inventory.discover(roots, excluded, max_dirs=4)
+            self.assertTrue(result['truncated'])
+            self.assertIn(str(root / 'z'), [r['path'] for r in result['repositories']])
+            result = inventory.discover(roots, excluded, max_dirs=5)
+            self.assertFalse(result['truncated'])
+            self.assertEqual(result['visited_dirs'], 5)
+
     def test_worktree_git_file_common_dir_dedup(self) -> None:
         """验证 .git 文件型 worktree 与主仓库按 common_dir 去重并保留主路径。"""
         with tempfile.TemporaryDirectory() as tmp:
