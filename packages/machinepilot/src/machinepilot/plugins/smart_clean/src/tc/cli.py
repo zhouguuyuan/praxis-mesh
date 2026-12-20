@@ -106,8 +106,23 @@ def main(argv=None):
             from .activity import produce
             report(produce())
         elif args.action == 'dispatch':
+            import os
+            from contextlib import ExitStack
             from .deploy import due
-            with exclusive():
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(exclusive())
+                except Blocked as exc:
+                    # 仅推迟空闲定时检查；手动请求、来源不明或锁以外的异常仍然报错。
+                    if (os.environ.get('TRIGGER_UNIT') != 'mach-clean-cleanup.timer'
+                            or not isinstance(exc.__cause__, BlockingIOError)):
+                        raise
+                    try:
+                        (config.STATE / 'request.json').lstat()
+                    except FileNotFoundError:
+                        report({'status': 'deferred', 'reason': 'maintenance_lock'})
+                        return 0
+                    raise
                 from .management import consume_request
                 requested = consume_request()
                 if requested is not None:

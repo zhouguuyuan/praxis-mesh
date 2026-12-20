@@ -150,6 +150,22 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual(runner.state()['last_apply']['fixture'], result['at'])
             self.assertEqual(config.load(self.registry)['policies'][0]['enabled'], status != 'success')
 
+    def test_only_timer_lock_contention_without_request_is_deferred(self):
+        with (patch.dict('os.environ', TRIGGER_UNIT='mach-clean-cleanup.timer'),
+              patch.object(cli, 'report') as report, patch.object(cli, 'perform') as perform):
+            with runner.exclusive():
+                self.assertEqual(cli.main(['dispatch']), 0)
+                self.assertEqual(report.call_args.args[0]['status'], 'deferred')
+                self.assertFalse((self.state / 'results.json').exists())
+                request = self.state / 'request.json'
+                request.write_text('{}')
+                self.assertEqual(cli.main(['dispatch']), 1)
+                self.assertEqual(request.read_text(), '{}')
+                request.unlink()
+            with patch.object(management, 'consume_request', side_effect=BlockingIOError('I/O')):
+                self.assertEqual(cli.main(['dispatch']), 1)
+            perform.assert_not_called()
+
     def test_dispatch_consumes_same_registry(self):
         self.p['enabled'] = True
         config.save(self.data, self.registry)
