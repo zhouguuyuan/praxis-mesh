@@ -12,8 +12,11 @@ from collections.abc import Iterable
 from heapq import nsmallest
 import json
 import os
+import selectors
+import signal
 import subprocess
 import sys
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -142,27 +145,61 @@ def parse_github_repo(remote_url: str) -> str | None:
     return f"{owner}/{repo}"
 
 
-def _parse_porcelain_z(payload: str) -> int:
-    """解析 git status --porcelain -z 输出并返回变更条目数，正确合并 rename/copy 记录。"""
-    if not payload:
-        return 0
-    tokens = payload.split("\0")
+def _parse_porcelain_z(chunks: Iterable[bytes]) -> int:
+    """按 NUL 计数，跨块只留 XY、空格和路径首字节，不解码文件名。"""
     count = 0
-    idx = 0
-    total = len(tokens)
-    while idx < total:
-        entry = tokens[idx]
-        if not entry:
-            idx += 1
-            continue
-        count += 1
-        status_xy = entry[:2]
-        # porcelain -z 中 R（重命名）与 C（复制）后紧跟第二个 NUL 分隔的原路径字段
-        if "R" in status_xy or "C" in status_xy:
-            idx += 2
-        else:
-            idx += 1
+    prefix = b""
+    original_path = False
+    for chunk in chunks:
+        fields = chunk.split(b"\0")
+        fields[0] = prefix + fields[0]
+        prefix = fields.pop()[:4]
+        for field in fields:
+            if original_path and field:
+                original_path = False
+                continue
+            if len(field) < 4 or field[2:3] != b" ":
+                raise ValueError("git status 记录不完整")
+            count += 1
+            xy = field[:2]
+            original_path = b"R" in xy or b"C" in xy
+    if prefix or original_path:
+        raise ValueError("git status 输出被截断")
     return count
+
+
+def _status_count(repo_path: str) -> int:
+    """读取和等待退出共用原超时；失败时不采用部分计数。"""
+    argv = ["git", "-C", repo_path, "status", "--porcelain", "-z"]
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env=_build_git_env(), start_new_session=True) as proc:
+        deadline = time.monotonic() + _GIT_TIMEOUT_SECONDS
+
+        def chunks() -> Iterable[bytes]:
+            assert proc.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise subprocess.TimeoutExpired(argv, _GIT_TIMEOUT_SECONDS)
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        return
+                    yield chunk
+
+        try:
+            count = _parse_porcelain_z(chunks())
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except BaseException:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, argv)
+        return count
 
 
 def _collect_instruction_files(repo_path: str) -> list[str]:
@@ -259,13 +296,11 @@ def _inspect_repository(repo_path: str) -> tuple[dict[str, Any] | None, str | No
     dirty_count = 0
     status_error: str | None = None
     try:
-        status_res = _run_git(repo_path, ["status", "--porcelain", "-z"])
-        if status_res.returncode == 0:
-            dirty_count = _parse_porcelain_z(status_res.stdout)
-            dirty = dirty_count > 0
-        else:
-            status_error = f"git status failed with exit code {status_res.returncode}"
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        dirty_count = _status_count(repo_path)
+        dirty = dirty_count > 0
+    except subprocess.CalledProcessError as exc:
+        status_error = f"git status failed with exit code {exc.returncode}"
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
         status_error = f"git status failed: {type(exc).__name__}"
 
     record: dict[str, Any] = {

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 INVENTORY_PATH = (Path(__file__).resolve().parents[2] / "src/machinepilot/plugins/smart_git/integration") / "inventory.py"
@@ -186,6 +187,44 @@ class InventoryTestCase(unittest.TestCase):
                 "octocat/ssh-repo",
             )
             self.assertIsNone(by_path[os.path.realpath(repo_gitlab)]["github_repo"])
+
+    def test_porcelain_byte_boundaries_and_incomplete_records(self) -> None:
+        parse = inventory._parse_porcelain_z
+        raw = b"?? x\xff\n\0R  new\0?? old\0 C a\0b\0 M path with spaces\0"
+        self.assertEqual(parse([]), 0)
+        for i in range(len(raw) + 1):
+            self.assertEqual(parse([raw[:i], raw[i:]]), 4)
+        self.assertEqual(parse(raw[i:i + 1] for i in range(len(raw))), 4)
+        self.assertEqual(parse([b"?? ", *([b"a" * 65536] * 20), b"\0"]), 1)
+        for bad in [b"?? x", b"R  new\0", b" C new\0old", b"R  new\0\0", b"?? \0", b"M\0"]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse([bad])
+
+    def test_status_stream_discards_partial_results_on_failure(self) -> None:
+        popen = subprocess.Popen
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            self.assertEqual(inventory._status_count(tmp), 0)
+            for ending, error in [
+                ("sys.exit(17)", "exit code 17"),
+                ("os.write(1, b'?? unfinished')", "ValueError"),
+                ("time.sleep(5)", "TimeoutExpired"),
+                ("os.close(1); time.sleep(5)", "TimeoutExpired"),
+            ]:
+                script = "import os,sys,time; os.write(1, b'?? file\\x00'); os.write(2, b'private'); " + ending
+
+                def launch(argv, script=script, **kwargs):
+                    if argv[3:] == ["status", "--porcelain", "-z"]:
+                        return popen([sys.executable, "-I", "-c", script], **kwargs)
+                    return popen(argv, **kwargs)
+
+                with (self.subTest(ending=ending), patch.object(inventory, "_GIT_TIMEOUT_SECONDS", 0.5),
+                      patch.object(inventory.subprocess, "Popen", side_effect=launch)):
+                    record, _, _ = inventory._inspect_repository(tmp)
+                    self.assertTrue(record["dirty"])
+                    self.assertEqual(record["dirty_count"], 0)
+                    self.assertIn(error, record["error"])
+                    self.assertNotIn("private", str(record))
 
     def test_dirty_rename_untracked_and_error_not_clean(self) -> None:
         """验证 dirty/rename/untracked 精确计数、default_branch 提取与错误不当 clean。"""

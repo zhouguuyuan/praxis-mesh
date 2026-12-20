@@ -132,7 +132,9 @@ systemd-analyze --user verify mach-clean-crypto-maintenance.service mach-clean-c
 
 ### Git 定时扫描和审查的内存上限
 
-`mach git init` 自动发现仓库时，用 [scandir](https://peps.python.org/pep-0471/) 逐项检查 `.git` 标记和子目录，不缓存或排序普通文件。按剩余目录预算用 [nsmallest](https://docs.python.org/3/library/heapq.html#heapq.nsmallest) 保留字典序在前的子目录，多取一项判断是否截断。仍按广度优先扫描，达到上限时不把部分结果当成完整清单。运行 `python -I tests/smart_git/test_inventory.py` 可验证嵌套仓库、去重、排除和截断。测试仓库请放到扫描根以外的私有临时目录；Git 忽略规则不等于自动发现的排除规则。
+`mach git init` 自动发现仓库时，用 [scandir](https://peps.python.org/pep-0471/) 逐项检查 `.git` 标记和子目录，不缓存或排序普通文件。按剩余目录预算用 [nsmallest](https://docs.python.org/3/library/heapq.html#heapq.nsmallest) 保留字典序在前的子目录，多取一项判断是否截断。仍按广度优先扫描，达到上限时不把部分结果当成完整清单。运行 `TMPDIR=/tmp python -I tests/smart_git/test_inventory.py` 可验证嵌套仓库、去重、排除、截断和状态计数。测试仓库请放到扫描根以外的私有临时目录；Git 忽略规则不等于自动发现的排除规则。
+
+发现阶段按最多 64 KiB 的块读取 [Git porcelain v1 的 `-z` 输出](https://git-scm.com/docs/git-status#_porcelain_format_version_1)，不收集整份文件名列表。跨块只留当前字段的前四个字节及是否在等重命名/复制的原路径，文件名里的换行和非 UTF-8 字节不会改变计数。读取直到 EOF 和等待 Git 退出共用 10 秒；若超时、非零退出或记录截断，仍标记 `dirty=true` 并附 `error`，不要把此时的 `dirty_count=0` 解读为干净。此改动只限制扫描器处理状态输出的内存，不限制 Git 自身的索引或文件缓存。随下次发现自动生效，无需重启或手动触发审查；回退该改动即可恢复旧读取方式。
 
 `mach git run` 的本地 `review` 路径会在读取跟踪文件的 `git diff --binary HEAD` 时执行原有的 8 MiB 上限，无需配置。超过上限会停止本次差异采集并报错，不修改原仓库，不用截断的补丁生成审查快照。可拆小跟踪文件改动后再审查。这个上限只针对补丁字节，不是 Git 子进程、模型或整台机器的内存上限。
 
