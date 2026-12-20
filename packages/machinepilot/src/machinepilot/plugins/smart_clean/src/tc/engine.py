@@ -191,17 +191,20 @@ def collect(policy, *, context=None, now=None):
                     paths.append(directory)
                 try:
                     c = tree(paths, budget=budget, exclusions=policy.get('exclude', []))
-                    project_groups.append((sid, c))
+                    # 所有成功扫描的会话都参与最近排序；确定保留的组不再占用逐文件记录。
+                    keep_records = c.newest < cutoff and sid not in context['sessions']
+                    project_groups.append((sid, c.newest, c if keep_records else None))
+                    del c
                 except Protected as exc:
                     skipped.append(str(exc))
                 except (OSError, Blocked) as exc:
                     raise Blocked('会话扫描未完成，整项保留：' + str(exc)) from exc
-            project_groups.sort(key=lambda pair: pair[1].newest, reverse=True)
-            for index, (sid, c) in enumerate(project_groups):
+            project_groups.sort(key=lambda row: row[1], reverse=True)
+            for index, (sid, _, candidate) in enumerate(project_groups):
                 if index < policy.get('min_keep', 3) or sid in context['sessions']:
                     skipped.append('保留最近/活动会话：' + sid)
-                else:
-                    keep_expired(c)
+                elif candidate is not None:
+                    groups.append(candidate)
     elif kind == 'claude_outputs':
         native = root / ('claude-' + str(os.getuid()))
         if native.exists():

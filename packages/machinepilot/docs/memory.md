@@ -32,6 +32,8 @@ mach memory status
 
 `directory` 策略在交给 `systemd-tmpfiles` 前用 [scandir](https://docs.python.org/3/library/os.html#os.scandir) 单遍生成保护规则。顶层匹配和后代排除共用原有的 20 万项、40 秒预算，不缓存整层文件名。仍逐项读取不跟随链接的元数据，遇到不可读条目或待进入目录被换成符号链接时保留整项。用 `python -m pytest tests/smart_clean/test_native_scan.py` 验证，无需启动实际清理服务。
 
+`claude_sessions` 仍逐组扫描并按整组最新时间排序。未过期、活动或固定保留的会话只留下排序信息，不让逐文件记录一直占用内存；这些会话仍参与 `min_keep` 排名。可能删除的组保留完整身份记录，执行前仍复查活动引用和文件身份。此优化无需配置，回退引擎改动即可撤销。用 `.venv/bin/python -m pytest -q tests/smart_clean/test_session_memory.py` 在临时目录验证记录释放和候选一致性。
+
 ## 让后台维护避开内存高压期
 
 已部署 `mach-clean-cleanup.timer` 和 `mach-git.timer` 的 Linux 桌面可选用原生 [systemd 压力条件](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionMemoryPressure=)。不需要常驻进程或 sudo。先确认系统支持 PSI、`systemctl edit --stdin --drop-in`，且目标服务没有同名自定义文件。在仓库根目录执行：
