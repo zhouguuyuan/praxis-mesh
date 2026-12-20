@@ -30,6 +30,8 @@ mach memory status
 
 每分钟的 `mach clean dispatch` 不再构建整套子命令解析器，也不加载无关的 SQLite 和 UUID 模块。仍先取独占锁、处理手动请求，再判断定时策略。`system_tmp` 按整组最新修改时间判定：顶层未到期就直接保留，不再遍历或列出内部的保护原因；顶层已到期仍须核对后代。每组 50,000 项预算包含待扫描项，超限保留整组，不做部分删除。
 
+`directory` 策略在交给 `systemd-tmpfiles` 前用 [scandir](https://docs.python.org/3/library/os.html#os.scandir) 单遍生成保护规则。顶层匹配和后代排除共用原有的 20 万项、40 秒预算，不缓存整层文件名。仍逐项读取不跟随链接的元数据，遇到不可读条目或待进入目录被换成符号链接时保留整项。用 `python -m pytest tests/smart_clean/test_native_scan.py` 验证，无需启动实际清理服务。
+
 ## 让后台维护避开内存高压期
 
 已部署 `mach-clean-cleanup.timer` 和 `mach-git.timer` 的 Linux 桌面可选用原生 [systemd 压力条件](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionMemoryPressure=)。不需要常驻进程或 sudo。先确认系统支持 PSI、`systemctl edit --stdin --drop-in`，且目标服务没有同名自定义文件。在仓库根目录执行：

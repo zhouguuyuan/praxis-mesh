@@ -84,6 +84,26 @@ def quote(path):
     return json.dumps(str(path).replace('%', '%%'), ensure_ascii=False)
 
 
+_DATABASE_SUFFIXES = ('.sqlite', '.sqlite3', '.db')
+_PROTECTED_SUFFIXES = ('.pem', '.key', '.p12', '.gpg', '.bak') + tuple(
+    ext + tail for ext in _DATABASE_SUFFIXES for tail in ('', '-wal', '-shm', '-journal')
+)
+
+
+@contextlib.contextmanager
+def _directory_entries(base):
+    # 排队后若目录已被替换为链接，拒绝进入；只保留当前目录的描述符。
+    try:
+        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            with os.scandir(fd) as entries:
+                yield entries
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise Blocked('保护扫描失败，整项保留：' + str(exc)) from exc
+
+
 def native_config(policy, context):
     root = Path(policy['root'])
     if not root.is_dir():
@@ -106,28 +126,29 @@ def native_config(policy, context):
         if p.is_relative_to(root):
             exclusions.add(p)
     patterns = policy.get('patterns', ['*'])
-    for p in root.iterdir():
-        if not any(fnmatch.fnmatch(p.name, pat) for pat in patterns):
-            exclusions.add(p)
+    exclude = policy.get('exclude', [])
     count = 0
     deadline = time.monotonic() + 40
-    def scan_error(exc):
-        raise Blocked('保护扫描失败，整项保留：' + str(exc))
-    for base, dirs, files in os.walk(root, followlinks=False, onerror=scan_error):
-        for name in dirs + files:
-            p = Path(base) / name
-            count += 1
-            if count > 200000 or time.monotonic() > deadline:
-                raise Blocked('保护扫描超预算，请缩小目录')
-            suffixes = ('.sqlite', '.sqlite3', '.db', '.pem', '.key', '.p12', '.gpg', '.bak')
-            database = any(name.endswith(ext + tail) for ext in ('.sqlite', '.sqlite3', '.db')
-                           for tail in ('-wal', '-shm', '-journal'))
-            if p.is_symlink() or name in PROTECTED or name.startswith('.env.') or name.endswith(suffixes) or database or any(
-                fnmatch.fnmatch(str(p.relative_to(root)), pat) or fnmatch.fnmatch(name, pat)
-                for pat in policy.get('exclude', [])
-            ):
-                exclusions.add(p)
-        dirs[:] = [name for name in dirs if Path(base) / name not in exclusions]
+    pending = [root]
+    while pending:
+        base = pending.pop()
+        with _directory_entries(base) as entries:
+            for entry in entries:
+                count += 1
+                if count > 200000 or time.monotonic() > deadline:
+                    raise Blocked('保护扫描超预算，请缩小目录')
+                name = entry.name
+                mode = entry.stat(follow_symlinks=False).st_mode
+                if (stat.S_ISLNK(mode) or name in PROTECTED or name.startswith('.env.')
+                        or name.endswith(_PROTECTED_SUFFIXES)
+                        or (base == root and not any(fnmatch.fnmatch(name, pat) for pat in patterns))
+                        or any(fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(str((base / name).relative_to(root)), pat)
+                               for pat in exclude)):
+                    exclusions.add(base / name)
+                elif stat.S_ISDIR(mode):
+                    child = base / name
+                    if child not in exclusions:
+                        pending.append(child)
     days = policy.get('retention_days', 14)
     # e 只清内容，不删除登记根；mM 显式采用文件/目录 mtime，避免预览访问更新时间影响 TTL。
     text = f'e {quote(root)} - - - mM:{days:g}d -\n'
