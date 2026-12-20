@@ -28,6 +28,29 @@ mach memory status
 
 `smart-clean` 的 `system_tmp` 仅接受 `/tmp`、保留至少 3 天，需显式启用。只处理当前用户的顶层普通文件或目录，保留含仓库、受保护名称、嵌套挂载、活动引用等条目。启用时清理服务需要看见宿主 `/tmp`。预览已登记的示例策略用 `mach clean request system-tmp`。若活动预检不可读，查看 `journalctl --user -u mach-clean-activity.service -n 12`，正常关闭占用程序再试，不绕过检查。
 
+## 让后台维护避开内存高压期
+
+已部署 `mach-clean-cleanup.timer` 和 `mach-git.timer` 的 Linux 桌面可选用原生 [systemd 压力条件](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionMemoryPressure=)。不需要常驻进程或 sudo。先确认系统支持 PSI、`systemctl edit --stdin --drop-in`，且目标服务没有同名自定义文件。在仓库根目录执行：
+
+```sh
+systemctl --user edit --stdin --drop-in=60-machinepilot-memory.conf \
+  mach-clean-cleanup.service mach-git.service < examples/systemd/60-machinepilot-memory.conf
+systemd-analyze --user verify mach-clean-cleanup.service mach-git.service
+systemctl --user show mach-clean-cleanup.service mach-git.service -p DropInPaths -p ConditionResult -p ConditionTimestamp
+```
+
+系统在这两个服务每次启动前检查整机内存 PSI，优先使用 `full avg60`（缺少 full 时用 some）。高于 5% 就跳过，清理和 Git 维护分别等下个分钟和半小时定时点再判断；持续高压时可能连续跳过。不是内存占用率，也不是任务完成标记。`ConditionResult` 需结合本次触发时间查看。不会暂停已启动的任务，不改变备份、健康监控、直接 CLI 操作或 swap。
+
+撤销时只移除两个匹配示例内容的文件，保留其他覆盖配置：
+
+```sh
+for unit in mach-clean-cleanup.service mach-git.service; do
+  file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.d/60-machinepilot-memory.conf"
+  cmp examples/systemd/60-machinepilot-memory.conf "$file" && rm -- "$file"
+done
+systemctl --user daemon-reload
+```
+
 ## NTFS 数据盘异常时
 
 遇到 dirty、MFT/MFTMirr 不一致、断连或读错误时，停止备份写入、挂载、分区和 swap 操作。先保证供电及连接稳定；有物理损坏迹象且数据不可替代时停止通电尝试并寻求专业恢复。分区表导出不是数据备份。只读 `ntfsfix -n` 即便输出 `Correcting ... OK`，也没有实际修改。
