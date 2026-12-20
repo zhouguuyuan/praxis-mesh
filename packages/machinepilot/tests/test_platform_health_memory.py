@@ -65,6 +65,7 @@ def test_swap_io_and_pressure_anomalies_after_consecutive_samples():
         # 首个样本无速率基线，因此 swap_io 比 PSI 晚一个样本触发。
         assert ('memory_pressure_some_avg10' in metrics) == (index >= 2)
         assert ('swap_io_mb_per_second' in metrics) == (index >= 3)
+    assert previous is not None
     assert previous['counters']['swap_io_mb_per_second'] == 3
     assert previous['actions_taken'] == []
     advice = previous['memory_advice']
@@ -93,6 +94,23 @@ def test_advice_for_zswap_and_usb_swap():
     assert '外置 USB swap 正在使用；拔盘前先运行 sudo mach memory detach' in advice
     idle = base(zswap={'enabled': None}, swap_devices=[{'path': '/dev/sdb2', 'type': 'partition', 'used_bytes': 0, 'usb': True}])
     assert health.evaluate(idle, {})['memory_advice'] == []
+
+
+def test_compressed_churn_is_not_disk_or_usb_traffic():
+    first = base(at=100, memory_pressure_some_avg10=0, swap_pages_in=1, swap_pages_out=2,
+                 zswap_pages_in=100, zswap_pages_out=200)
+    policy = {'consecutive_samples': 1}
+    previous = health.evaluate(first, policy)
+    now = {**first, 'at': 110, 'zswap_pages_in': 1000100, 'zswap_pages_out': 1000200}
+    quiet = health.evaluate(now, policy, previous)
+    assert quiet['sample']['zswap_io_mb_per_second'] == round(2000000 * PAGE / 10 / 1e6, 3)
+    assert quiet['sample']['swap_io_mb_per_second'] == 0
+    assert quiet['memory_advice'] == [] and quiet['anomalies'] == []
+    busy = health.evaluate({**now, 'memory_pressure_some_avg10': 20}, policy, previous)
+    assert any('压缩池' in line and '并发' in line for line in busy['memory_advice'])
+    assert busy['actions_taken'] == []
+    reset = health.evaluate({**now, 'zswap_pages_in': 1}, policy, previous)
+    assert reset['sample']['zswap_io_mb_per_second'] is None
 
 
 def test_collect_smoke_returns_memory_keys():

@@ -12,7 +12,19 @@ mach memory status
 
 首次安装保存当前内核值，写入系统级 oneshot 服务和 sysctl 配置，立即应用并在启动时重新应用。服务以 `python3 -I` 运行固定的 root 副本，不以 root 常驻。默认不登记外置盘，不重建现有 swap。检查 `enabled=Y`、`compressor=zstd`、池上限 25%、`mglru_min_ttl_ms=1000`、`vm.watermark_scale_factor=125` 和 `vm.page-cluster=0`。缺失的内核接口会报告 `degraded`，不能只看 `installed`。
 
-zswap 只影响后续换出的页，不会主动读回现有 swap。它以 CPU 和部分内存换取较少的磁盘访问。MGLRU 最小驻留时间在内存严重不足时可能让 OOM 提早发生。比较相似负载下的多次换页速率、PSI 和应用延迟；不要为清零读数执行 `swapoff -a`。`smart-health` 只观察、建议，不结束进程。
+已安装 `dd8ec0c` 版或当前版时，使用 `sudo "$(command -v mach)" memory upgrade`。升级核对托管文件，保存新增参数的原值并立即应用；不重启服务、不切换在线 swap。版本或配置不匹配会拒绝覆盖。回滚见文末。
+
+- [透明大页](https://docs.kernel.org/admin-guide/mm/transhuge.html)整理从同步 `madvise` 改为 `defer`，让后台线程处理大页分配失败；原为 `never` 时保留。不会禁用大页，代价可能是后台 CPU 开销增加、即时大页命中减少。
+- [`vm.watermark_boost_factor`](https://docs.kernel.org/admin-guide/sysctl/vm.html#watermark-boost-factor) 设为 `2500`，把碎片化附加回收上限从默认高水位的 150% 降至 25%（内核有最小页块限制），不改变基础水位。目的是减少反复回收，不是预留或释放固定比例的 RAM；高阶分配可能更难成功。
+- zswap 只影响后续换出的页，不会主动读回现有 swap。它以 CPU 和部分内存换取较少的磁盘访问。MGLRU 最小驻留时间在内存严重不足时可能让 OOM 提早发生。不要为清零读数执行 `swapoff -a` 或清空系统缓存。
+
+### 区分内存紧张和磁盘慢
+
+运行 `mach memory status --seconds 10`（1–60 秒）。在相似负载下比较多次读数和应用延迟，不能用重启后空闲的读数证明优化效果。
+
+- `memory_available_bytes` 包括可回收缓存。`top_memory` 按进程名汇总匿名驻留和换出字节，单列 pipx Pyright 包装器下的 Node 子进程；不采集命令行。共享匿名页可能重复计数，不能视为独占内存或可释放量。
+- `swap_rate` 分开报告磁盘换页、zswap 逻辑页吞吐和回写，以及已登记 USB 分区的实际读写（MB/s，缺失为 `null`）。这些指标有重叠，不相加。若 `pressure.some` 持续高、压缩池频繁换入换出但 USB 很闲，优先减少重复索引、并行构建等同时驻留的任务，而非再扩充 swap。
+- `direct_scan_mb_per_second` 是直接回收扫描量，不是实际释放量。`compact_stalls_per_second` 和 `compact_fails_per_second` 记录内存整理的停顿与失败次数，不代表时长。`smart-health` 只观察、建议，不结束进程。
 
 `smart-clean` 的 `system_tmp` 仅接受 `/tmp`、保留至少 3 天，需显式启用。只处理当前用户的顶层普通文件或目录，保留含仓库、受保护名称、嵌套挂载、活动引用等条目。启用时清理服务需要看见宿主 `/tmp`。预览已登记的示例策略用 `mach clean request system-tmp`。若活动预检不可读，查看 `journalctl --user -u mach-clean-activity.service -n 12`，正常关闭占用程序再试，不绕过检查。
 

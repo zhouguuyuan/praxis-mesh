@@ -156,6 +156,86 @@ def test_install_repeat_and_restore_uses_first_baseline(tmp_path, monkeypatch):
     assert memory.UNIT.read_text() == 'external'
 
 
+def test_hot_upgrade_keeps_baseline_and_never_switches_swap(tmp_path, monkeypatch):
+    for name in ('CONFIG', 'SYSCTL', 'UNIT', 'LIBEXEC'):
+        monkeypatch.setattr(memory, name, tmp_path / name)
+    monkeypatch.setattr(memory, 'require_root', lambda: None)
+    monkeypatch.setattr(memory, 'attach', lambda *a, **kw: pytest.fail('不应操作在线 swap'))
+    monkeypatch.setattr(memory, 'run', lambda *a, **kw: pytest.fail('不应重启服务'))
+    monkeypatch.setattr(memory, 'PREVIOUS_LIBEXEC', memory.hashlib.sha256(b'old').hexdigest())
+    memory.UNIT.write_text(memory.unit_text())
+    memory.LIBEXEC.write_text('old')
+    memory.SYSCTL.write_text('# Managed by MachinePilot memory\nvm.watermark_scale_factor = 125\nvm.page-cluster = 0\n')
+    before = {'sysfs': {k: 'original' for k in memory.SYSFS if k != memory.THP_DEFRAG},
+              'sysctl': {'vm.watermark_scale_factor': '10', 'vm.page-cluster': '3'}}
+    memory.CONFIG.write_text(json.dumps({'managed_by': 'machinepilot-memory', 'previous': before, **USB}))
+    boost = memory.sysctl_path('vm.watermark_boost_factor')
+    state = {**memory.SYSFS, **{memory.sysctl_path(k): v for k, v in memory.SYSCTLS.items()}}
+    state.update({memory.THP_DEFRAG: 'always defer defer+madvise [madvise] never', boost: '15000'})
+    writes = []
+
+    def write(path, value):
+        writes.append((path, value))
+        state[path] = value
+
+    monkeypatch.setattr(memory, 'read', state.get)
+    monkeypatch.setattr(memory, 'write_value', write)
+    assert memory.main(['upgrade']) == 0
+    assert memory.main(['upgrade']) == 0
+    assert writes == [(memory.THP_DEFRAG, 'defer'), (boost, '2500')]
+    before['sysfs'][memory.THP_DEFRAG] = 'madvise'
+    before['sysctl']['vm.watermark_boost_factor'] = '15000'
+    assert memory.configured() == {'managed_by': 'machinepilot-memory', 'previous': before, **USB}
+    assert memory.SYSCTL.read_text() == memory.sysctl_text()
+    assert memory.LIBEXEC.read_bytes() == Path(memory.__file__).read_bytes()
+    memory.LIBEXEC.write_text('local edit')
+    assert memory.main(['upgrade']) == 1
+    assert memory.LIBEXEC.read_text() == 'local edit'
+
+
+def test_rates_separate_disk_compression_and_usb(monkeypatch):
+    monkeypatch.setattr(memory.os, 'sysconf', lambda _: 4096)
+    first = {'pswpin': 3, 'pswpout': 45, 'zswpin': 2, 'compact_stall': 3,
+             'diskseq': 7, 'partition': 3, 'sectors_in': 10, 'sectors_out': 12}
+    last = {**first, 'pswpin': 1003, 'pswpout': 2, 'zswpin': 2002, 'sectors_out': 2012, 'compact_stall': 9}
+    rates = memory.rates(first, last, 2)
+    assert rates['in_mb_per_second'] == 2.05 and rates['zswap_in_mb_per_second'] == 4.1
+    assert rates['out_mb_per_second'] is None and rates['zswap_out_mb_per_second'] is None
+    assert rates['usb_read_mb_per_second'] == 0 and rates['usb_write_mb_per_second'] == 0.51
+    assert rates['compact_stalls_per_second'] == 3
+    assert memory.rates(first, {**last, 'diskseq': 8}, 2)['usb_write_mb_per_second'] is None
+    assert memory.rates(first, {**last, 'partition': 4}, 2)['usb_write_mb_per_second'] is None
+    assert all(v is None for v in memory.rates(first, last, 0).values())
+
+
+def test_top_memory_groups_anonymous_pages_and_swap(tmp_path):
+    for pid in ('1', '2', '3'):
+        path = tmp_path / pid
+        path.mkdir()
+        (path / 'status').write_text('Name:\tnode\nRssAnon: 42 kB\nVmSwap: 9 kB\nRssFile: 1234 kB\n')
+    (tmp_path / '2/status').write_text('Name:\tworker\n')
+    assert memory.top_memory(tmp_path) == [{'name': 'node', 'count': 2, 'anon_bytes': 84 * 1024, 'swap_bytes': 18 * 1024}]
+    (tmp_path / '2/comm').write_text('pyright-langser\n')
+    (tmp_path / '3/status').write_text('Name:\tnode\nPPid:\t2\nRssAnon: 320 kB\nVmSwap: 90 kB\n')
+    groups = memory.top_memory(tmp_path)
+    assert groups[0]['name'] == 'pyright-langserver (node)' and groups[0]['anon_bytes'] == 320 * 1024
+    assert groups[1]['name'] == 'node' and groups[1]['count'] == 1
+
+
+def test_tune_preserves_disabled_compaction_and_detects_ignored_write(monkeypatch):
+    monkeypatch.setattr(memory, 'require_root', lambda: None)
+    state = {**memory.SYSFS, **{memory.sysctl_path(k): v for k, v in memory.SYSCTLS.items()}}
+    state[memory.THP_DEFRAG] = 'always defer defer+madvise madvise [never]'
+    boost = memory.sysctl_path('vm.watermark_boost_factor')
+    state[boost] = '15000'
+    monkeypatch.setattr(memory, 'read', state.get)
+    writes = []
+    monkeypatch.setattr(memory, 'write_value', lambda path, value: writes.append((path, value)))
+    result = memory.apply(tune_only=True)
+    assert result['status'] == 'degraded' and '读回不一致' in result['errors'][0]
+    assert writes == [(boost, '2500')]
+
+
 def test_repair_copy_rejects_devices_links_and_truncated_images(tmp_path, monkeypatch):
     monkeypatch.setattr(memory.os, 'geteuid', lambda: 1000)
     image = tmp_path / 'truncated.img'

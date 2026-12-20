@@ -37,15 +37,19 @@ def _number(text):
     except (TypeError,ValueError):return None
 
 
-def parse_vmstat(text):
-    """返回累计 (pswpin, pswpout) 页数；缺失为 None。"""
-    values=dict(line.split(None,1) for line in (text or '').splitlines() if len(line.split())==2)
-    return _number(values.get('pswpin')),_number(values.get('pswpout'))
+def parse_vmstat(text, keys=('pswpin', 'pswpout')):
+    """按请求顺序返回累计页数；缺失为 None。"""
+    values = {}
+    for line in (text or '').splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] in keys:
+            values[fields[0]] = fields[1]
+    return tuple(_number(values.get(key)) for key in keys)
 
 
 def parse_psi(text):
     """/proc/pressure/memory -> {'some': avg10, 'full': avg10}。"""
-    result={'some':None,'full':None}
+    result: dict[str, float | None] = {'some': None, 'full': None}
     for line in (text or '').splitlines():
         kind,*fields=line.split() or ['']
         for field in fields:
@@ -100,12 +104,12 @@ def swap_top(limit=5):
     return sorted(entries,key=lambda item:item['swap_bytes'],reverse=True)[:limit]
 
 
-def swap_rate(sample, previous_sample):
-    """两次采样间 swap 换入+换出 MB/s；缺基线、时间不前进或计数回退（重启）为 None。"""
+def swap_rate(sample, previous_sample, source='swap'):
+    """两次采样间同一来源换入+换出 MB/s；缺基线、时间不前进或计数回退为 None。"""
     try:
         elapsed=sample['at']-previous_sample['at']
-        pages_in=sample['swap_pages_in']-previous_sample['swap_pages_in']
-        pages_out=sample['swap_pages_out']-previous_sample['swap_pages_out']
+        pages_in = sample[f'{source}_pages_in'] - previous_sample[f'{source}_pages_in']
+        pages_out = sample[f'{source}_pages_out'] - previous_sample[f'{source}_pages_out']
     except (KeyError,TypeError):return None
     if elapsed<=0 or pages_in<0 or pages_out<0:return None
     return round((pages_in+pages_out)*os.sysconf('SC_PAGE_SIZE')/elapsed/1e6,3)
@@ -122,10 +126,12 @@ def collect(process_names=()):
                     processes.append({'pid':process.pid,'name':process.info['name'],'rss':process.info['memory_info'].rss,'started':process.info['create_time']})
             except (psutil.Error, OSError):
                 continue
-    pages_in,pages_out=parse_vmstat(_read('/proc/vmstat'))
+    pages_in, pages_out, compressed_in, compressed_out = parse_vmstat(
+        _read('/proc/vmstat'), ('pswpin', 'pswpout', 'zswpin', 'zswpout'))
     pressure=parse_psi(_read('/proc/pressure/memory'))
     swap_devices=[{**device,'usb':_usb(device)} for device in parse_swaps(_read('/proc/swaps'))]
     return {'at':time.time(),'swap_pages_in':pages_in,'swap_pages_out':pages_out,
+            'zswap_pages_in': compressed_in, 'zswap_pages_out': compressed_out,
             'memory_pressure_some_avg10':pressure['some'],'memory_pressure_full_avg10':pressure['full'],
             'zswap':zswap(),'swap_devices':swap_devices,'swap_top':swap_top(),'cpu_percent':psutil.cpu_percent(interval=0.1),'cpu_count':os.cpu_count(),
             'memory_percent':memory.percent,'memory_available_bytes':memory.available,'memory_total_bytes':memory.total,
@@ -140,7 +146,9 @@ def evaluate(sample, policy, previous=None):
     previous = previous or {}
     alpha = policy.get('baseline_alpha', 0.2)
     counters, baseline, anomalies = {}, {}, []
-    sample = {**sample, 'swap_io_mb_per_second': swap_rate(sample, previous.get('sample') or {})}
+    prior = previous.get('sample') or {}
+    sample = {**sample, 'swap_io_mb_per_second': swap_rate(sample, prior),
+              'zswap_io_mb_per_second': swap_rate(sample, prior, 'zswap')}
     for metric, default in [('cpu_percent',95),('memory_percent',90),('swap_percent',90),('disk_percent',90),('load_per_cpu',1.5),
                             ('swap_io_mb_per_second',20),('memory_pressure_some_avg10',10)]:
         value = sample.get(metric)
@@ -167,7 +175,11 @@ def memory_advice(sample, anomalies):
         names='、'.join(item['name'] for item in sample.get('swap_top') or [] if item.get('name'))
         advice.append(f"swap 持续换入换出 {sample['swap_io_mb_per_second']} MB/s（内存抖动）"+(f"；占用 swap 最多的进程：{names}" if names else ''))
     if any(item['metric']=='memory_pressure_some_avg10' for item in anomalies):
-        advice.append(f"内存压力 PSI some avg10={sample['memory_pressure_some_avg10']}%：任务正在等待内存，考虑关闭大内存进程")
+        advice.append(f"内存压力 PSI some avg10={sample['memory_pressure_some_avg10']}%：任务正在等待内存")
+        compressed = sample.get('zswap_io_mb_per_second')
+        disk = sample.get('swap_io_mb_per_second')
+        if compressed is not None and disk is not None and compressed > disk:
+            advice.append(f'压缩池换页 {compressed} MB/s，磁盘换页 {disk} MB/s；用 mach memory status --seconds 10 检查重复索引和构建并发')
     if any(device.get('usb') and device.get('used_bytes') for device in sample.get('swap_devices') or []):
         advice.append('外置 USB swap 正在使用；拔盘前先运行 sudo mach memory detach')
     return advice

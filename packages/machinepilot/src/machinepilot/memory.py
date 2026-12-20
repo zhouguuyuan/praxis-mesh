@@ -6,6 +6,7 @@
 不格式化或重分区。NTFS 修复只操作独立镜像的新副本。
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -21,9 +22,14 @@ SYSCTL = Path('/etc/sysctl.d/90-machinepilot-memory.conf')
 UNIT = Path('/etc/systemd/system/machinepilot-memory.service')
 BY_UUID = Path('/dev/disk/by-uuid')
 GIB = 1 << 30
+THP_DEFRAG = '/sys/kernel/mm/transparent_hugepage/defrag'
+# 只允许从已经核对过的 dd8ec0c 原版热升级，不能覆盖本机自行修改的程序。
+PREVIOUS_LIBEXEC = '1ec559a7124659d27bec813a045cf55f027f99aa74f7676c6347b72d36d8a4d2'
 
 # 顺序有意义：先换压缩算法再启用 zswap。
 SYSFS = {
+    # 大页分配不在请求线程上同步回收和整理，保留后台大页合并。
+    THP_DEFRAG: 'defer',
     '/sys/module/zswap/parameters/compressor': 'zstd',
     '/sys/module/zswap/parameters/max_pool_percent': '25',
     '/sys/module/zswap/parameters/shrinker_enabled': 'Y',
@@ -36,6 +42,8 @@ SYSCTLS = {
     'vm.watermark_scale_factor': '125',
     # 换入命中 zswap 时逐页解压，预读 8 页多为浪费。
     'vm.page-cluster': '0',
+    # 提高基础水位后，限制碎片化附加回收目标为高水位的 25%，而非默认 150%。
+    'vm.watermark_boost_factor': '2500',
 }
 
 
@@ -103,28 +111,93 @@ def configured():
         return {}
 
 
-def swap_rate(seconds=1.0):
-    def counters():
-        values = dict(line.split() for line in (read('/proc/vmstat') or '').splitlines())
-        return int(values.get('pswpin', 0)), int(values.get('pswpout', 0))
-    first = counters()
+def setting(path):
+    value = read(path)
+    if path == THP_DEFRAG and value:
+        # sysfs 展示所有选项，写回时只接受方括号中的当前值。
+        match = re.search(r'\[([^\]]+)\]', value)
+        if match:
+            return match[1]
+    return value
+
+
+def counters(usb_uuid):
+    values = {k: int(v) for k, v in (line.split() for line in (read('/proc/vmstat') or '').splitlines())}
+    if usb_uuid:
+        path = (BY_UUID / usb_uuid).resolve()
+        if any(row['path'] == str(path) for row in current_swaps()):
+            block = Path('/sys/class/block') / path.name
+            seq = read(block / '../diskseq')
+            partition = read(block / 'partition')
+            fields = (read(block / 'stat') or '').split()
+            if len(fields) >= 7 and seq and partition and seq == read(block / '../diskseq'):
+                values.update(diskseq=int(seq), partition=int(partition),
+                              sectors_in=int(fields[2]), sectors_out=int(fields[6]))
+    return values
+
+
+def rates(first, second, elapsed):
+    def rate(key, scale: float = 1):
+        if elapsed <= 0 or key not in first or key not in second or second[key] < first[key]:
+            return None
+        return round((second[key] - first[key]) * scale / elapsed, 2)
+
+    mb = os.sysconf('SC_PAGE_SIZE') / 1e6
+    same_usb = all(k in first and first[k] == second.get(k) for k in ('diskseq', 'partition'))
+    return {'in_mb_per_second': rate('pswpin', mb), 'out_mb_per_second': rate('pswpout', mb),
+            'zswap_in_mb_per_second': rate('zswpin', mb), 'zswap_out_mb_per_second': rate('zswpout', mb),
+            'zswap_writeback_mb_per_second': rate('zswpwb', mb),
+            'usb_read_mb_per_second': rate('sectors_in', 512 / 1e6) if same_usb else None,
+            'usb_write_mb_per_second': rate('sectors_out', 512 / 1e6) if same_usb else None,
+            'direct_scan_mb_per_second': rate('pgscan_direct', mb),
+            'compact_stalls_per_second': rate('compact_stall'), 'compact_fails_per_second': rate('compact_fail')}
+
+
+def swap_rate(seconds=1.0, usb_uuid=None):
+    first = counters(usb_uuid)
+    start = time.monotonic()
     time.sleep(seconds)
-    second = counters()
-    page = os.sysconf('SC_PAGE_SIZE')
-    return {'in_mb_per_second': round((second[0] - first[0]) * page / seconds / 1e6, 2),
-            'out_mb_per_second': round((second[1] - first[1]) * page / seconds / 1e6, 2)}
+    second = counters(usb_uuid)
+    return rates(first, second, time.monotonic() - start)
 
 
-def status():
+def top_memory(proc=Path('/proc')):
+    """按进程名汇总匿名驻留和 swap，避免把多进程共享的文件映射反复相加。"""
+    groups = {}
+    for path in proc.glob('[0-9]*/status'):
+        try:
+            fields = dict(line.split(':', 1) for line in path.read_text(errors='replace').splitlines() if ':' in line)
+        except OSError:
+            continue
+        if not {'Name', 'RssAnon', 'VmSwap'} <= fields.keys():
+            continue
+        name = fields['Name'].strip()
+        # pipx 包装器下的 Pyright 实际内存由子进程 Node 持有。只读父进程名，不记录命令行。
+        parent = fields.get('PPid', '').strip()
+        if name in ('node', 'MainThread') and parent.isdecimal() and read(proc / parent / 'comm') == 'pyright-langser':
+            name = 'pyright-langserver (node)'
+        group = groups.setdefault(name, {'name': name, 'count': 0, 'anon_bytes': 0, 'swap_bytes': 0})
+        group['count'] += 1
+        group['anon_bytes'] += int(fields['RssAnon'].split()[0]) * 1024
+        group['swap_bytes'] += int(fields['VmSwap'].split()[0]) * 1024
+    return sorted(groups.values(), key=lambda row: row['anon_bytes'] + row['swap_bytes'], reverse=True)[:8]
+
+
+def status(seconds=1):
+    config = configured()
+    sample = swap_rate(seconds, config.get('usb_swap_uuid'))
     meminfo = parse_meminfo(read('/proc/meminfo') or '')
     psi = read('/proc/pressure/memory') or ''
-    return {'installed': CONFIG.is_file(), 'config': configured(),
+    return {'installed': CONFIG.is_file(), 'config': config,
+            'thp_defrag': setting(THP_DEFRAG), 'top_memory': top_memory(),
+            'ram_bytes': {k: meminfo.get(k) for k in ('MemTotal', 'AnonPages', 'Shmem', 'Inactive(file)',
+                                                       'SReclaimable', 'SUnreclaim', 'SwapCached')},
             'memory_available_bytes': meminfo.get('MemAvailable'),
             'zswap': {Path(p).name: read(p) for p in SYSFS if '/zswap/' in p} |
                      {'pool_bytes': meminfo.get('Zswap'), 'stored_bytes': meminfo.get('Zswapped')},
             'mglru_min_ttl_ms': read('/sys/kernel/mm/lru_gen/min_ttl_ms'),
             'sysctl': {k: read(sysctl_path(k)) for k in [*SYSCTLS, 'vm.swappiness']},
-            'swaps': parse_swaps(read('/proc/swaps') or ''), 'swap_rate': swap_rate(),
+            'swaps': current_swaps(), 'swap_rate': sample,
             'pressure': dict(re.findall(r'^(some|full) avg10=([\d.]+)', psi, re.MULTILINE)),
             'usb_disks': usb_disks()}
 
@@ -255,10 +328,21 @@ def attach(config, *, optional=False):
     return ['swapon ' + path]
 
 
-def apply():
+def apply(*, tune_only=False):
     require_root()
-    errors = [error for path, value in SYSFS.items() if (error := write_value(path, value))]
-    errors += [error for key, value in SYSCTLS.items() if (error := write_value(sysctl_path(key), value))]
+    errors = []
+    for path, value in [*SYSFS.items(), *((sysctl_path(k), v) for k, v in SYSCTLS.items())]:
+        current = setting(path)
+        if current is None:
+            errors.append(f'{path} 不可读，跳过')
+        elif current == value or (path == THP_DEFRAG and current == 'never'):
+            continue
+        elif error := write_value(path, value):
+            errors.append(error)
+        elif setting(path) != value:
+            errors.append(f'{path} 写入后读回不一致')
+    if tune_only:
+        return {'status': 'degraded' if errors else 'success', 'errors': errors, 'swap_action': 'unchanged'}
     attached = []
     try:
         attached = attach(configured(), optional=True)
@@ -303,36 +387,60 @@ def unit_text():
             f'ExecStart=/usr/bin/python3 -I {LIBEXEC} apply\n\n[Install]\nWantedBy=multi-user.target\n')
 
 
-def managed_config():
+def managed_config(*, upgrade=False):
+    if CONFIG.is_symlink():
+        raise MemoryError_('拒绝覆盖链接配置')
     config = configured()
     if not isinstance(config, dict) or (CONFIG.exists() and config.get('managed_by') != 'machinepilot-memory'):
         raise MemoryError_('内存配置不是本工具生成的，拒绝覆盖')
-    for target, expected in ((UNIT, unit_text()), (SYSCTL, sysctl_text()), (LIBEXEC, Path(__file__).read_text())):
-        if target.is_symlink() or (target.exists() and (not config or target.read_text() != expected)):
+    if upgrade:
+        previous = config.get('previous')
+        if (not isinstance(previous, dict) or not all(isinstance(previous.get(k), dict) for k in ('sysfs', 'sysctl'))
+                or not all(not p.is_symlink() and p.is_file() for p in (UNIT, SYSCTL, LIBEXEC))):
+            raise MemoryError_('缺少已安装的配置或原始参数，不能热升级')
+    expected = {UNIT: unit_text(), SYSCTL: sysctl_text(), LIBEXEC: Path(__file__).read_text()}
+    if upgrade and not LIBEXEC.is_symlink() and hashlib.sha256(LIBEXEC.read_bytes()).hexdigest() == PREVIOUS_LIBEXEC:
+        del expected[LIBEXEC]
+        # 允许在新 sysctl 已落盘、程序尚未替换时中断后重试。
+        if SYSCTL.read_text() != expected[SYSCTL]:
+            expected[SYSCTL] = '# Managed by MachinePilot memory\nvm.watermark_scale_factor = 125\nvm.page-cluster = 0\n'
+    for target, text in expected.items():
+        if target.is_symlink() or (target.exists() and (not config or target.read_text() != text)):
             raise MemoryError_(f'{target} 非托管或已被修改，拒绝覆盖或移除')
     return config
 
 
 def install(args):
     require_root()
-    config = managed_config()
+    upgrade = args.action == 'upgrade'
+    config = managed_config(upgrade=upgrade)
     config['managed_by'] = 'machinepilot-memory'
-    if 'previous' not in config:  # 只记录首次安装前的原值，供 uninstall 恢复。
-        config['previous'] = {'sysfs': {p: read(p) for p in SYSFS}, 'sysctl': {k: read(sysctl_path(k)) for k in SYSCTLS}}
-    if args.usb_swap_uuid:
+    # 热升级只补录新增项；不把已调优的值误记为卸载基线。
+    previous = config.setdefault('previous', {'sysfs': {}, 'sysctl': {}})
+    for path in SYSFS:
+        previous['sysfs'].setdefault(path, setting(path))
+    for key in SYSCTLS:
+        previous['sysctl'].setdefault(key, read(sysctl_path(key)))
+    if not upgrade and args.usb_swap_uuid:
         if config.get('usb_swap_uuid') not in (None, args.usb_swap_uuid):
             raise MemoryError_('请先停用并卸载旧配置，再登记另一分区')
         config.update(usb_identity(args.usb_swap_uuid, args.confirm_serial))
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False) + '\n')
-    SYSCTL.write_text(sysctl_text())
     LIBEXEC.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(__file__, LIBEXEC)
-    os.chmod(LIBEXEC, 0o755)
-    UNIT.write_text(unit_text())
-    run(['/usr/bin/systemctl', 'daemon-reload'])
-    run(['/usr/bin/systemctl', 'enable', UNIT.name])
-    return {'installed': [str(CONFIG), str(SYSCTL), str(LIBEXEC), str(UNIT)], **apply()}
+    contents = {CONFIG: json.dumps(config, indent=2, ensure_ascii=False) + '\n',
+                SYSCTL: sysctl_text(), LIBEXEC: Path(__file__).read_text(), UNIT: unit_text()}
+    for target, text in contents.items():
+        if target.is_file() and target.read_text() == text:
+            continue
+        with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+            temp = Path(directory) / target.name
+            temp.write_text(text)
+            temp.chmod(0o755 if target == LIBEXEC else 0o644)
+            temp.replace(target)
+    if not upgrade:
+        run(['/usr/bin/systemctl', 'daemon-reload'])
+        run(['/usr/bin/systemctl', 'enable', UNIT.name])
+    return {'installed': list(map(str, contents)), **apply(tune_only=upgrade)}
 
 
 def uninstall():
@@ -358,7 +466,9 @@ def uninstall():
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='mach memory', description='内存/swap 优化：status、repair-copy 以普通用户运行；其余需要 sudo')
     sub = parser.add_subparsers(dest='action', required=True)
-    sub.add_parser('status', help='zswap、swap 设备、换页速率、内存压力、USB 盘')
+    report = sub.add_parser('status', help='RAM 大户、压缩池、换页、碎片整理与 USB 实际读写速率')
+    report.add_argument('--seconds', type=int, default=1, help='采样时长，1–60 秒')
+    sub.add_parser('upgrade', help='热升级已托管的内存调优，保留登记和卸载基线，不切换在线交换区')
     install_parser = sub.add_parser('install', help='启用 zswap(zstd)、MGLRU 抗颠簸、回收水位，并开机自动应用')
     install_parser.add_argument('--usb-swap-uuid', help='登记已有 USB swap 分区的 UUID，不会分区或格式化')
     install_parser.add_argument('--confirm-serial', help='核对 lsblk 显示的父盘序列号')
@@ -372,10 +482,12 @@ def main(argv=None):
         parser.error('--usb-swap-uuid 与 --confirm-serial 必须同时指定')
     try:
         if args.action == 'status':
-            result = status()
+            if not 1 <= args.seconds <= 60:
+                parser.error('--seconds 需要 1–60 秒')
+            result = status(args.seconds)
         elif args.action == 'repair-copy':
             result = repair_copy(args.image)
-        elif args.action == 'install':
+        elif args.action in ('install', 'upgrade'):
             result = install(args)
         elif args.action == 'apply':
             result = apply()
