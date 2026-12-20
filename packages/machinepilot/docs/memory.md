@@ -56,6 +56,10 @@ systemctl --user show mach-git.service -p DropInPaths -p ConditionResult -p Cond
 
 两个条件均通过才会启动。10% 是本例选择的避让阈值，指整机过去一分钟的 I/O 停顿压力，不是磁盘占用率，也不指向某一块盘。超过阈值连仓库发现也会跳过，等下个定时点再判断。若长期跳过，可单独撤销 I/O 条件。此设置不改变直接执行 `mach git run` 的行为。
 
+**自动清理按策略避让 I/O 高压。** `mach-clean-cleanup.timer` 触发的 `dispatch` 先在锁内处理手动请求；没有请求时，才在每条启用且到期的策略开始前读取 `/proc/pressure/io`。若 `full avg60` 超过 10%，本次到此为止，日志中第一条未启动的策略显示 `deferred / io_pressure` 和读数。未执行的策略不写历史、不更新 `last_apply`、不退休；已执行的结果和失败退出码照常保留。后续每分钟按原日历重新判断，持续高压可以连续延期，跨过日历窗口不会补跑。不会暂停已启动的任务，也不会减少单项内部的引用检查。
+
+此检查随代码生效，不要给整个清理服务套用 Git 的 `61`，否则连手动请求也会被挡住。未收到 [systemd 的定时触发标记](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#%24TRIGGER_UNIT)、PSI 不可用或读数无效时沿用原调度；上面的服务级内存条件仍然独立生效。用 `journalctl --user -u mach-clean-cleanup.service -g io_pressure` 查看延期，隔离回归用 `.venv/bin/python -m pytest -q tests/smart_clean/test_management.py -k 'dispatch or timer_io or io_pressure or timer_rechecks'`。撤销仅需回退该调度代码改动，不改登记表或系统参数。
+
 即使 PSI 未超限，长时间清理也可能正在读取大量文件。可让 Git 服务通过 [After=](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#Before=) 等待已排队或正在启动的清理调度、领域维护及预览。它们是 `Type=oneshot`，启动阶段持续到命令结束。此设置只排序，不拉起清理，不要求清理成功。Git 已启动后才出现的清理仍可并行，不是双向互斥。
 
 ```sh

@@ -21,6 +21,20 @@ def select(data, ids):
     return found
 
 
+def _io_full_avg60():
+    """只在确认整机 I/O 停顿时延期；没有 PSI 的系统仍按原计划运行。"""
+    try:
+        for line in Path('/proc/pressure/io').read_text(encoding='ascii').splitlines():
+            if line.startswith('full '):
+                for field in line.split():
+                    if field.startswith('avg60='):
+                        value = float(field.removeprefix('avg60='))
+                        return value if 0 <= value <= 100 else None
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _parse_args(argv):
     # 每分钟的固定调用不必构建全部子命令；带任何额外参数仍由 argparse 校验。
     if argv == ['dispatch']:
@@ -109,13 +123,13 @@ def main(argv=None):
             import os
             from contextlib import ExitStack
             from .deploy import due
+            timer = os.environ.get('TRIGGER_UNIT') == 'mach-clean-cleanup.timer'
             with ExitStack() as stack:
                 try:
                     stack.enter_context(exclusive())
                 except Blocked as exc:
                     # 仅推迟空闲定时检查；手动请求、来源不明或锁以外的异常仍然报错。
-                    if (os.environ.get('TRIGGER_UNIT') != 'mach-clean-cleanup.timer'
-                            or not isinstance(exc.__cause__, BlockingIOError)):
+                    if not timer or not isinstance(exc.__cause__, BlockingIOError):
                         raise
                     try:
                         (config.STATE / 'request.json').lstat()
@@ -133,13 +147,20 @@ def main(argv=None):
                 results = []
                 for p in data['policies']:
                     if p['enabled'] and due(p, s):
+                        # 上一项可能已运行数分钟。只延后未启动的策略，不写入执行记录。
+                        pressure = _io_full_avg60() if timer else None
+                        if pressure is not None and pressure > 10:
+                            report([*results, {'id': p['id'], 'status': 'deferred', 'reason': 'io_pressure',
+                                               'io_full_avg60': pressure}])
+                            break
                         r = perform(p, True)
                         record(r)
                         results.append(r)
                         if p.get('one_shot') and r['status'] == 'success':
                             p['enabled'] = False
                             config.save(data, config.CONFIG)
-                report(results)
+                else:
+                    report(results)
                 if any(r['status'] not in {'success', 'managed_native'} for r in results):
                     return 1
         elif args.action in ('install', 'refresh', 'restore'):

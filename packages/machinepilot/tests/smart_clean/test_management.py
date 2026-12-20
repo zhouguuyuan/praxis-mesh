@@ -166,6 +166,49 @@ class ManagementTests(unittest.TestCase):
                 self.assertEqual(cli.main(['dispatch']), 1)
             perform.assert_not_called()
 
+    def test_io_pressure_uses_only_valid_full_avg60(self):
+        with patch.object(Path, 'read_text') as read:
+            for field, expected in [('avg60=10.01', 10.01), ('avg60=0.00', 0.0), ('avg60=nan', None),
+                                    ('avg60=101', None), ('avg60=?', None), ('total=30', None)]:
+                read.return_value = f'some avg60=99.99\nfull avg10=96.00 {field} avg300=97.00\n'
+                self.assertEqual(cli._io_full_avg60(), expected)
+            read.side_effect = PermissionError()
+            self.assertIsNone(cli._io_full_avg60())
+
+    def test_timer_io_deferral_preserves_due_one_shot_until_recovery(self):
+        self.p.update(enabled=True, one_shot=True)
+        config.save(self.data, self.registry)
+        initial = dict(latest={}, history=[], enabled_since={'fixture': 1})
+        config.atomic_json(self.state / 'results.json', initial)
+        result = dict(id='fixture', mode='apply', status='success', at=time.time())
+        with (patch.dict('os.environ', TRIGGER_UNIT='mach-clean-cleanup.timer'),
+              patch.object(cli, '_io_full_avg60', side_effect=[10.01, 10.0]) as sample,
+              patch.object(cli, 'report') as report, patch.object(cli, 'perform', return_value=result) as perform):
+            self.assertEqual(cli.main(['dispatch']), 0)
+            report.assert_called_once_with([dict(id='fixture', status='deferred', reason='io_pressure', io_full_avg60=10.01)])
+            perform.assert_not_called()
+            self.assertEqual(runner.state(), initial)
+            self.assertEqual(config.load(self.registry), self.data)
+            self.assertEqual(cli.main(['dispatch']), 0)
+            perform.assert_called_once()
+            self.assertEqual(runner.state()['last_apply']['fixture'], result['at'])
+            self.assertFalse(config.load(self.registry)['policies'][0]['enabled'])
+            self.assertEqual(cli.main(['dispatch']), 0)
+            self.assertEqual(sample.call_count, 2)
+
+    def test_timer_rechecks_pressure_without_hiding_earlier_failure(self):
+        self.p.update(enabled=True)
+        self.data['policies'].append(dict(self.p, id='later', root=str(self.home / 'other')))
+        config.save(self.data, self.registry)
+        failed = dict(id='fixture', mode='apply', status='blocked', at=time.time())
+        with (patch.dict('os.environ', TRIGGER_UNIT='mach-clean-cleanup.timer'), patch.object(deploy, 'due', return_value=True),
+              patch.object(cli, '_io_full_avg60', side_effect=[None, 21.0]), patch.object(cli, 'report') as report,
+              patch.object(cli, 'perform', return_value=failed) as perform):
+            self.assertEqual(cli.main(['dispatch']), 1)
+            perform.assert_called_once_with(self.p, True)
+            self.assertEqual(runner.state()['history'], [failed])
+            report.assert_called_once_with([failed, dict(id='later', status='deferred', reason='io_pressure', io_full_avg60=21.0)])
+
     def test_dispatch_consumes_same_registry(self):
         self.p['enabled'] = True
         config.save(self.data, self.registry)
@@ -175,8 +218,10 @@ class ManagementTests(unittest.TestCase):
             return {'returncode': 0, 'output': ''}
 
         applied = dict(id='fixture', status='success', mode='apply', at=time.time())
-        with patch.object(management, 'command', side_effect=service), patch.object(cli, 'report') as report, \
-                patch.object(management, 'perform', return_value=applied) as perform, patch.object(deploy, 'due') as due:
+        with (patch.dict('os.environ', TRIGGER_UNIT='mach-clean-cleanup.timer'),
+              patch.object(cli, '_io_full_avg60', side_effect=AssertionError),
+              patch.object(management, 'command', side_effect=service), patch.object(cli, 'report') as report,
+              patch.object(management, 'perform', return_value=applied) as perform, patch.object(deploy, 'due') as due):
             result = management.enqueue(['fixture'], apply=True)
             perform.assert_called_once_with(self.p, True)
             due.assert_not_called()
