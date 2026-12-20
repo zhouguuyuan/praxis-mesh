@@ -28,6 +28,8 @@ mach memory status
 
 `smart-clean` 的 `system_tmp` 仅接受 `/tmp`、保留至少 3 天，需显式启用。只处理当前用户的顶层普通文件或目录，保留含仓库、受保护名称、嵌套挂载、活动引用等条目。启用时清理服务需要看见宿主 `/tmp`。预览已登记的示例策略用 `mach clean request system-tmp`。若活动预检不可读，查看 `journalctl --user -u mach-clean-activity.service -n 12`，正常关闭占用程序再试，不绕过检查。
 
+每分钟的 `mach clean dispatch` 不再构建整套子命令解析器，也不加载无关的 SQLite 和 UUID 模块。仍先取独占锁、处理手动请求，再判断定时策略。`system_tmp` 按整组最新修改时间判定：顶层未到期就直接保留，不再遍历或列出内部的保护原因；顶层已到期仍须核对后代。每组 50,000 项预算包含待扫描项，超限保留整组，不做部分删除。
+
 ## 让后台维护避开内存高压期
 
 已部署 `mach-clean-cleanup.timer` 和 `mach-git.timer` 的 Linux 桌面可选用原生 [systemd 压力条件](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#ConditionMemoryPressure=)。不需要常驻进程或 sudo。先确认系统支持 PSI、`systemctl edit --stdin --drop-in`，且目标服务没有同名自定义文件。在仓库根目录执行：

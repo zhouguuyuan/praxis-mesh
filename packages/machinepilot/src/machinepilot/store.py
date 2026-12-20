@@ -3,9 +3,7 @@ import contextlib
 import fcntl
 import json
 import os
-import sqlite3
 import time
-import uuid
 from pathlib import Path
 
 
@@ -31,6 +29,8 @@ def write_lock(state_dir):
 
 class Store:
     def __init__(self, state_dir):
+        import sqlite3
+
         self.state = Path(state_dir)
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.db = sqlite3.connect(self.state / "runs.sqlite3", timeout=5)
@@ -61,6 +61,8 @@ class Store:
         self.db.close()
 
     def start_run(self, resource_id, action):
+        import uuid
+
         run_id = uuid.uuid4().hex
         self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?)",
                         (run_id, resource_id, action, time.time(), None, "running", None))

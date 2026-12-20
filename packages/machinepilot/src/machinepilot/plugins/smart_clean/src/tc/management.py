@@ -1,7 +1,6 @@
 """同一登记真源的编辑、启停与受限 service 请求。"""
 import copy
 import time
-import uuid
 from pathlib import Path
 
 from . import config
@@ -51,6 +50,8 @@ def change(policy_id, *, enabled=None, replacement=None):
 
 def enqueue(ids, apply=False):
     """页面只写请求并启动受限 service，不在 Web 进程获得删除权限。"""
+    import uuid
+
     with exclusive():
         data = config.load(config.CONFIG)
         policies = [p for p in data['policies'] if p['id'] in ids]

@@ -21,7 +21,10 @@ def select(data, ids):
     return found
 
 
-def main(argv=None):
+def _parse_args(argv):
+    # 每分钟的固定调用不必构建全部子命令；带任何额外参数仍由 argparse 校验。
+    if argv == ['dispatch']:
+        return argparse.Namespace(action='dispatch')
     ap = argparse.ArgumentParser(description='T-C 本机集中清理：规则登记、预览、原生执行与调度')
     sub = ap.add_subparsers(dest='action', required=True)
     sub.add_parser('schema')
@@ -45,7 +48,11 @@ def main(argv=None):
     p.add_argument('--off', action='store_true')
     for name in ('dispatch', 'activity', 'install', 'refresh', 'restore', 'serve', 'status', 'web-state', 'web-request', 'system-install', 'system-finish'):
         sub.add_parser(name)
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = _parse_args(argv)
     try:
         if args.action == 'schema':
             report(config.schema())

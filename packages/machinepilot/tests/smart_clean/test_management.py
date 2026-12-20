@@ -10,7 +10,7 @@ from unittest.mock import patch
 from datetime import datetime
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[2] / 'src/machinepilot/plugins/smart_clean') / 'src'))
-from tc import config, deploy, management, runner
+from tc import cli, config, deploy, management, runner
 
 
 class ManagementTests(unittest.TestCase):
@@ -120,12 +120,51 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual(runner.perform(p,False)['status'],'success')
             self.assertEqual(call.call_args.args[0],['/usr/bin/systemctl','--user','start','--wait',preview.name])
 
-    def test_dispatch_consumes_same_registry(self):
-        self.p['enabled']=True
+    def test_dispatch_fast_path_is_exact_and_keeps_lock(self):
+        with patch.object(cli.argparse, 'ArgumentParser', side_effect=AssertionError), patch.object(cli, 'report') as report:
+            self.assertEqual(cli.main(['dispatch']), 0)
+            report.assert_called_once_with([])
+            with runner.exclusive():
+                self.assertEqual(cli.main(['dispatch']), 1)
+                self.assertIn('不重入', report.call_args.args[0]['error'])
+        for option, code in [('--help', 0), ('--apply', 2)]:
+            with self.subTest(option=option), patch('sys.stdout'), patch('sys.stderr'), self.assertRaises(SystemExit) as exc:
+                cli.main(['dispatch', option])
+            self.assertEqual(exc.exception.code, code)
+
+    def test_dispatch_retires_one_shot_only_after_success(self):
+        self.p.update(enabled=True, one_shot=True)
         config.save(self.data, self.registry)
-        config.atomic_json(self.state/'request.json',{'id':'fixture-request','ids':['fixture'],'apply':True,'at':time.time()})
-        with patch.object(management, 'perform', return_value={'id':'fixture','status':'success','at':time.time()}):
-            result=management.consume_request()
+        for status, code in [('blocked', 1), ('success', 0)]:
+            result = dict(id='fixture', mode='apply', status=status, at=time.time())
+
+            def execute(policy, apply, result=result):
+                self.assertEqual(policy, self.p)
+                self.assertTrue(apply)
+                return result
+
+            with (patch.object(deploy, 'due', return_value=True), patch.object(cli, 'report'),
+                  patch.object(cli, 'perform', side_effect=execute) as perform):
+                self.assertEqual(cli.main(['dispatch']), code)
+                perform.assert_called_once()
+            self.assertEqual(runner.state()['last_apply']['fixture'], result['at'])
+            self.assertEqual(config.load(self.registry)['policies'][0]['enabled'], status != 'success')
+
+    def test_dispatch_consumes_same_registry(self):
+        self.p['enabled'] = True
+        config.save(self.data, self.registry)
+
+        def service(*args, **kwargs):
+            self.assertEqual(cli.main(['dispatch']), 0)
+            return {'returncode': 0, 'output': ''}
+
+        applied = dict(id='fixture', status='success', mode='apply', at=time.time())
+        with patch.object(management, 'command', side_effect=service), patch.object(cli, 'report') as report, \
+                patch.object(management, 'perform', return_value=applied) as perform, patch.object(deploy, 'due') as due:
+            result = management.enqueue(['fixture'], apply=True)
+            perform.assert_called_once_with(self.p, True)
+            due.assert_not_called()
+            report.assert_called_once_with(result)
         self.assertEqual(result['status'],'success')
         self.assertFalse((self.state/'request.json').exists())
         self.assertEqual(runner.state()['latest']['fixture']['status'],'success')

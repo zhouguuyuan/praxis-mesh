@@ -140,7 +140,11 @@ def tree(paths, *, budget, exclusions=(), volatile=False):
                 seen.add((s.st_dev, s.st_ino))
             if stat.S_ISDIR(s.st_mode):
                 with os.scandir(p) as entries:
-                    stack.extend(Path(e.path) for e in entries)
+                    for entry in entries:
+                        # /tmp 的独立预算也包含待检查项，不能先装入任意宽的目录再判超限。
+                        if volatile and len(stack) >= budget[0]:
+                            raise Blocked('本批扫描预算已用完；未执行删除，请缩小目录')
+                        stack.append(Path(entry.path))
     return Candidate(list(paths), records, blocks, newest)
 
 
@@ -167,6 +171,12 @@ def collect(policy, *, context=None, now=None):
     budget = [200000, time.monotonic() + 100]
     groups = []
     skipped = []
+
+    def keep_expired(candidate):
+        # 及时释放未到期组的逐文件身份；会话仍须先按完整列表计算 min_keep。
+        if candidate.newest < cutoff:
+            groups.append(candidate)
+
     kind = policy['kind']
     if kind == 'claude_sessions':
         for project in root.iterdir():
@@ -191,7 +201,7 @@ def collect(policy, *, context=None, now=None):
                 if index < policy.get('min_keep', 3) or sid in context['sessions']:
                     skipped.append('保留最近/活动会话：' + sid)
                 else:
-                    groups.append(c)
+                    keep_expired(c)
     elif kind == 'claude_outputs':
         native = root / ('claude-' + str(os.getuid()))
         if native.exists():
@@ -207,7 +217,7 @@ def collect(policy, *, context=None, now=None):
                     for p in tasks.iterdir():
                         if p.suffix == '.output':
                             try:
-                                groups.append(tree([p], budget=budget, exclusions=policy.get('exclude', [])))
+                                keep_expired(tree([p], budget=budget, exclusions=policy.get('exclude', [])))
                             except Protected as exc:
                                 skipped.append(str(exc))
                             except (OSError, Blocked) as exc:
@@ -215,7 +225,7 @@ def collect(policy, *, context=None, now=None):
         for p in root.iterdir():
             if re.fullmatch(r'uutils_sort[A-Za-z0-9]+', p.name):
                 try:
-                    groups.append(tree([p], budget=budget))
+                    keep_expired(tree([p], budget=budget))
                 except Protected as exc:
                     skipped.append(str(exc))
                 except (OSError, Blocked) as exc:
@@ -235,17 +245,17 @@ def collect(policy, *, context=None, now=None):
                 if p.name in mounts or any(fnmatch.fnmatch(p.name, pat) for pat in SYSTEM_TMP_KEEP):
                     skipped.append('系统/会话临时条目，保留：' + str(p))
                     continue
+                # 整组按最新 mtime 判定；顶层已够新就保留，顶层旧仍须核对每个后代。
+                if s.st_mtime >= cutoff:
+                    continue
                 # 每个顶层条目独立计数预算，一个巨型 venv 不会让后续条目全部扣留。
-                c = tree([p], budget=[50000, budget[1]], exclusions=policy.get('exclude', []), volatile=True)
-                groups.append(c)
+                keep_expired(tree([p], budget=[50000, budget[1]], exclusions=policy.get('exclude', []), volatile=True))
             except (Blocked, OSError) as exc:
                 skipped.append(str(exc))
     else:
         raise ValueError('该适配器不是目录策略')
     eligible = []
     for c in groups:
-        if c.newest >= cutoff:
-            continue
         if referenced(c, context):
             skipped.append('活动引用：' + c.label)
         else:

@@ -66,6 +66,39 @@ class SystemTmpTests(unittest.TestCase):
         self.assertFalse(old.exists() or venv.exists())
         self.assertTrue(clone.exists() and fresh.exists() and busy.exists() and secret.exists() and lock.exists())
 
+    def test_recent_root_is_not_walked_but_old_root_requires_full_check(self):
+        fresh = self.root / 'fresh'
+        fresh.mkdir()
+        os.utime(fresh, (100, 100))
+        mixed = self.root / 'mixed'
+        mixed.mkdir()
+        (mixed / 'recent').touch()
+        os.utime(mixed, (1, 1))
+        old = self.root / 'old'
+        old.touch()
+        os.utime(old, (1, 1))
+        with patch.object(engine, 'tree', wraps=engine.tree) as scan:
+            candidates, _ = engine.collect(self.policy, context=EMPTY, now=fresh.stat().st_mtime + 3 * 86400)
+        self.assertEqual([call.args[0] for call in scan.call_args_list], [[mixed], [old]])
+        self.assertEqual([c.roots for c in candidates], [[old]])
+
+    def test_tmp_pending_entries_count_against_budget(self):
+        root = self.root / 'wide'
+        root.mkdir()
+        (root / 'a').touch()
+        (root / 'b').touch()
+        item = engine.tree([root], budget=[3, float('inf')], volatile=True)
+        self.assertEqual(len(item.records), 3)
+
+        def entries(children):
+            yield from children
+            self.fail('发现超预算后不应继续枚举')
+
+        with os.scandir(root) as children, patch.object(engine.os, 'scandir') as scan:
+            scan.return_value.__enter__.return_value = entries(children)
+            with self.assertRaisesRegex(engine.Blocked, '预算'):
+                engine.tree([root], budget=[2, float('inf')], volatile=True)
+
     def test_nested_bind_mount_keeps_whole_entry(self):
         old = self.root / 'old build'
         (old / 'volume').mkdir(parents=True)
