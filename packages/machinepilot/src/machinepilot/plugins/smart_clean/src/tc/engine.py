@@ -71,7 +71,9 @@ def scan_live_references():
         except (FileNotFoundError, ProcessLookupError):
             continue
         except PermissionError as exc:
-            # 退出时 fd 可能先变为不可读，随后 PID 消失。主线程退出但仍有其他线程时不能放行。
+            # 退出时 fd 可能先变为不可读，短暂处于 R/D，再变为单线程 Z 或消失。
+            # 仅在拒绝访问时给内核一次收尾机会；未证实退出的进程仍阻断整项。
+            time.sleep(0.05)
             try:
                 status = (proc / 'status').read_bytes().splitlines()
             except (FileNotFoundError, ProcessLookupError):

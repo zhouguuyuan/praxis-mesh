@@ -25,6 +25,19 @@ def test_unreadable_fds(tmp_path, state, threads, blocked):
             assert not engine.scan_live_references()['refs']
 
 
+def test_process_disappears_during_fd_teardown(tmp_path):
+    proc = tmp_path / '42'
+    proc.mkdir()
+    status = proc / 'status'
+    status.write_text('State:\tD (exiting)\nThreads:\t1\n')
+    (proc / 'comm').write_text('client')
+    (proc / 'cmdline').write_bytes(b'client')
+    with (patch.object(engine, 'Path', return_value=tmp_path),
+          patch.object(engine.os, 'readlink', side_effect=PermissionError),
+          patch.object(engine.time, 'sleep', side_effect=lambda _: status.unlink())):
+        assert not engine.scan_live_references()['refs']
+
+
 def test_resumed_session_preserves_closed_output(tmp_path):
     path = tmp_path / 'resumed/tasks/btest.output'
     path.parent.mkdir(parents=True)
