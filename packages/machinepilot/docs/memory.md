@@ -83,6 +83,31 @@ done
 systemctl --user daemon-reload
 ```
 
+### 限制领域维护的内部并发
+
+仅当 `mach-clean-crypto-maintenance.service` 和对应预览由 MachinePilot 托管、`CPUQuota=100%`，且没有同名覆盖或已有 `GIT_CONFIG_*`、`OPENBLAS_NUM_THREADS` 注入时使用。检查用户管理器、服务及其 `EnvironmentFile` 的配置，已有设置勿覆盖，尤其不要重置现有 `GIT_CONFIG_COUNT`。
+
+`63` 用 [Git 进程级配置](https://git-scm.com/docs/git-config#ENVIRONMENT) 将这两个服务里的 `git grep` 限为两线程，减少反复查引用时的并行缓冲；[OpenBLAS](https://github.com/OpenMathLib/OpenBLAS#setting-the-number-of-threads-using-environment-variables) 仅用一个线程。不改 Git 全局设置，不缓存引用，也不跳过删除前复核。只对下次启动生效，不要为验证重启清理。
+
+```sh
+name=63-machinepilot-maintenance-threads.conf
+systemctl --user edit --stdin --drop-in="$name" mach-clean-crypto-maintenance.service \
+  mach-clean-crypto-maintenance-preview.service < "examples/systemd/$name"
+systemd-analyze --user verify mach-clean-crypto-maintenance.service mach-clean-crypto-maintenance-preview.service
+python -m pytest tests/smart_clean/test_maintenance_threads.py
+```
+
+撤销只移除与示例相同的覆盖，下一次服务启动恢复原设置：
+
+```sh
+name=63-machinepilot-maintenance-threads.conf
+for unit in mach-clean-crypto-maintenance.service mach-clean-crypto-maintenance-preview.service; do
+  file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit.d/$name"
+  cmp "examples/systemd/$name" "$file" && rm -- "$file"
+done
+systemctl --user daemon-reload
+```
+
 ### Git 定时扫描和审查的内存上限
 
 `mach git init` 自动发现仓库时，用 [scandir](https://peps.python.org/pep-0471/) 逐项检查 `.git` 标记和子目录，不缓存或排序普通文件。按剩余目录预算用 [nsmallest](https://docs.python.org/3/library/heapq.html#heapq.nsmallest) 保留字典序在前的子目录，多取一项判断是否截断。仍按广度优先扫描，达到上限时不把部分结果当成完整清单。运行 `python -I tests/smart_git/test_inventory.py` 可验证嵌套仓库、去重、排除和截断。测试仓库请放到扫描根以外的私有临时目录；Git 忽略规则不等于自动发现的排除规则。
