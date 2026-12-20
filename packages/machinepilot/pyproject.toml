@@ -44,6 +44,15 @@ exclude = ["*.__pycache__", "*.tests", "*.tests.*"]
 "machinepilot" = ["static/index.html", "static/assets/*", "marketplace/index.json", "marketplace/examples/**/*"]
 "*" = ["*.html", "*.md", "*.json", "*.toml", "*.sh", "*.patch", "LICENSE", "NOTICE", "*.txt", "baton"]
 
+[tool.pyright]
+# 只索引源码，不重复分析 build/lib、临时工作树和前端依赖。
+include = ["src", "tests", "examples", "frontend/*.py", "*.py"]
+# 与 pytest 的 src 布局一致，避免根目录启动器 machinepilot.py 遮蔽包。
+executionEnvironments = [
+  { root = "src" },
+  { root = "tests", extraPaths = ["src"] },
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
