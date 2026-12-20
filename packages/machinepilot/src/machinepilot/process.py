@@ -15,7 +15,27 @@ class ProcessCancelled(ProcessError):
     pass
 
 
+class OutputLimitExceeded(ProcessError):
+    pass
+
+
+def run_stdout_bytes(argv, *, timeout, max_output_bytes):
+    """按原始字节限制 stdout，不捕获可能包含私有内容的 stderr。"""
+    code, stdout, _ = _capture(argv, input_text="", cwd=None, env=None, timeout=timeout,
+                               max_output_bytes=max_output_bytes, cancel_event=None, stderr=subprocess.DEVNULL)
+    if code:
+        raise ProcessError(f"{os.path.basename(argv[0])} 失败，退出码 {code}")
+    return bytes(stdout)
+
+
 def run_process(argv, *, input_text="", cwd=None, env=None, timeout=60, max_output_bytes=1024 * 1024, cancel_event=None):
+    code, stdout, stderr = _capture(argv, input_text=input_text, cwd=cwd, env=env, timeout=timeout,
+                                    max_output_bytes=max_output_bytes, cancel_event=cancel_event, stderr=subprocess.PIPE)
+    return {"returncode": code, "stdout": stdout.decode("utf-8", errors="replace"),
+            "stderr": stderr.decode("utf-8", errors="replace"), "truncated": False}
+
+
+def _capture(argv, *, input_text, cwd, env, timeout, max_output_bytes, cancel_event, stderr):
     if not isinstance(argv, list) or not argv or not all(isinstance(x, str) and "\0" not in x for x in argv):
         raise ProcessError("命令需要非空 argv 字符串数组")
     output = [bytearray(), bytearray()]
@@ -28,7 +48,7 @@ def run_process(argv, *, input_text="", cwd=None, env=None, timeout=60, max_outp
         source.write(input_text.encode("utf-8"))
         source.seek(0)
         try:
-            proc = subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            proc = subprocess.Popen(argv, stdin=source, stdout=subprocess.PIPE, stderr=stderr,
                                     cwd=cwd, env=process_env, start_new_session=True)
         except OSError as error:
             raise ProcessError(f"无法启动 {argv[0]}：{error}") from error
@@ -37,20 +57,25 @@ def run_process(argv, *, input_text="", cwd=None, env=None, timeout=60, max_outp
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        read_failed = threading.Event()
+
         def drain(pipe, index):
             try:
-                while chunk := pipe.read(65536):
+                while chunk := pipe.read1(65536):
                     with mutex:
-                        available = max(0, max_output_bytes - total[0])
-                        output[index].extend(chunk[:available])
-                        total[0] += len(chunk)
-                        if total[0] > max_output_bytes:
+                        if total[0] + len(chunk) > max_output_bytes:
                             excessive.set()
                             kill_group()
+                            return
+                        output[index].extend(chunk)
+                        total[0] += len(chunk)
+            except (OSError, MemoryError):
+                read_failed.set()
+                kill_group()
             finally:
                 pipe.close()
         threads = [threading.Thread(target=drain, args=(pipe, index), daemon=True)
-                   for index, pipe in enumerate((proc.stdout, proc.stderr))]
+                   for index, pipe in enumerate((proc.stdout, proc.stderr)) if pipe is not None]
         for thread in threads:
             thread.start()
         deadline = time.monotonic() + timeout
@@ -81,6 +106,7 @@ def run_process(argv, *, input_text="", cwd=None, env=None, timeout=60, max_outp
             # 父进程正常退出也不能留下无输出的后台子进程。
             kill_group()
         if excessive.is_set():
-            raise ProcessError(f"命令输出超过 {max_output_bytes} 字节；已终止进程组")
-        return {"returncode": proc.returncode, "stdout": output[0].decode("utf-8", errors="replace"),
-                "stderr": output[1].decode("utf-8", errors="replace"), "truncated": False}
+            raise OutputLimitExceeded(f"命令输出超过 {max_output_bytes} 字节；已终止进程组")
+        if read_failed.is_set():
+            raise ProcessError("命令输出读取失败；不能使用不完整的结果")
+        return proc.returncode, output[0], output[1]

@@ -80,6 +80,34 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(run.call_count, 1)
                 self.assertEqual(freeze.call_count, int(bool(payload.get("permission_denials"))))
 
+    def test_patch_limit_preserves_exact_bytes_and_refuses_partial_input(self):
+        source = self.root / 'source'
+        source.mkdir()
+        steward.git(source, 'init', '-q')
+        tracked = source / 'data'
+        tracked.write_bytes(b'old\n')
+        steward.git(source, 'add', '--', 'data')
+        steward.git(source, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'base')
+        policy = {'source': str(source)}
+        for content in (b'not utf8: \xff\n', b'\x00binary\xff'):
+            tracked.write_bytes(content)
+            expected = steward.git(source, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD').stdout
+            with patch.object(steward, 'MAX_PATCH_BYTES', len(expected)):
+                self.assertEqual(steward.input_version(policy)[1], expected)
+            with (patch.object(steward, 'MAX_PATCH_BYTES', len(expected) - 1),
+                  self.assertRaisesRegex(RuntimeError, '超过 8 MiB')):
+                steward.input_version(policy)
+            self.assertEqual(tracked.read_bytes(), content)
+
+    def test_patch_reader_aborts_before_producer_finishes(self):
+        command = [sys.executable, '-I', '-c', "import os,time; os.write(1,b'x'*1025); time.sleep(30)"]
+        with self.assertRaises(steward.process.OutputLimitExceeded):
+            steward.process.run_stdout_bytes(command, timeout=3, max_output_bytes=1024)
+        command[-1] = "import os; os.write(1,b'partial'); os.write(2,b'private'); raise SystemExit(3)"
+        with self.assertRaisesRegex(RuntimeError, '退出码 3') as error:
+            steward.process.run_stdout_bytes(command, timeout=3, max_output_bytes=1024)
+        self.assertNotIn('private', str(error.exception))
+
     def test_snapshot_preserves_dirty_source_and_excludes_untracked_secret(self):
         source = self.root / "source"
         source.mkdir()

@@ -51,6 +51,12 @@ done
 systemctl --user daemon-reload
 ```
 
+### Git 定时审查的内存上限
+
+`mach git run` 的本地 `review` 路径会在读取跟踪文件的 `git diff --binary HEAD` 时执行原有的 8 MiB 上限，无需配置。超过上限会停止本次差异采集并报错，不修改原仓库，不用截断的补丁生成审查快照。可拆小跟踪文件改动后再审查。这个上限只针对补丁字节，不是 Git 子进程、模型或整台机器的内存上限。
+
+[Python subprocess](https://docs.python.org/3/library/subprocess.html) 的整批捕获会把输出缓存在内存中，因此复用项目的管道读取器；不下调 [Git 大文件阈值](https://git-scm.com/docs/git-config.html)，避免改变文本差异的含义。用 Git 插件的 Python 3.15 运行 `python -I tests/smart_git/test_runtime.py RuntimeTests.test_patch_limit_preserves_exact_bytes_and_refuses_partial_input RuntimeTests.test_patch_reader_aborts_before_producer_finishes`，可在本地验证边界和提前停止行为，无需启动实际审查。
+
 ## NTFS 数据盘异常时
 
 遇到 dirty、MFT/MFTMirr 不一致、断连或读错误时，停止备份写入、挂载、分区和 swap 操作。先保证供电及连接稳定；有物理损坏迹象且数据不可替代时停止通电尝试并寻求专业恢复。分区表导出不是数据备份。只读 `ntfsfix -n` 即便输出 `Correcting ... OK`，也没有实际修改。

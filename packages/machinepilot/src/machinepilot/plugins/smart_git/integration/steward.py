@@ -38,6 +38,8 @@ def module(name, filename):
 
 loader = module("local_baton_loader", ROOT / "integration/run_baton.py")
 inventory = module("local_git_inventory", ROOT / "integration/inventory.py")
+process = module("local_git_process", ROOT.parents[1] / "process.py")
+MAX_PATCH_BYTES = 8 * 1024**2
 
 
 def command(args, *, cwd=None, data=None, timeout=60, check=True):
@@ -300,11 +302,15 @@ def instruction_context(policy):
 def input_version(policy):
     source = Path(policy["source"])
     head = git(source, "rev-parse", "HEAD").stdout.decode().strip()
-    patch = git(source, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", timeout=30).stdout
-    if len(patch) > 8 * 1024**2:
-        raise RuntimeError("跟踪文件未提交差异超过 8 MiB，保留原仓库并跳过，不静默漏审")
+    # 在管道读取时限制补丁大小，不能先收完整份 diff 再判断是否超限。
+    argv = ["git", "-C", str(source), "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"]
+    try:
+        patch = process.run_stdout_bytes(argv, timeout=30, max_output_bytes=MAX_PATCH_BYTES)
+    except process.OutputLimitExceeded as error:
+        raise RuntimeError("跟踪文件未提交差异超过 8 MiB，保留原仓库并跳过，不静默漏审") from error
     # 仅用于增量审查缓存；不是验收签名或完整性清单。
-    digest = hashlib.blake2b(head.encode() + patch, digest_size=16)
+    digest = hashlib.blake2b(head.encode(), digest_size=16)
+    digest.update(patch)
     digest.update(instruction_context(policy).encode())
     return head, patch, digest.hexdigest()
 
