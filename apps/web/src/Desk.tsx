@@ -25,10 +25,14 @@ export function RunLink({taskId,runId,pick}:{taskId:string;runId?:string|null;pi
   </button>;
 }
 
+export function scrollToTask(logOpen:boolean) {
+  document.querySelector(logOpen?'.log-anchor':'.task-walk')?.scrollIntoView({block:'start'});
+}
+
 export function TaskContext({task,page,go,targets,clear,logOpen}:{task:Task;page:Page;go:Go;targets:()=>void;clear:()=>void;logOpen:boolean}) {
   return <div className="task-context" role="group" aria-label="当前任务上下文">
     <button className="focus-task" title={task.goal} onClick={()=>{
-      if(page==='tasks')document.querySelector(logOpen?'.log-anchor':'.run-panel')?.scrollIntoView({block:'start'});
+      if(page==='tasks')scrollToTask(logOpen);
       else go('tasks');
     }}><ListTodo/><strong>{logOpen?'日志：':''}{task.goal}</strong>
       <span className={`badge ${statusTone(task.status)}`}><i/>{statusLabel(task.status)}</span></button>

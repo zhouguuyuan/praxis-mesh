@@ -31,7 +31,7 @@ function useCommand<T extends object, R>(name:string, scope:string,
   };
 }
 
-export function useTaskCommands(taskId:string, onCreated:(task:Task)=>void) {
+export function useTaskCommands(taskId:string, onCreated:(task:Task)=>void, onCompleted:(id:string)=>void) {
   const cache = useQueryClient();
   function refreshWorkspace(workspaceId:string) {
     return cache.invalidateQueries({queryKey:['tasks',workspaceId]});
@@ -48,7 +48,10 @@ export function useTaskCommands(taskId:string, onCreated:(task:Task)=>void) {
   const launch = useCommand<Launch,Run>('task-launch',taskId,
     ({taskId,workspaceId:_,...options})=>[`/tasks/${taskId}/runs`,options],refreshRun);
   const complete = useCommand<Target & {evidence:Record<string,string>},Task>('task-complete',taskId,
-    target=>[`/tasks/${target.taskId}/complete`,{evidence:target.evidence}],(_,target)=>refreshWorkspace(target.workspaceId));
+    target=>[`/tasks/${target.taskId}/complete`,{evidence:target.evidence}],(_,target)=>{
+      onCompleted(target.taskId);
+      return refreshWorkspace(target.workspaceId);
+    });
   const cancel = useCommand<RunTarget,unknown>('run-cancel',taskId,target=>[`/runs/${target.runId}/cancel`],refreshRun);
   const recover = useCommand<RunTarget,Run>('run-recover',taskId,
     target=>[`/tasks/${target.taskId}/runs/${target.runId}/recover`,{owner_stopped:true}],refreshRun);

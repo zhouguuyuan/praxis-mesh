@@ -169,6 +169,27 @@ test('取消错误只保留在原任务，切回后仍可查看实际失败',asy
   } finally {pending.release();}
 });
 
+test('逐项查看时同名验收条件按任务暂存，切换空间后丢弃草稿',async({page})=>{
+  const state=await fixture(page,'awaiting_acceptance');
+  state.tasks[1].workspace_id='ws-a';
+  await page.getByRole('button',{name:'刷新数据',exact:true}).click();
+  const walk=page.getByRole('group',{name:'浏览匹配任务'});
+  await expect(walk).toContainText('2 / 2');
+  const field=page.getByRole('textbox',{name:'相关回归通过',exact:true});
+  await field.fill('仅用于 A');
+  await walk.getByText('上一个').click();
+  await expect(field).toHaveValue('');
+  await field.fill('仅用于 B');
+  await walk.getByText('下一个').click();
+  await expect(field).toHaveValue('仅用于 A');
+  await page.goBack();
+  await expect(field).toHaveValue('仅用于 B');
+  await page.getByLabel('选择工作空间').selectOption('ws-b');
+  await expect(walk).toHaveCount(0);
+  await page.goBack();
+  await expect(field).toHaveValue('');
+});
+
 test('原任务验收返回不会清空当前任务的新证据',async({page})=>{
   const state=await fixture(page,'awaiting_acceptance');
   // 使用同一工作空间，让验收后的真实列表刷新成为可观察的完成信号。
