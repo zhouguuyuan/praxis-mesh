@@ -45,9 +45,13 @@ cpa_runtime = _load_under_test()
 
 
 @pytest.fixture(autouse=True)
-def isolated_adopt_probe(monkeypatch):
+def isolated_adopt_probe(monkeypatch, tmp_path):
     # 合成 runtime 不探测本机真实 CPA；运行中负控单独注入读数。
     monkeypatch.setattr(cpa_runtime, "_runtime_is_listening", lambda _port: False)
+    plugin = tmp_path / "cpa-free-cleaner.so"
+    plugin.write_bytes(b"fake plugin")
+    monkeypatch.setattr(cpa_runtime, "FREE_CLEANER_SOURCE", plugin)
+    monkeypatch.setattr(cpa_runtime, "FREE_CLEANER_STATE", tmp_path / "cleaner-state.json")
 
 
 class FakeSecretctl:
@@ -289,6 +293,9 @@ def test_materialize_private_runtime_and_public_manifest(tmp_path):
         auth_path = runtime / "auth" / filename
         assert mode(auth_path) == 0o600
         assert json.loads(auth_path.read_text(encoding="utf-8")) == item
+    assert mode(runtime / "plugins") == 0o700
+    assert mode(runtime / "plugins" / "cpa-free-cleaner.so") == 0o700
+    assert (runtime / "plugins" / "cpa-free-cleaner.so").read_bytes() == b"fake plugin"
 
     config = (runtime / "config.yaml").read_text(encoding="utf-8")
     assert 'host: "127.0.0.1"' in config
@@ -300,7 +307,11 @@ def test_materialize_private_runtime_and_public_manifest(tmp_path):
     assert "allow-remote: false" in config
     assert "disable-control-panel: false" in config
     assert "disable-auto-update-panel: true" in config
-    assert "plugins:\n  enabled: false" in config
+    assert "plugins:\n  enabled: true" in config
+    assert str(runtime / "plugins") in config
+    assert "interval_hours: 1" in config
+    assert "grace_hours: 0" in config
+    assert "clean_invalid: true" in config
     assert "pprof:\n    enable: false" in config
     assert "logging-to-file: false" in config
     assert "request-log: false" in config
@@ -747,10 +758,27 @@ def test_checkpoint_refreshes_stale_manifest_hash_without_rotation(tmp_path):
     assert mode(manifest_path) == 0o600
 
 
+def test_checkpoint_adopts_cleaner_deletions_into_vault(tmp_path):
+    vault, runtime, _manifest = prepared_runtime(tmp_path)
+    payload = vault.decrypt()
+    filename = next(iter(payload["auth_files"]))
+    (runtime / "auth" / filename).unlink()
+    cpa_runtime.FREE_CLEANER_STATE.write_text(json.dumps({
+        "deleted": [filename],
+    }), encoding="utf-8")
+
+    cpa_runtime.checkpoint(vault=vault, runtime_root=runtime)
+    updated = vault.decrypt()
+    assert filename not in updated["auth_files"]
+    assert updated["google_accounts"] == {}
+
+
 def test_runtime_config_has_no_gemini_payload_override():
     config = cpa_runtime.build_runtime_config(
         port=18317, auth_dir=Path("/tmp/auth"), kv_path=Path("/tmp/kv.db"),
         client_key="sk-test", management_secret="secret",
+        plugin_dir=Path("/tmp/plugins"),
+        cleaner_state_file=Path("/tmp/cleaner-state.json"),
     )
     parsed = cpa_runtime._parse_yaml_mapping(config, cpa_runtime.CheckpointError)
     assert "payload" not in parsed["requests"]

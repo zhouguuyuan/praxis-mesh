@@ -75,6 +75,16 @@ CODEX_MODES = ("access_only", "full")
 # 缺失时不阻断 CPA 启动：面板降级为运行时按需拉取（需网络）。
 PANEL_ASSET = STAGING_DIR / "panel" / "management.html"
 PANEL_FILENAME = "management.html"
+FREE_CLEANER_SOURCE = Path(os.environ.get(
+    "CPA_FREE_CLEANER_PLUGIN",
+    str(Path.home() / "PycharmProjects/toolbox/cliproxy-plugin-work/free-cleaner-src/cpa-free-cleaner.so"),
+)).expanduser().resolve()
+FREE_CLEANER_STATE = Path(os.environ.get(
+    "CPA_FREE_CLEANER_STATE",
+    str(Path.home() / ".local/state/cpa-free-cleaner/state.json"),
+)).expanduser().resolve()
+FREE_CLEANER_INTERVAL_HOURS = 1
+FREE_CLEANER_GRACE_HOURS = 0
 
 SCHEMA_VERSION = 1
 _GOOGLE_TYPE = "antigravity"
@@ -385,8 +395,8 @@ def _validate_vault(payload: dict, error_type) -> None:
         if not isinstance(value, str) or not value:
             raise error_type("vault key missing")
     auth_files = payload.get("auth_files")
-    if not isinstance(auth_files, dict) or not auth_files:
-        raise error_type("vault has no auth files")
+    if not isinstance(auth_files, dict):
+        raise error_type("vault auth files invalid")
     for name, item in auth_files.items():
         if not isinstance(name, str) or not name or "/" in name or name in {".", ".."}:
             raise error_type("vault auth filename invalid")
@@ -599,10 +609,12 @@ def prepare(*, vault_root=None, google_source=_UNSET, codex_source_dir=None,
 # materialize
 # ---------------------------------------------------------------------------
 def build_runtime_config(*, port: int, auth_dir: Path, kv_path: Path,
-                         client_key: str, management_secret: str) -> str:
+                         client_key: str, management_secret: str,
+                         plugin_dir: Path, cleaner_state_file: Path) -> str:
     """生成真实 v8 runtime 配置；不复用 mock-only builder，不触碰真 token。"""
     _validate_port(port)
-    if not Path(auth_dir).is_absolute() or not Path(kv_path).is_absolute():
+    if any(not Path(path).is_absolute()
+           for path in (auth_dir, kv_path, plugin_dir, cleaner_state_file)):
         raise MaterializeError("private paths must be absolute")
     if not client_key:
         raise MaterializeError("client key missing")
@@ -657,7 +669,23 @@ observability:
   pprof:
     enable: false
 plugins:
-  enabled: false
+  enabled: true
+  dir: {json.dumps(str(plugin_dir))}
+  configs:
+    cpa-free-cleaner:
+      enabled: true
+      interval_hours: {FREE_CLEANER_INTERVAL_HOURS}
+      grace_hours: {FREE_CLEANER_GRACE_HOURS}
+      providers: [codex, xai]
+      dry_run: false
+      disable_before_delete: true
+      clean_invalid: true
+      state_file: {json.dumps(str(cleaner_state_file))}
+      auth_dir: {json.dumps(str(auth_dir))}
+      management_url: {json.dumps(f"http://{LOOPBACK_HOST}:{port}")}
+      management_key_file: {json.dumps(str(Path(auth_dir).parent / "management.key"))}
+      startup_delay_seconds: 30
+      max_deletions_per_run: 20
 """
 
 
@@ -835,6 +863,17 @@ def materialize(*, vault_root=None, runtime_root=None, output,
         raise MaterializeError("runtime root must be absolute")
     _ensure_private_dir(runtime)
     auth_dir = _ensure_private_dir(runtime / "auth")
+    if not FREE_CLEANER_SOURCE.is_file():
+        raise MaterializeError(
+            "free cleaner plugin missing",
+            next_step="确认 CPA_FREE_CLEANER_PLUGIN 指向已构建的 cpa-free-cleaner.so",
+        )
+    try:
+        cleaner_binary = FREE_CLEANER_SOURCE.read_bytes()
+    except OSError:
+        raise MaterializeError("free cleaner plugin unreadable") from None
+    plugin_dir = _ensure_private_dir(runtime / "plugins")
+    _atomic_write(plugin_dir / "cpa-free-cleaner.so", cleaner_binary, 0o700)
 
     auth_files = payload["auth_files"]
     for item in auth_files.values():
@@ -879,6 +918,8 @@ def materialize(*, vault_root=None, runtime_root=None, output,
         port=port, auth_dir=auth_dir, kv_path=kv_path,
         client_key=payload["client_key"],
         management_secret=management_secret,
+        plugin_dir=plugin_dir,
+        cleaner_state_file=FREE_CLEANER_STATE,
     ).encode("utf-8")
     config_path = runtime / "config.yaml"
     _atomic_write(config_path, config_bytes, 0o600)
@@ -1028,13 +1069,57 @@ def _bind_manifest(manifest: dict, *, runtime: Path, config_path: Path,
                          next_step="--manifest 的 config_path 必须指向该 runtime/config.yaml；未改动")
 
 
+def _cleaner_deleted_names(path: Path, error_type) -> set[str]:
+    """Return only cleaner-confirmed deletions safe to remove from the vault."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        raise error_type(
+            "free cleaner state unreadable",
+            next_step="恢复清理器状态文件权限后重试 checkpoint；未改动",
+        ) from None
+    if len(raw) > 4 << 20:
+        raise error_type("free cleaner state is too large")
+    try:
+        document = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise error_type(
+            "free cleaner state invalid",
+            next_step="恢复清理器状态文件或删除损坏状态后重试；未改动",
+        ) from None
+    deleted: set[str] = set()
+    persisted = document.get("deleted") if isinstance(document, dict) else None
+    if isinstance(persisted, list):
+        for name in persisted:
+            if (isinstance(name, str) and name and Path(name).name == name
+                    and name.endswith(".json")):
+                deleted.add(name)
+    last_run = document.get("last_run") if isinstance(document, dict) else None
+    actions = last_run.get("actions") if isinstance(last_run, dict) else None
+    if isinstance(actions, list):
+        for action in actions:
+            if not isinstance(action, dict) or action.get("action") != "deleted":
+                continue
+            detail = action.get("detail")
+            name = action.get("name")
+            if (isinstance(detail, str) and detail.startswith(("free cleanup ", "invalid cleanup "))
+                    and isinstance(name, str) and name and Path(name).name == name
+                    and name.endswith(".json")):
+                deleted.add(name)
+    return deleted
+
+
 def _build_expected_config(*, port: int, auth_dir: Path, kv_path: Path,
                            client_key: str, secret: str,
+                           plugin_dir: Path, cleaner_state_file: Path,
                            error_type) -> str:
     try:
         return build_runtime_config(
             port=port, auth_dir=auth_dir, kv_path=kv_path,
             client_key=client_key, management_secret=secret,
+            plugin_dir=plugin_dir, cleaner_state_file=cleaner_state_file,
         )
     except MaterializeError:
         raise error_type("runtime config parameters invalid",
@@ -1096,6 +1181,7 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
                               next_step="先运行 materialize 并让官方 CPA 启动刷新 token")
 
     owned = set(payload["auth_files"])
+    cleaner_deleted = _cleaner_deleted_names(FREE_CLEANER_STATE, CheckpointError)
     now_ts = _now_ts(now)
     adopted, adopted_google = ({}, {})
     if adopt_new:
@@ -1116,6 +1202,8 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
     for name in sorted(owned):
         path = auth_dir / name
         if not path.is_file():
+            if name in cleaner_deleted:
+                continue
             raise CheckpointError("owned auth file missing",
                                   next_step="不要删除 runtime 中 vault 拥有的 auth 文件")
         raw = _read_auth_json(path, CheckpointError)
@@ -1211,6 +1299,8 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
         expected_now = _build_expected_config(
             port=port, auth_dir=auth_config_dir, kv_path=kv_path,
             client_key=payload["client_key"], secret=effective_secret,
+            plugin_dir=runtime / "plugins",
+            cleaner_state_file=FREE_CLEANER_STATE,
             error_type=CheckpointError,
         ).encode("utf-8")
         if config_bytes != expected_now:
@@ -1245,9 +1335,13 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
 
     new_payload = dict(payload)
     new_payload["auth_files"] = updated
+    new_payload["google_accounts"] = {
+        prefix: name for prefix, name in (payload.get("google_accounts") or {}).items()
+        if name not in cleaner_deleted
+    }
     if adopted_google:
         new_payload["google_accounts"] = {
-            **(payload.get("google_accounts") or {}), **adopted_google,
+            **new_payload["google_accounts"], **adopted_google,
         }
     new_payload["management_secret_hash"] = management_hash
     new_payload["updated_at"] = _iso(now_ts)
