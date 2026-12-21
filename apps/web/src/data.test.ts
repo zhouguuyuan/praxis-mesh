@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collection, mergeEvents, reportedCost, statusLabel, statusTone } from './data.ts';
+import { collection, formatTime, mergeEvents, reportedCost, statusLabel, statusTone } from './data.ts';
 import type { ActivityEvent } from './data.ts';
 
 function event(seq:number,taskId:string|null,runId='run-a',payload:Record<string,unknown>={}): ActivityEvent {
@@ -31,4 +31,10 @@ test('每个Run仅使用最新累计费用，不重复累计流事件',()=>{
 test('畸形响应明确失败，不伪装为空列表',()=>{
   assert.throws(()=>collection({unexpected:[]},'tasks'),/缺少 tasks/);
   assert.deepEqual(collection({tasks:[{id:'one'}]},'tasks'),[{id:'one'}]);
+});
+
+test('共享时间格式保留本地日期和时分秒，缺失或越界不显示为真实时间',()=>{
+  const local = new Date(2026, 0, 2, 9, 3, 4);
+  assert.equal(formatTime(local.getTime()/1000),local.toLocaleString('zh-CN',{hour12:false}));
+  for(const missing of [undefined, 0, NaN, Infinity, 1e100]) assert.equal(formatTime(missing),'时间未知');
 });

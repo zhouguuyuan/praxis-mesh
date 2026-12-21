@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Blocks, Bot, CheckCheck, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
+import { ArrowRight, Blocks, Bot, CheckCheck, ChevronDown, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
 import type { Task, Workspace } from './data';
 import { formatTime, runtimeLabel, statusLabel, statusTone } from './data';
 import { request } from './api';
@@ -27,12 +27,19 @@ export function Mark() {
   </svg>;
 }
 
-export function Finder({workspaces,tasks,go,select,pick,dark,toggle}:{
-  workspaces:Workspace[];tasks:Task[];go:Go;select:(id:string)=>void;pick:PickTask;dark:boolean;toggle:()=>void;
-}) {
+type FinderProps = {workspaces:Workspace[]; select:(id:string)=>void} & (
+  | {directoryOnly:true; current?:Workspace}
+  | {directoryOnly?:false; tasks:Task[]; go:Go; pick:PickTask; dark:boolean; toggle:()=>void}
+);
+
+export function Finder(props:FinderProps) {
+  const {workspaces,select,directoryOnly}=props;
+  const input=useRef<HTMLInputElement>(null);
+  const [limit,setLimit]=useState(30);
   const [open,setOpen]=useState(false);
   const [term,setTerm]=useState('');
   useEffect(()=>{
+    if(directoryOnly)return;
     function key(e:KeyboardEvent){
       if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('[role="dialog"]')){
         e.preventDefault();setOpen(true);
@@ -40,30 +47,49 @@ export function Finder({workspaces,tasks,go,select,pick,dark,toggle}:{
     }
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
-  },[]);
-  const match=(text:string)=>text.toLowerCase().includes(term.trim().toLowerCase());
-  const actions=open?[
-    ...pages.filter(([key,label])=>match(`${label} ${key} ${key==='gateway'?'模型池 网关 服务连接 执行目标 orchestra':key==='resources'?'machinepilot':''}`))
-      .map(([key,label,Icon])=>({label,Icon,act:()=>go(key)})),
-    ...[dark?'切换浅色主题':'切换深色主题'].filter(match).map(label=>({label,Icon:dark?Sun:Moon,act:toggle})),
-    ...tasks.filter(t=>match(`${t.goal} ${t.id}`)).slice(-8).reverse().map(t=>({label:t.goal,Icon:ListTodo,act:()=>pick(t.id)})),
-    ...workspaces.filter(w=>match(w.root)).slice(0,30).map(w=>({label:w.root,Icon:Folder,act:()=>select(w.id)})),
-  ]:[];
-  const run=(action:()=>void)=>{setOpen(false);setTerm('');action();};
-  return <Dialog.Root open={open} onOpenChange={value=>{setOpen(value);setTerm('');}}>
-    <Dialog.Trigger className="finder-trigger" aria-label="快速切换"><Search/><span>搜索与切换</span><kbd>Ctrl K</kbd></Dialog.Trigger>
-    <Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><Dialog.Content className="dialog-content finder" onKeyDown={event=>{
-      if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+  },[directoryOnly]);
+  const needle=term.trim().toLowerCase();
+  const match=(text:string)=>text.toLowerCase().includes(needle);
+  const directories=!open?[]:needle?workspaces.filter(w=>match(w.root)):workspaces;
+  const actions:{label:string; Icon:typeof Folder; current?:boolean; act:()=>void}[]=[];
+  if(open&&!directoryOnly){
+    const {go,dark,toggle,tasks,pick}=props;
+    for(const [key,label,Icon] of pages){
+      const aliases=key==='gateway'?'模型池 网关 服务连接 执行目标 orchestra':key==='resources'?'machinepilot':'';
+      if(match(`${label} ${key} ${aliases}`))actions.push({label,Icon,act:()=>go(key)});
+    }
+    const label=dark?'切换浅色主题':'切换深色主题';
+    if(match(label))actions.push({label,Icon:dark?Sun:Moon,act:toggle});
+    const end=actions.length+8;
+    for(let i=tasks.length-1;i>=0&&actions.length<end;i--){
+      const t=tasks[i];
+      if(!needle||match(`${t.goal} ${t.id}`))actions.push({label:t.goal,Icon:ListTodo,act:()=>pick(t.id)});
+    }
+  }
+  for(const w of directories.slice(0,limit))actions.push({label:w.root,Icon:Folder,current:directoryOnly&&props.current?.id===w.id,act:()=>select(w.id)});
+  const change=(value:boolean)=>{setOpen(value);setTerm('');setLimit(30);};
+  const run=(action:()=>void)=>{change(false);action();};
+  const title=directoryOnly?'选择工作空间':'快速切换';
+  return <Dialog.Root open={open} onOpenChange={change}>
+    {directoryOnly?<Dialog.Trigger className="space-picker" aria-label={title} title={props.current?.root}>
+      <Folder/><span>{props.current?.root.split('/').pop()||title}</span><ChevronDown/>
+    </Dialog.Trigger>:<Dialog.Trigger className="finder-trigger" aria-label={title}><Search/><span>搜索与切换</span><kbd>Ctrl K</kbd></Dialog.Trigger>}
+    <Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><Dialog.Content className="dialog-content finder" onOpenAutoFocus={event=>{
+      event.preventDefault();
+      input.current?.focus();
+    }} onKeyDown={event=>{
+      if(event.nativeEvent.isComposing||!['ArrowUp','ArrowDown'].includes(event.key))return;
       const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input,.finder-list button'));
       const index=items.indexOf(document.activeElement as HTMLElement);
       event.preventDefault();items[(index+(event.key==='ArrowUp'?-1:1)+items.length)%items.length].focus();
     }}>
-      <Dialog.Title>快速切换</Dialog.Title><Dialog.Close className="icon-button dialog-close" aria-label="关闭"><X/></Dialog.Close>
-      <Dialog.Description>搜索页面、当前空间的任务或目录路径。用方向键选择，回车打开。</Dialog.Description>
-      <input type="search" aria-label="查找页面、任务或工作空间" value={term} onChange={e=>setTerm(e.target.value)} onKeyDown={e=>{
+      <Dialog.Title>{title}</Dialog.Title><Dialog.Close className="icon-button dialog-close" aria-label="关闭"><X/></Dialog.Close>
+      <Dialog.Description>{directoryOnly?`按完整路径搜索 ${workspaces.length} 个目录。`:'搜索页面、当前空间的任务或目录路径。'}用方向键选择，回车打开。</Dialog.Description>
+      <input ref={input} type="search" aria-label={directoryOnly?'查找工作空间':'查找页面、任务或工作空间'} value={term} onChange={e=>{setTerm(e.target.value);setLimit(30);}} onKeyDown={e=>{
         if(e.key==='Enter'&&!e.nativeEvent.isComposing&&actions.length)run(actions[0].act);
       }}/>
-      <div className="finder-list">{actions.map(({Icon,label,act},i)=><button key={i} onClick={()=>run(act)}><Icon/>{label}</button>)}
+      <div className="finder-list" key={term}>{actions.map(({Icon,label,current,act},i)=><button key={i} aria-current={current||undefined} onClick={()=>run(act)}><Icon/>{label}</button>)}
+        {directories.length>limit&&<button className="quiet-button" onClick={()=>setLimit(limit+30)}>更多目录（还有 {directories.length-limit} 个）</button>}
         {!actions.length&&<p>没有匹配结果，请换个关键词。</p>}</div>
     </Dialog.Content></Dialog.Portal>
   </Dialog.Root>;

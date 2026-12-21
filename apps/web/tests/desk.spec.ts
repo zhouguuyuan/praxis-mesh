@@ -65,6 +65,13 @@ test('手机可切换主题、查看未知压力并跨目录搜索',async({page}
   await desk(page);
   await page.getByLabel('切换浅色主题').click();
   await page.screenshot({path:info.outputPath('phone.png'),fullPage:true});
+  await expect(page.locator('.banner-tools button').last()).toHaveCSS('color','rgb(255, 255, 255)');
+  await page.setViewportSize({width:320,height:640});
+  for(const button of await page.locator('.banner-tools button').all()){
+    await expect(button).toBeInViewport({ratio:1});
+    expect(await button.evaluate(e=>e.clientHeight>=44&&e.scrollWidth<=e.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize({width:390,height:844});
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
   await page.getByRole('button',{name:'展开导航'}).click();
   await page.locator('nav [data-page=resources]').click();

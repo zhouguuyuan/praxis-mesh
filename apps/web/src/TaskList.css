@@ -22,7 +22,15 @@
 .task-filter-empty { padding: 30px 10px; text-align: center; color: var(--muted); }
 .task-filter-empty p { margin-bottom: 12px; font-size: 12px; }
 
-@media (max-width: 420px) {
-  .task-filter { flex-basis: 100%; }
+.task-range, .task-pager { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.task-range { justify-content:space-between; }
+.task-pager { justify-content:center; padding-block:8px; font-variant-numeric:tabular-nums; }
+.task-pager .secondary-button { min-height:44px; padding-inline:12px; }
+.task-list-summary { scroll-margin-top:12px; }
+
+@media (max-width: 520px) {
+  .task-filter { flex-basis: 40%; }
+  .task-range .task-pager { width:100%; }
+  .task-filter select, .task-filter input { font-size:16px; min-height:44px; }
   .task-filter-search { flex-basis: 100%; }
 }

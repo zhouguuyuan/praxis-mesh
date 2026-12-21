@@ -125,9 +125,13 @@ export function reportedCost(events: ActivityEvent[]): number | null {
   }
   return totals.size ? [...totals.values()].reduce((sum, value) => sum + value, 0) : null;
 }
+const localTime = new Intl.DateTimeFormat('zh-CN', {
+  year:'numeric', month:'numeric', day:'numeric', hour:'numeric', minute:'numeric', second:'numeric', hour12:false,
+});
 export function formatTime(timestamp?: number): string {
   if (!timestamp || !Number.isFinite(timestamp)) return '时间未知';
-  return new Date(timestamp * 1000).toLocaleString('zh-CN', { hour12: false });
+  const date = new Date(timestamp * 1000);
+  return Number.isNaN(date.getTime()) ? '时间未知' : localTime.format(date);
 }
 export function eventText(event: ActivityEvent): string {
   const payload = event.payload ?? {};

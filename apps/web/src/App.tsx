@@ -278,7 +278,9 @@ export default function App() {
               </fieldset>
             </form>
           </PanelDialog>;
-  const picker=<select aria-label="选择工作空间" value={id??''} onChange={e=>selectWorkspace(e.target.value)}>
+  const picker=workspaces.data && workspaces.data.length>60
+    ? <Finder directoryOnly current={active} workspaces={workspaces.data} select={selectWorkspace}/>
+    : <select aria-label="选择工作空间" value={id??''} onChange={e=>selectWorkspace(e.target.value)}>
     <option value="" disabled>选择工作空间</option>{workspaces.data?.map(ws=><option value={ws.id} key={ws.id}>{ws.root.split('/').pop()} / {statusLabel(ws.kind)}</option>)}
   </select>;
   return <div className="app-shell">

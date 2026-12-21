@@ -6,7 +6,22 @@
 
 [快速开始](#快速开始) · [工作台部署](#agent-一条命令部署) · [组织模型](docs/ORGANIZATION.md) · [参与贡献](CONTRIBUTING.md) · [共建方向](docs/community.md) · [English](README.md)
 
-面向人类主导型 Agent 组织的开放工作框架。Agent 是具体执行实体，Role 是持续职责，任务与知识不随某次会话结束而消失。平台本地优先、插件化、与模型无关；一次安装连接多个项目，源码留在原处，默认不上传项目、会话或记忆。
+PraxisMesh 是本机优先的人机协作开发工作台。把现有代码仓接入工作空间，写清任务和验收条件，选择执行环境，再根据运行记录和实际结果决定是否通过。一次安装可连接多个项目，源码留在原处。
+
+## 用一次发布检查认识工作台
+
+1. **定位改动。** 切换到待发布的工作空间，对照项目地图、代码变更和共享记忆，找到受影响的模块。
+2. **留下可接手的任务。** 写明“检查发布清单”，把“附测试结果、列出未通过项”作为验收条件。用[角色与检查点](docs/ORGANIZATION.md)交接职责，换会话后也能接着做。
+3. **选择执行方式。** 明确选择 Runtime。连接[模型服务](docs/GATEWAY_WORKBENCH.md)后可查看运行中的模型池和已报告的额度。保存候选顺序不会发布配置，创建任务也不会自动调用模型。
+4. **核对结果。** 根据运行日志、事件和实际报告的费用检查结果。进程退出不等于完成验收，未上报的费用不当作零。
+
+CLI、Python SDK、[本机 API](docs/API.md) 和 MCP 共用平台服务。受管作业共享 CPU 和内存预算，查看可用量不等于预留资源。
+
+![工作台概览：当前任务、最近运行、本机可用算力和模型池](docs/images/workbench-overview.png)
+
+*截图均为合成示例数据。[查看手机浅色布局](docs/images/workbench-mobile.png)。*
+
+已有实例直接运行 `praxismesh open`。按 **Ctrl / ⌘ + K** 搜索页面、任务和目录；用工作空间选择器可以留在当前页切换项目。任务列表每页 30 项，搜索覆盖目标、ID 和验收条件，状态统计覆盖整个工作空间。
 
 GitHub 源码仓库为 [**`zhouguuyuan/praxis-mesh`**](https://github.com/zhouguuyuan/praxis-mesh)，自有源码采用 [MIT License](LICENSE)。第三方组件保留各自许可，见 [第三方声明](THIRD_PARTY_NOTICES.md)。公开前检查与实际发布边界见 [公开仓准备](docs/PUBLISHING.md)。
 
@@ -34,9 +49,9 @@ PraxisMesh/
 完整源码部署需要 Linux、Python 3.11+（含 venv）、Node.js 22.12+ 和 npm。先检出源码：
 
 ```bash
-git clone https://github.com/zhouguuyuan/praxis-mesh.git
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
 cd praxis-mesh
-# 平台和工作台；本机桌面自动登录，不改客户端配置
+# 平台和工作台；本机桌面自动登录；如不安装客户端技能，加 --no-client-skills
 python3 scripts/bootstrap.py --open-browser
 # 或者：同时登记指定项目、写入说明并建图；已安装 Claude Code 时可选加 --with-client-hooks
 python3 scripts/bootstrap.py --open-browser --project /path/to/project
@@ -179,7 +194,7 @@ PRAXISMESH_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --h
 
 工作台从同一个后端读取真实数据；没有数据时显示 Unknown，不生成示例成本或成功率。API 只监听 loopback，校验 Bearer 或短会话、Host 和 Origin；不会为了接入网页开放公网或修改原生客户端认证。原生 PTY 需显式选择，批处理 Run 不会被伪装为交互式 Shell；终端内容也不是结构化成功收据。
 
-### 简洁网关视图
+### 模型调度与服务连接
 
 使用 `praxismesh open` 进入工作台。「本机算力」展示共享预算与资源余量。「模型调度」集中展示运行池、额度来源、当前／最近调用和已报告用量，可编辑候选顺序、选取任务执行目标、检查服务连接。候选保存不会发布，选择目标不会发起调用。网关地址由启动参数 `--gateway-url` 指定，不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[模型调度](docs/GATEWAY_WORKBENCH.md)。
 

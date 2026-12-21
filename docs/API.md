@@ -39,6 +39,8 @@ app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 
 「本机算力」按共享池的整单元展示可新增量，区别于系统当前可用量；读数不是预留。采样失败时点刷新，不应把未知当作空闲。工作台复用 [Lucide](https://lucide.dev/)（ISC，含 MIT 来源图标）、[Radix Dialog](https://www.radix-ui.com/primitives/docs/components/dialog) 和 [TanStack Query](https://tanstack.com/query/)（MIT），沿用打包许可与查询缓存，不增加外部图表服务、字体或 CDN。
 
+任务页每页渲染 30 项，筛选、排序和统计仍消费完整工作空间数据，不是服务端分页。超过 60 个目录时，选择器复用 Radix 搜索框，按完整路径检索，每次展开 30 项。对比了 [React 延迟渲染](https://react.dev/reference/react/useDeferredValue) 与 [TanStack Virtual](https://tanstack.com/virtual/latest/docs/framework/react/react-virtual)（均为 MIT 项目）：仅延迟更新不会减少节点；普通分页能保留可变行高和原生按钮键盘操作，无需另加虚拟滚动依赖。大列表回归见 `apps/web/tests/task-list.spec.ts`。
+
 ## 接口
 
 | 方法与路径 | 输入／结果 |
