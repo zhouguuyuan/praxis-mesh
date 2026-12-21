@@ -29,6 +29,7 @@ from .cpa_accounts import (
     resolve_accounts,
     save_cache,
 )
+from .cpa_fingerprint import ASTRA, GROUP, LUNA, CpaFingerprintWorker
 from .config import GatewayConfig
 from .control import ControlPlane
 from .core import sessions as core_sessions
@@ -251,6 +252,7 @@ class Gateway:
         self._cpa_sync_status: dict[str, str] = {}
         self._cpa_accounts_changed_at: float | None = None
         self._cpa_sync_lock = asyncio.Lock()
+        self.cpa_fingerprint = CpaFingerprintWorker(cfg, Path(ledger_path).parent)
         self._cpa_cache_path: str | None = None
         if ledger_path is not None and str(ledger_path) != ":memory:":
             self._cpa_cache_path = str(
@@ -295,6 +297,8 @@ class Gateway:
         self.events = EventBus(self.notifiers)
         self.control = ControlPlane(cfg, self.lifecycle, self.events, cfg.control)
         self.router = Router(cfg, self.quota, self.affinity, self.breaker, self.lifecycle)
+        if self.cpa_fingerprint.enabled:
+            self.router.account_admission = self._fingerprint_admission
         # 请求/回复改写钩子。空链时每一步都是直通（见 core.middleware.Chain）。
         self.middleware = MiddlewareChain.from_config(getattr(cfg, "middleware", ()))
         # 注入的 client 只在单测里用；真跑时按 proxy 各建一个并复用。
@@ -332,19 +336,51 @@ class Gateway:
         }
         return next(iter(models)) if len(models) == 1 else None
 
-    def _cpa_accounts(self, spec: ProviderSpec) -> dict[str, str]:
-        """当前实际可用的账号映射：手工层 + CPA 镜像，删除同步后手工项也剔除。"""
+    def _cpa_accounts(self, spec: ProviderSpec, model: str | None = None) -> dict[str, str]:
+        """当前实际可用的账号映射，再应用运行期 model overlay。"""
         cp = spec.cliproxy
         if cp is None:
             return {}
         if cp.discover is None:
-            return dict(cp.accounts)
-        effective, _dropped = resolve_accounts(
-            cp.accounts,
-            self._cpa_mirror.get(cp.group, {}),
-            self._cpa_usable.get(cp.group),
-        )
-        return effective
+            effective = dict(cp.accounts)
+        else:
+            effective, _dropped = resolve_accounts(
+                cp.accounts,
+                self._cpa_mirror.get(cp.group, {}),
+                self._cpa_usable.get(cp.group),
+            )
+        worker = self.cpa_fingerprint
+        if model is None or not worker.enabled or cp.group != GROUP:
+            return effective
+        # 共享库存不变；受限账号只进入排在普通 Luna 前的 Sub 专用目标。
+        dedicated = spec.id == worker.provider
+        if dedicated and model != LUNA:
+            return {}
+        return {p: name for p, name in effective.items() if worker.restricted(p) == dedicated}
+
+    def _fingerprint_admission(self, spec, model, alias, now):
+        worker = self.cpa_fingerprint
+        if spec.id != worker.provider:
+            return True
+        if alias and alias not in worker.aliases:
+            return False
+        states = self._cpa_states(spec, model, now)
+        if not self._cpa_affinity or not spec.cliproxy:
+            return False
+        return any(row['eligible'] for row in self._cpa_affinity.snapshot(
+            spec.cliproxy.group, model, states, now=now))
+
+    def observe_cpa_recovery(self):
+        worker = self.cpa_fingerprint
+        if not worker.enabled:
+            return
+        spec = worker.source
+        read = self._cpa_reads.get((GROUP, ASTRA))
+        if read is None or read.fetched_at != self.official_last_refresh or not spec.usage:
+            return
+        worker.observe(read, self._cpa_accounts(spec), now=time.time(),
+                       stale_after=spec.usage.stale_after_s or self.cfg.control.official_stale_s,
+                       key=self.cfg.api_key(spec))
 
     async def _fetch_cpa_inventory(
         self, spec: ProviderSpec
@@ -512,6 +548,8 @@ class Gateway:
                         admit_max_percent=self.cfg.control.admit_max_percent,
                         accounts=self._cpa_accounts(spec) if spec.cliproxy else None,
                         models=tuple(models),
+                        recovery_due=(self.cpa_fingerprint.due(now) if spec.cliproxy
+                                      and spec.cliproxy.group == GROUP else set()),
                         stale_after_s=(spec.usage.stale_after_s if spec.usage.stale_after_s is not None
                                        else self.cfg.control.official_stale_s),
                     )
@@ -662,6 +700,7 @@ class Gateway:
         return client
 
     async def aclose(self) -> None:
+        await self.cpa_fingerprint.close()
         await self.native_messages.aclose()
         for proxy, client in list(self._clients.items()):
             if client is self._injected:
@@ -1078,7 +1117,7 @@ class Gateway:
             )
 
         deadline = time.time() + max(0.0, float(spec.timeout_s))
-        max_failures = max(1, len(self._cpa_accounts(spec)))
+        max_failures = max(1, len(self._cpa_accounts(spec, decision.model)))
         failures = 0
         tried_prefixes: set[str] = set()
         session_key = scope_key(req.session_id, req.model_alias)
@@ -1239,7 +1278,7 @@ class Gateway:
             else self.cfg.control.official_stale_s
         )
         states: dict[str, AccountState] = {}
-        for prefix in self._cpa_accounts(spec):
+        for prefix in self._cpa_accounts(spec, model):
             windows = self._account_windows(read, prefix)
             fresh_windows = [
                 window for window in windows.values()

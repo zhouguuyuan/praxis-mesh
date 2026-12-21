@@ -65,6 +65,7 @@ class OfficialWindow:
     percent: float       # **已用**百分比（与网页看板一致），0~100
     reset_at: float | None   # epoch 秒；None = 此刻没有真实归零点（见 parse 里的说明）
     observed_at: float | None = None  # 上游自身观测时刻；None ⇒ 由 fetch 层时刻代替
+    duration_s: float | None = None  # 只记上游明示的窗口，不从槽位猜测时长
 
     @property
     def used_fraction(self) -> float:
@@ -537,13 +538,13 @@ def _parse_cpa_passive_signals(
             reset_at = None
         if reset_at is not None and reset_at <= now:
             # A reset has passed: allow first use to start the next window.
-            percent, reset_at = 0.0, None
+            percent, reset_at, secs = 0.0, None, None  # 推算的零值不是实际观测
         win = OfficialWindow(
             name=norm_name,
             status="ok",
             percent=max(0.0, min(100.0, percent)),
             reset_at=reset_at,
-            observed_at=observed_at,
+            observed_at=observed_at, duration_s=secs,
         )
         prev = windows.get(norm_name)
         if prev is None or win.percent > prev.percent:
@@ -822,7 +823,7 @@ def _parse_wham_rate_limit(
                 reset = now + after
         if reset is not None and (not math.isfinite(reset) or reset <= now):
             reset = None
-        win = OfficialWindow(norm_name, "ok", percent, reset, now)
+        win = OfficialWindow(norm_name, "ok", percent, reset, now, secs)
         prev = windows.get(norm_name)
         if prev is None or win.percent > prev.percent:
             windows[norm_name] = win
@@ -862,20 +863,14 @@ def _passive_single_window_confirmed(
     return False
 
 
-def _has_complete_fresh_usable_passive(
-    inv: _CpaInventory, *, admit_max_percent: float
-) -> bool:
-    if inv.observation_error is not None or not inv.complete_accounts:
-        return False
-    for key in inv.complete_accounts:
-        if key in inv.stale_keys:
-            continue
-        windows = inv.accounts.get(key)
-        if not windows:
-            continue
-        if max(win.percent for win in windows.values()) < admit_max_percent:
-            return True
-    return False
+def _fresh_usable_passive(inv: _CpaInventory, *, admit_max_percent: float) -> set[str]:
+    if inv.observation_error is not None:
+        return set()
+    return {
+        key for key in inv.complete_accounts - inv.stale_keys
+        if inv.accounts.get(key)
+        and max(win.percent for win in inv.accounts[key].values()) < admit_max_percent
+    }
 
 
 async def _fetch_cpa_live_usage(
@@ -888,15 +883,21 @@ async def _fetch_cpa_live_usage(
     probed_credentials: dict,
     now: float,
     admit_max_percent: float,
+    recovery_due: set[str],
+    passive_healthy: set[str],
 ) -> UsageRead | None:
     """只读 wham/usage；同次采集的各模型复用账号探测结果和总截止时间。"""
     live_accounts: dict[str, dict[str, OfficialWindow]] = {}
-    healthy_keys: list[str] = []
+    # 非待测账号已有健康读数时，只补查到期账号，汇总仍计入其他健康账号。
+    retained = passive_healthy - recovery_due
+    healthy_keys: list[str] = sorted(retained)
     live_unavailable: set[str] = set()
     transient_failures: set[str] = set()
     live_notes: dict[str, str] = {}
 
     for key, account in inv.eligible_entries:
+        if retained and key not in recovery_due:
+            continue
         claims = account.get("id_token")
         account_id = claims.get("chatgpt_account_id") if isinstance(claims, Mapping) else None
         auth_index = account.get("auth_index")
@@ -994,11 +995,11 @@ async def _fetch_cpa_live_usage(
     if healthy_keys:
         best_key = min(
             healthy_keys,
-            key=lambda k: max(w.percent for w in live_accounts[k].values()),
+            key=lambda k: max(w.percent for w in merged_accounts[k].values()),
         )
         return UsageRead(
             fetched_at=now,
-            windows=live_accounts[best_key],
+            windows=merged_accounts[best_key],
             raw_status=200,
             availability_confirmed=True,
             accounts=merged_accounts,
@@ -1047,6 +1048,7 @@ async def fetch_cpa_management_reads(
     admit_max_percent: float = 100.0,
     accounts: Mapping[str, str] | None = None,
     stale_after_s: float | None = _DEFAULT_CPA_STALE_S,
+    recovery_due: set[str] | None = None,
 ) -> dict[str | None, UsageRead]:
     """一次读取共享账本，按模型解析被动信号。首模型仍负责账本汇总。"""
     if not api_key:
@@ -1079,9 +1081,14 @@ async def fetch_cpa_management_reads(
     probed_credentials: dict[tuple[str, str], tuple[dict[str, OfficialWindow] | None, bool, str, bool]] = {}
     reads = {}
     for model, inv in inventories.items():
-        if not _has_complete_fresh_usable_passive(inv, admit_max_percent=admit_max_percent):
+        # 其他账号有新鲜额度也不能遮住待确认的恢复；仍复用本轮按账号去重和总时限。
+        due = (recovery_due or set()).intersection(p for p, _ in inv.eligible_entries)
+        if due:
+            inv.eligible_entries.sort(key=lambda pair: pair[0] not in due)
+        healthy = _fresh_usable_passive(inv, admit_max_percent=admit_max_percent)
+        if due or not healthy:
             live = await _fetch_cpa_live_usage(
-                client, inv, base_url=base_url,
+                client, inv, base_url=base_url, recovery_due=due, passive_healthy=healthy,
                 headers={"accept": "application/json", "authorization": f"Bearer {api_key}"},
                 deadline=deadline, probed_credentials=probed_credentials,
                 now=fetched_at, admit_max_percent=admit_max_percent,

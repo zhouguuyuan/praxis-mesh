@@ -154,7 +154,7 @@ def _request_error(
     )
 
 
-async def _official_refresh_loop(gw: Gateway) -> None:
+async def _official_refresh_loop(gw: Gateway, *, fingerprint=None) -> None:
     """周期性拉官方额度。⛔ 循环体自己吞异常：额度端点挂了是**降级**，不是停机。
 
     `OfficialUsageError` 在 `gw.refresh_official_quota()` 内部已经逐账号转成结果词，
@@ -170,7 +170,13 @@ async def _official_refresh_loop(gw: Gateway) -> None:
             raise
         except Exception:      # noqa: BLE001 —— 见 docstring
             log.exception("官方额度刷新失败（按无读数继续）")
-        await asyncio.sleep(interval)
+        else:
+            if fingerprint is not None:
+                try:
+                    gw.observe_cpa_recovery()
+                except Exception as exc:  # noqa: BLE001 — 探针异常不得中断官方额度采集
+                    log.error("指纹状态更新失败：%s", type(exc).__name__)
+        await asyncio.sleep(fingerprint.delay(interval) if fingerprint else interval)
 
 
 def create_app(
@@ -207,7 +213,8 @@ def create_app(
         # 官方额度刷新跑在**事件循环里**（它是 async 的 HTTP GET，与请求路径共用
         # 按渠道复用的 client）。首轮立刻跑一次：进程重启后 `_official` 是空的，
         # 而它是内存态 —— 不立刻拉一次，重启后会有一段时间按「无读数」跑。
-        official_task = asyncio.create_task(_official_refresh_loop(gw))
+        official_task = asyncio.create_task(_official_refresh_loop(
+            gw, fingerprint=gw.cpa_fingerprint if gw.cpa_fingerprint.enabled else None))
         try:
             yield
         finally:
@@ -752,6 +759,10 @@ def create_app(
         禁用而剔除的手工项。
         """
         return {"groups": gw.cpa_accounts_snapshot()}
+
+    @app.get("/admin/cpa-fingerprint")
+    async def admin_cpa_fingerprint():
+        return gw.cpa_fingerprint.snapshot()
 
     @app.get("/v1/execution-targets")
     async def execution_targets():

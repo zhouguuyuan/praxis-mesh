@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from math import ceil
 from typing import NamedTuple
 
@@ -124,6 +125,7 @@ class Router:
         # 没传就按配置默认造一个 —— 这样既有调用方（含测试）不用改签字，
         # 而行为与显式传一个默认配置造的实例逐位相同。
         self.lifecycle = lifecycle or Lifecycle(quota, breaker, cfg.control)
+        self.account_admission: Callable[[ProviderSpec, str, str, float], bool] | None = None
         self.policy = ActivationPolicy(
             cfg.control.activation_quantum, cfg.control.fragment_floor
         )
@@ -806,6 +808,8 @@ class Router:
             return False, "人工停用（disabled=true）"
         if spec.id in req.exclude:
             return False, "本次请求内已失败过"
+        if self.account_admission and not self.account_admission(spec, model.name, req.model_alias, now):
+            return False, "该模型没有符合指纹策略的可用账号"
         # PAYG 无窗口时不能靠 can_reserve 拦截欠费；强制兜底也须等待额度恢复。
         quota_ban_until = self._quota_bans.get(spec.id, 0.0)
         if not spec.is_plan and quota_ban_until > now:
