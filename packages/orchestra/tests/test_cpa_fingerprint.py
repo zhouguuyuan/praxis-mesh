@@ -119,12 +119,10 @@ def test_only_one_per_real_5h_recovery(cfg, tmp_path):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    "rounds", [[LUNA, ASTRA], [LUNA, None], [None], [ValueError()], [LUNA, TimeoutError()]]
-)
-def test_inconclusive_never_reclassifies(cfg, tmp_path, rounds):
+@pytest.mark.parametrize("result", [None, ValueError(), TimeoutError()])
+def test_inconclusive_never_reclassifies(cfg, tmp_path, result):
     w = CpaFingerprintWorker(cfg, tmp_path)
-    w._round = AsyncMock(side_effect=rounds)
+    w._round = AsyncMock(side_effect=[result])
 
     async def run():
         observe(w, 100)
@@ -139,12 +137,19 @@ def test_inconclusive_never_reclassifies(cfg, tmp_path, rounds):
 def test_routing_persistent_and_scoped(cfg, tmp_path):
     async def run():
         worker = CpaFingerprintWorker(cfg, tmp_path)
-        worker._round = AsyncMock(side_effect=[LUNA, LUNA, RuntimeError()])
-        for _ in range(2):
-            observe(worker, 100)
-            observe(worker, 1)
-            await worker.task
-        assert worker._round.await_count == 3 and worker.path.stat().st_mode & 0o777 == 0o600
+        probe = AsyncMock(side_effect=[LUNA, RuntimeError()])
+        worker._round = probe
+        observe(worker, 100)
+        observe(worker, 1)
+        await worker.task
+        probe.assert_awaited_once_with("p", "test")
+        assert worker.rows["p"]["last_probe"] == "degraded"
+        assert CpaFingerprintWorker(cfg, tmp_path).restricted("p")
+        observe(worker, 100)
+        observe(worker, 1)
+        await worker.task
+        assert probe.await_count == 2 and worker.rows["p"]["last_probe"] == "error"
+        assert worker.path.stat().st_mode & 0o777 == 0o600
         assert "a.json" not in worker.path.read_text()
         gw = Gateway(cfg, tmp_path / "ledger.db")
         try:

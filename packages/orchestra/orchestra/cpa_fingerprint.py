@@ -211,15 +211,11 @@ class CpaFingerprintWorker:
                 row.update(exhausted=False, reset=None, observed_at=observed, last_probe="interrupted")
                 self._save()
                 try:
-                    first = await self._round(prefix, key)
-                    if first == LUNA:
-                        second = await self._round(prefix, key)
-                        if second == LUNA:
-                            row.update(restricted=True, source="confirmed", last_probe="degraded")
-                        else:
-                            row["last_probe"] = "inconclusive"
+                    prediction = await self._round(prefix, key)
+                    if prediction == LUNA:
+                        row.update(restricted=True, source="confirmed", last_probe="degraded")
                     else:
-                        row["last_probe"] = "astra" if first == ASTRA else "inconclusive"
+                        row["last_probe"] = "astra" if prediction == ASTRA else "inconclusive"
                 except (OSError, RuntimeError, ValueError, TypeError) as exc:
                     row["last_probe"] = "error"
                     log.warning("指纹检测失败，保留原路由限制：%s", type(exc).__name__)

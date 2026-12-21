@@ -22,7 +22,7 @@ settings:
 ## 触发、开销与验收
 
 - 启动时的健康账号不触发。先观察到明确 300 分钟窗口已用 100%，再取得更新、完整、未过期且所有窗口低于准入上限的官方读数，才领取一次检测。重置时间仅用于安排刷新，过期推算的 0% 不算恢复。`POST /admin/quota/refresh` 本身不发起推理。
-- 每轮并行发 3 次 `prefix/gpt-6.3-astra` Responses 请求，消耗该账号推理额度，不切模型。只有首轮高置信命中 `gpt-5.6-luna` 才复测。两轮均有 3 份有效样本、评分为 `scored` 且概率 ≥ 0.95 才隔离。概率是参考库内分类置信度，不是上游模型身份证明。
+- 每次恢复只检测一轮，并行发 3 次 `prefix/gpt-6.3-astra` Responses 请求，消耗该账号推理额度，不切模型。取得 3 份有效样本、评分为 `scored` 且以 ≥ 0.95 的概率命中 `gpt-5.6-luna` 时立即隔离，不复测。概率是参考库内分类置信度，不是上游模型身份证明。
 - `GET /admin/cpa-fingerprint` 查看 `running`、`accounts` 的 `restricted` 和 `last_probe`。`inconclusive` 表示证据不足，`error` 请检查探针环境、库和本机 CPA 可用性；`interrupted` 表示已领取但尚无终态。领取先写入账本同目录的 `cpa-fingerprint-state.json`，中断不重发同一事件。既有隔离不因检测失败或单轮 Astra 结果自动解除。不要手工填写额度边沿。
 - `GET /admin/quota` 的 `account_pools` 应显示受限账号只在 5.6 专用池，两条 Astra 和普通 6 Luna 均不包含它们。`GET /admin/sub-admission` 检查顺序；专用池无可用账号时跳过。优先级只调整两个 CPA Luna 目标，不抢占原有更高优先级的非 CPA 目标。
 - 可复现回归（不消费额度）：`python -m pytest -q tests/test_cpa_fingerprint.py tests/test_cpa_live_recovery.py tests/test_cpa_account_aggregation.py`。生产自动触发须另观察一次自然恢复，不能用手动改状态替代。
