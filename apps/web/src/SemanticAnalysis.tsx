@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ProjectMap, RuntimeInfo } from './data';
-import { statusLabel } from './data';
+import { runtimeLabel, statusLabel } from './data';
 import { request } from './api';
 
 export function SemanticAnalysis({workspaceId,runtimes,onTasks}:{workspaceId:string;runtimes:RuntimeInfo[];onTasks:()=>void}) {
@@ -28,10 +28,10 @@ export function SemanticAnalysis({workspaceId,runtimes,onTasks}:{workspaceId:str
   const available=selected.every(runtime=>runtime?.available===true);
   const readonlyAvailable=access!=='read-only'||selected.every(runtime=>runtime?.capabilities?.read_only===true);
   const result=analysis.data?.semantic.analysis;
-  const options=runtimes.map(runtime=><option key={runtime.id} value={runtime.id} disabled={!runtime.available}>{runtime.id}{!runtime.available?'（未就绪）':''}</option>);
+  const options=runtimes.map(runtime=><option key={runtime.id} value={runtime.id} disabled={!runtime.available}>{runtimeLabel(runtime.id)}{!runtime.available?'（未就绪）':''}</option>);
   return <section className="run-panel semantic-analysis" aria-label="无头项目语义分析"><h3>AI 深入理解（可选）</h3>
     <p className="hint">需要解释各模块职责和协作关系时再运行。默认使用已安装、支持只读的运行环境，沿用其原生模型配置；最多 {calls} 次局部分析和 1 次全局合成，不自动重试或扩大权限。</p>
-    <p>Sub：{subRuntime||'尚未找到只读运行环境'}；Super：{superRuntime||'尚未找到只读运行环境'}。</p>
+    <p>Sub：{runtimeLabel(subRuntime)||'尚未找到只读运行环境'}；Super：{runtimeLabel(superRuntime)||'尚未找到只读运行环境'}。</p>
     <form onSubmit={event=>{event.preventDefault();if(confirmed&&available&&readonlyAvailable)analysis.mutate();}}>
       <fieldset disabled={analysis.isPending} className="semantic-form">
         <details><summary>配置本次无头分析</summary><div className="semantic-fields">
@@ -52,7 +52,7 @@ export function SemanticAnalysis({workspaceId,runtimes,onTasks}:{workspaceId:str
     </form>
     {analysis.isPending&&<p role="status" className="notice">正在运行。关闭页面不等于取消，可在任务页查看或取消实际执行。</p>}
     {analysis.error&&<p role="alert" className="inline-error">{analysis.error instanceof Error?analysis.error.message:String(analysis.error)}；没有自动重试，执行记录已保留。</p>}
-    {result&&<div className="memory-record"><p>本次分析状态：{statusLabel(result.status)}。结果可在上方“语义区划”查看。</p><details><summary>查看分析来源与执行记录</summary><p>AI 分析结果尚未经过项目运行验证。</p>{result.errors?.map((error,index)=><p className="notice" key={index}>{error.tier}：{statusLabel(error.status)}；{JSON.stringify(error.error??{})}</p>)}{result.runtime_runs?.map((run,index)=><p key={`${run.run_id??run.task_id}/${index}`}><strong>{run.tier}</strong> / {run.runtime} / {statusLabel(run.status)}{run.cache_reused?'（复用历史记录，不重新调用）':''}<br/>Task：{run.task_id}；Run：{run.run_id??'尚未取得执行收据'}<br/>请求模型：{run.requested_model??'原生配置'}；实际模型：{typeof run.served_model==='string'?run.served_model:'未报告'}</p>)}</details></div>}
+    {result&&<div className="memory-record"><p>本次分析状态：{statusLabel(result.status)}。结果可在上方“语义区划”查看。</p><details><summary>查看分析来源与执行记录</summary><p>AI 分析结果尚未经过项目运行验证。</p>{result.errors?.map((error,index)=><p className="notice" key={index}>{error.tier}：{statusLabel(error.status)}；{JSON.stringify(error.error??{})}</p>)}{result.runtime_runs?.map((run,index)=><p key={`${run.run_id??run.task_id}/${index}`}><strong>{run.tier}</strong> / {runtimeLabel(run.runtime)} / {statusLabel(run.status)}{run.cache_reused?'（复用历史记录，不重新调用）':''}<br/>Task：{run.task_id}；Run：{run.run_id??'尚未取得执行收据'}<br/>请求模型：{run.requested_model??'原生配置'}；实际模型：{typeof run.served_model==='string'?run.served_model:'未报告'}</p>)}</details></div>}
     <button className="quiet-button" onClick={onTasks}>查看分析任务与实际 Run</button>
   </section>;
 }

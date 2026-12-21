@@ -37,7 +37,7 @@ export function Resources({open}:{open?:()=>void}) {
       </div>
       <p className="desk-note">{r.status==='OK'?<CircleCheck/>:<CircleAlert/>}准入{state(r.status)}，活动租约 {show(r.leases)} 份</p>
       {!open&&<>
-        <p className="muted">MachinePilot 与平台共用此预算。1 个 CPU 单元对应 1 个逻辑核，内存以 {r.quantum_mb} MiB 为单位。读数不预留资源。</p>
+        <p className="muted">受管作业共用这份预算。1 个 CPU 单元对应 1 个逻辑核，内存以 {r.quantum_mb} MiB 为单位。读数不预留资源。</p>
         <div className="capacity-detail">
           <section><h3><Cpu/>处理器</h3><dl>
             <dt>有效容量</dt><dd>{show(r.effective_cpu,' 核')}</dd>

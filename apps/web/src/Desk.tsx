@@ -3,17 +3,17 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Blocks, Bot, CheckCheck, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
 import type { Task, Workspace } from './data';
-import { formatTime, statusLabel, statusTone } from './data';
+import { formatTime, runtimeLabel, statusLabel, statusTone } from './data';
 import { request } from './api';
 import type { Catalog } from './RunOptions';
-import { poolLabel, statusText, useGateway } from './gatewayData';
+import { poolLabel, serviceHint, statusText, useGateway } from './gatewayData';
 import { Resources } from './Resources';
 
 export const pages = [
   ['overview','概览',LayoutGrid], ['tasks','任务',ListTodo], ['runs','运行记录',History],
   ['workspaces','工作空间',Folder], ['intelligence','项目认知',Network], ['changes','代码变更',GitCompareArrows],
   ['agents','Agent',Bot], ['memory','记忆',Blocks], ['automation','自动化',Timer],
-  ['gateway','网关',Orbit], ['resources','本机算力',Cpu], ['extensions','扩展',Puzzle], ['settings','设置',Settings],
+  ['gateway','模型调度',Orbit], ['resources','本机算力',Cpu], ['extensions','扩展',Puzzle], ['settings','设置',Settings],
 ] as const;
 export type Page=typeof pages[number][0];
 type Go=(page:Page)=>void;
@@ -43,7 +43,7 @@ export function Finder({workspaces,tasks,go,select,pick,dark,toggle}:{
   },[]);
   const match=(text:string)=>text.toLowerCase().includes(term.trim().toLowerCase());
   const actions=open?[
-    ...pages.filter(([key,label])=>match(`${label} ${key} ${key==='gateway'?'模型池 orchestra':key==='resources'?'machinepilot':''}`))
+    ...pages.filter(([key,label])=>match(`${label} ${key} ${key==='gateway'?'模型池 网关 服务连接 执行目标 orchestra':key==='resources'?'machinepilot':''}`))
       .map(([key,label,Icon])=>({label,Icon,act:()=>go(key)})),
     ...[dark?'切换浅色主题':'切换深色主题'].filter(match).map(label=>({label,Icon:dark?Sun:Moon,act:toggle})),
     ...tasks.filter(t=>match(`${t.goal} ${t.id}`)).slice(-8).reverse().map(t=>({label:t.goal,Icon:ListTodo,act:()=>pick(t.id)})),
@@ -92,7 +92,7 @@ export function RecentRuns({id,tasks,pick,go}:{id:string;tasks:Task[];pick:PickT
     {runs.isPending?<p>正在读取运行记录…</p>:runs.isError||!rows?<p>记录不可用。<button className="quiet-button" onClick={()=>void runs.refetch()}>重试</button></p>:
       !rows.length?<p className="muted">此空间还没有运行记录。选择任务并开始执行后，可在这里查看日志。</p>:
       rows.slice(0,go?4:20).map(row=><button key={row.id} className="desk-row" onClick={()=>pick(row.task_id,row.id)}>
-        <CircuitBoard/><span><strong>{tasks.find(t=>t.id===row.task_id)?.goal??row.task_id}</strong><small>{row.runtime}　{formatTime(row.created_at)}</small></span>
+        <CircuitBoard/><span><strong>{tasks.find(t=>t.id===row.task_id)?.goal??row.task_id}</strong><small>{runtimeLabel(row.runtime)}　{formatTime(row.created_at)}</small></span>
         <span className={`badge ${statusTone(row.status)}`}><i/>{statusLabel(row.status)}</span><ChevronRight/>
       </button>)}
   </section>;
@@ -104,22 +104,22 @@ export function ModelPanel({go,revision,detail=false,onPick}:{go:Go;revision:num
   const catalog=useQuery({queryKey:['plugin-execution-targets','orchestra',revision],
     queryFn:async()=>{
       const result=await request<Catalog>('/plugins/orchestra/execution-targets');
-      if(!Array.isArray(result.targets))throw new Error('执行目录格式不兼容，请检查插件版本。');
+      if(!Array.isArray(result.targets))throw new Error('执行目录格式不兼容，请检查执行器版本。');
       return result;
     },enabled:detail});
-  return <section className="desk-block model-panel" aria-label="Orchestra 模型池">
-    <header><Orbit/><h2>Orchestra</h2><button className="quiet-button" onClick={()=>go(detail?'extensions':'gateway')}>{detail?'插件管理':'模型池'} <ArrowRight/></button></header>
+  return <section className="desk-block model-panel" aria-label={detail?'执行目标':'模型调度'}>
+    <header><Orbit/><h2>{detail?'执行目标':'模型调度'}</h2>{!detail&&<button className="quiet-button" onClick={()=>go('gateway')}>模型池 <ArrowRight/></button>}</header>
     {!detail&&<>
       <p className="desk-note">{snapshot?.status==='online'?<CheckCheck/>:<Orbit/>}网关{snapshot?statusText[snapshot.status]:gateway.isPending?'读取中…':'状态未知'}</p>
       {snapshot?.models.status==='ok'&&snapshot.models.pools.map(pool=><button className="desk-row" key={pool.id} onClick={()=>go('gateway')}>
         <span><strong>{poolLabel(pool.id)}</strong><small>{pool.targets[0]?`首选：${pool.targets[0].model}`:'暂无成员'}</small></span><b>{pool.targets.length} 个</b><ChevronRight/>
       </button>)}
     </>}
-    {detail&&<><p className="muted">插件执行目录只检查本机前提，不代表已认证或有额度。{onPick?'可将目标带回所选任务，不会自动执行。':'在任务页选中任务后，可在这里指定执行目标。'}</p>
-      {catalog.isPending?<p>正在读取执行目标…</p>:catalog.isError?<p role="alert">{catalog.error.message} <button className="quiet-button" onClick={()=>void catalog.refetch()}>重试目录</button></p>:
+    {detail&&<><p className="muted">执行目录只检查本机前提，不代表已认证或有额度。{onPick?'可将目标带回所选任务，不会自动执行。':'在任务页选中任务后，可在这里指定执行目标。'}</p>
+      {catalog.isPending?<p>正在读取执行目标…</p>:catalog.isError?<p role="alert">{serviceHint(catalog.error.message)} <button className="quiet-button" onClick={()=>void catalog.refetch()}>重试目录</button></p>:
         catalog.data.targets.length?catalog.data.targets.map(t=><div className="desk-row" key={t.id}>
           <Bot/><span><strong>{t.model}</strong><small>{t.id}　{t.channel}</small></span>
-          {t.task_supported&&t.available?(onPick?<button className="secondary-button" onClick={()=>onPick(t.id)}>用于当前任务</button>:<span>本机前提满足</span>):<span>{t.reason||'不可用于任务'}</span>}
+          {t.task_supported&&t.available?(onPick?<button className="secondary-button" onClick={()=>onPick(t.id)}>用于当前任务</button>:<span>本机前提满足</span>):<span>{serviceHint(t.reason||'不可用于任务')}</span>}
         </div>):<p>执行目录为空。</p>}
     </>}
   </section>;

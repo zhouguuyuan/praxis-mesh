@@ -31,6 +31,8 @@ async function desk(page:Page) {
   await page.goto('/');
   await expect(page.locator('.capacity-pair')).toContainText('4.25');
   await expect(page.locator('.model-panel')).toContainText('Editor');
+  await expect(page.getByRole('region',{name:'最近运行'})).toContainText('模型调度');
+  expect(await page.locator('body').ariaSnapshot()).not.toMatch(/orchestra|machinepilot/i);
   return calls;
 }
 
@@ -43,7 +45,11 @@ test('首页、运行日志与选择执行目标之间保持任务作用域，�
   await page.locator('nav [data-page=overview]').click();
   await page.locator('.task-row').filter({hasText:'核对发布清单'}).click();
   await page.locator('nav [data-page=gateway]').click();
+  await page.getByRole('button',{name:'执行目标',exact:true}).click();
   await page.getByRole('button',{name:'用于当前任务'}).click();
+  await expect(page.getByLabel('选择 Runtime')).toHaveValue('orchestra');
+  await expect(page.getByRole('option',{name:'模型调度',exact:true})).toHaveCount(1);
+  expect(await page.locator('.run-panel').ariaSnapshot()).not.toMatch(/orchestra|machinepilot/i);
   await expect(page.getByLabel('执行目标',{exact:true})).toHaveValue('local-editor');
   await expect(page.locator('.run-panel')).toContainText('核对发布清单');
   await expect(page.locator('.run-logs')).toHaveCount(0);
@@ -65,6 +71,7 @@ test('手机可切换主题、查看未知压力并跨目录搜索',async({page}
   await expect(page.getByLabel('展开导航')).toBeVisible();
   await expect(page.locator('.capacity-detail')).toContainText('内存 PSI未知');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(await page.locator('body').innerText()).not.toMatch(/orchestra|machinepilot/i);
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('design-49');
   await page.keyboard.press('Enter');

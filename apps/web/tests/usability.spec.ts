@@ -85,7 +85,7 @@ test(`Super/Sub 图形增删排序保存候选，不伪称发布，冲突可刷�
     await route.fulfill({json:{...config,revision}});
   });
   await login(page);
-  await page.getByRole('button',{name:'网关',exact:true}).click();
+  await page.getByRole('button',{name:'模型调度',exact:true}).click();
   await page.getByRole('button',{name:'管理 Super / Sub',exact:true}).click();
   const sub=page.getByRole('region',{name:'Sub 模型池',exact:true});
   await expect(sub.getByLabel('添加到 Sub',{exact:true}).locator('option[value="official"]')).toHaveCount(0);

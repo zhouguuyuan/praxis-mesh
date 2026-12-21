@@ -20,6 +20,15 @@ export type QuotaWindow = { window: string; source: string; stale: boolean | nul
 export const statusText: Record<GatewayView['status'], string> = { disabled: '未配置', online: '在线', partial: '部分可用', unreachable: '无法连接' };
 export const poolLabel=(id:string)=>({'agentos-superior':'Super','agentos-subordinate':'Sub'} as Record<string,string>)[id]??id;
 
+// 仅转换服务端的操作提示；不处理任务文本、执行日志或原始收据。
+export function serviceHint(message:string):string {
+  if (/extensions[- ]page|扩展页/.test(message)) return '模型服务未就绪。请在「模型调度 → 服务连接」检查状态后重试。';
+  if (/through the marketplace|插件市场/.test(message)) return '当前执行器版本不支持此功能。请在「模型调度 → 服务连接」检查版本。';
+  if (message.includes('inspect the Orchestra console')) return '本机执行前提未满足，请检查模型服务配置。';
+  if (message.includes('configure it in Orchestra')) return '执行后端已停用，请检查模型服务配置。';
+  return message.replaceAll('Orchestra 控制台','模型服务配置').replace(/独立 Orchestra ?/g,'外部模型服务').replaceAll('Orchestra 插件','任务执行器');
+}
+
 export function useGateway() {
   return useQuery({ queryKey: ['gateway'], queryFn: async () => {
     const data=await request<GatewayView>('/gateway');

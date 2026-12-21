@@ -80,6 +80,15 @@ const labels: Record<string, string> = {
   metadata_only: '已收录文件清单', file_too_large: '文件过大，未解析', budget_exhausted: '达到扫描上限',
   changed_during_scan: '扫描时文件有变化', parse_error: '解析失败', binary: '二进制文件',
 };
+// 仅用于呈现。协议、用户输入、日志和历史收据保留原值。
+export function runtimeLabel(id:string):string {
+  switch (id) {
+    case 'orchestra': return '模型调度';
+    case 'machinepilot': return '本机算力';
+    default: return id;
+  }
+}
+
 export function statusLabel(value?: string): string {
   if (!value) return '未知';
   return labels[value.toLowerCase()] ?? value;

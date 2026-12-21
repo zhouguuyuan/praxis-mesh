@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './api';
-import type { RuntimeInfo } from './data';
+import { runtimeLabel, type RuntimeInfo } from './data';
 
 interface Job {id:string;enabled:boolean;trigger_kind:string;interval_seconds:number|null;config:{goal:string}}
 interface Trigger {id:string;state:string;task_id:string|null;run_id:string|null;error:{message:string}|null}
@@ -32,7 +32,7 @@ export function Automation({workspaceId,runtimes}:{workspaceId?:string;runtimes:
     <form onSubmit={event=>{event.preventDefault();create.mutate();}}>
       <label>自动化任务目标<textarea required value={goal} onChange={event=>setGoal(event.target.value)}/></label>
       <label>自动化验收条件（每行一项）<textarea required value={acceptance} onChange={event=>setAcceptance(event.target.value)}/></label>
-      <label>执行 Runtime<select required value={runtime} onChange={event=>setRuntime(event.target.value)}><option value="">选择本机 Runtime</option>{runtimes.map(row=><option key={row.id} value={row.id} disabled={!row.available}>{row.id}</option>)}</select></label>
+      <label>执行 Runtime<select required value={runtime} onChange={event=>setRuntime(event.target.value)}><option value="">选择本机 Runtime</option>{runtimes.map(row=><option key={row.id} value={row.id} disabled={!row.available}>{runtimeLabel(row.id)}</option>)}</select></label>
       <label>触发方式<select value={trigger} onChange={event=>setTrigger(event.target.value)}><option value="manual">手动排队</option><option value="interval">间隔到期（由 tick 消费）</option></select></label>
       {trigger==='interval'&&<label>间隔秒数<input required type="number" min="1" value={interval} onChange={event=>setInterval(Number(event.target.value))}/></label>}
       <button className="primary-button" disabled={!workspaceId||create.isPending||!runtime}>保存为禁用计划</button>

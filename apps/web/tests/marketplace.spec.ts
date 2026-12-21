@@ -1,20 +1,21 @@
 import { test, expect } from '@playwright/test';
 
 const permissions=['network','process.execute','workspace.read','workspace.write'];
-const entry={id:'orchestra',repository:'zhouguuyuan/orchestra',version:'0.1.2',revision:'9b55804e516250d04e5851959c6a42f9bb42f817',description:'可选独立项目',deployment_permissions:permissions};
+const entry={id:'orchestra',repository:'zhouguuyuan/orchestra',version:'0.1.2',revision:'9b55804e516250d04e5851959c6a42f9bb42f817',description:'Orchestra 旧描述',deployment_permissions:permissions};
 
 async function openMarketplace(page:import('@playwright/test').Page) {
   await page.goto('/?page=settings');
   await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
   await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
   await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'扩展',exact:true}).click();
-  return page.getByRole('region',{name:'插件市场'});
+  await page.getByRole('button',{name:'模型调度',exact:true}).click();
+  await page.getByRole('button',{name:'服务连接',exact:true}).click();
+  return page.getByRole('region',{name:'服务连接'});
 }
 
 function installedPlugin(version:string,previous?:string) {
   return {id:'orchestra',version,enabled:true,compatible:true,execution_supported:true,
-    granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+    granted_permissions:permissions,manifest:{name:'Orchestra',description:'Orchestra 旧描述',permissions},extensions:[],
     source:{deployment:{previous_version:previous,service_state:{status:'ready',running:true,url:version==='0.1.2'?'http://127.0.0.1:18081':'http://127.0.0.1:18080'}}}};
 }
 
@@ -24,11 +25,16 @@ test('绑定的独立 Orchestra 只允许检查状态并在工作台查看模型
   await page.route('**/api/plugins/marketplace',r=>r.fulfill({json:{plugins:[entry]}}));
   await page.route('**/api/plugins',r=>r.fulfill({json:{profile:'minimal',plugins:[plugin]}}));
   const market=await openMarketplace(page);
-  await expect(market).toContainText('已绑定独立实例');
+  await expect(market).toContainText('已绑定外部实例');
   await expect(market.getByRole('button',{name:/启用服务|停用服务|升级到|切回/})).toHaveCount(0);
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveCount(0);
-  await market.getByRole('button',{name:'查看网关与模型池'}).click();
+  await expect(market.locator('a[href^="http://127."]')).toHaveCount(0);
+  expect(await market.innerText()).not.toMatch(/orchestra|machinepilot/i);
+  await page.getByRole('button',{name:'模型池',exact:true}).click();
+  await expect(page.locator('.gateway-hero')).toBeVisible();
   await expect(page).toHaveURL(/page=gateway/);
+  await page.getByRole('button',{name:'扩展',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'平台插件与 Profile'})).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(/orchestra|machinepilot|任务执行器/i);
 });
 
 test('市场固定来源、明确授权、一键部署和常驻开关的手机布局',async({page},testInfo)=>{
@@ -40,7 +46,7 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await page.route('**/api/plugins',async route=>{
     await route.fulfill({json:{profile:'minimal',plugins:deployed?[{
       id:'orchestra',version:'0.1.2',enabled:true,compatible:true,execution_supported:true,
-      granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+      granted_permissions:permissions,manifest:{name:'Orchestra',description:'Orchestra 旧描述',permissions},extensions:[],
       source:{deployment:{service_state:{status:running?'ready':'off',running,url:'http://127.0.0.1:18080'}}},
     }]:[]}});
   });
@@ -61,11 +67,12 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await page.getByLabel(/本机平台访问令牌/).fill('browser-integration-test-only');
   await page.getByRole('button',{name:'应用当前页面连接',exact:true}).click();
   await expect(page.getByText('本机平台已连接',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'扩展',exact:true}).click();
-  const market=page.getByRole('region',{name:'插件市场'});
-  await expect(market.getByRole('heading',{name:'Orchestra',exact:true})).toBeVisible();
-  await expect(market.getByRole('heading',{name:'插件市场',exact:true})).toBeInViewport();
-  await expect(market.getByRole('link',{name:'查看独立源码与许可'})).toHaveAttribute('href','https://github.com/zhouguuyuan/orchestra');
+  await page.getByRole('button',{name:'模型调度',exact:true}).click();
+  await page.getByRole('button',{name:'服务连接',exact:true}).click();
+  const market=page.getByRole('region',{name:'服务连接'});
+  await expect(market.getByRole('heading',{name:'任务执行器',exact:true})).toBeVisible();
+  await expect(market.getByRole('heading',{name:'服务连接',exact:true})).toBeInViewport();
+  await expect(market.getByRole('link',{name:'查看源码与许可'})).toHaveAttribute('href','https://github.com/zhouguuyuan/orchestra');
   await market.getByRole('button',{name:'部署并启用',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await expect(dialog.getByRole('button',{name:'部署并启用',exact:true})).toBeDisabled();
@@ -82,7 +89,7 @@ test('市场固定来源、明确授权、一键部署和常驻开关的手机�
   await expect.poll(()=>calls).toEqual(['deploy','off','on','status']);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await page.screenshot({path:testInfo.outputPath('orchestra-marketplace-phone.png'),fullPage:true});
+  await page.screenshot({path:testInfo.outputPath('model-service-phone.png'),fullPage:true});
 });
 
 test('升级与切回均明确授权，等待时禁用开关，切换后不保留旧端点',async({page},testInfo)=>{
@@ -107,7 +114,8 @@ test('升级与切回均明确授权，等待时禁用开关，切换后不保�
   const market=await openMarketplace(page);
   await expect(market).toContainText('已部署版本 0.1.1');
   await market.getByRole('button',{name:'刷新状态',exact:true}).click();
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18080');
+  await expect(market.locator('details code').first()).toHaveText('http://127.0.0.1:18080');
+  await expect(market.locator('a[href^="http://127."]')).toHaveCount(0);
   await market.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
   const dialog=page.getByRole('dialog');
   await expect(dialog).toContainText('不迁移旧账本');
@@ -115,12 +123,13 @@ test('升级与切回均明确授权，等待时禁用开关，切换后不保�
   for(const permission of permissions)await dialog.getByLabel(permission,{exact:true}).check();
   await dialog.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
   await expect.poll(()=>calls.length).toBe(1);
-  await expect(page.locator('section[aria-label="插件市场"] button').filter({hasText:'停用服务'})).toBeDisabled();
+  await expect(page.locator('section[aria-label="服务连接"] button').filter({hasText:'停用服务'})).toBeDisabled();
   await expect(dialog.getByRole('button',{name:'取消',exact:true})).toBeDisabled();
   release();
   await expect(dialog).toBeHidden();
   await expect(market).toContainText('已部署版本 0.1.2');
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18081');
+  await expect(market.locator('details code').first()).toHaveText('http://127.0.0.1:18081');
+  await expect(market.locator('a[href^="http://127."]')).toHaveCount(0);
   expect(calls[0]).toEqual({granted_permissions:permissions,version:entry.version,revision:entry.revision});
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
@@ -132,7 +141,8 @@ test('升级与切回均明确授权，等待时禁用开关，切换后不保�
   await expect(dialog).toBeHidden();
   await expect(market).toContainText('已部署版本 0.1.1');
   expect(calls[1]).toEqual({version:'0.1.1',granted_permissions:permissions});
-  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveAttribute('href','http://127.0.0.1:18080');
+  await expect(market.locator('details code').first()).toHaveText('http://127.0.0.1:18080');
+  await expect(market.locator('a[href^="http://127."]')).toHaveCount(0);
 });
 
 test('升级失败保留确认框并刷新实际版本，不虚报恢复成功',async({page})=>{
@@ -146,7 +156,7 @@ test('升级失败保留确认框并刷新实际版本，不虚报恢复成功',
   await dialog.getByRole('button',{name:'升级到 0.1.2',exact:true}).click();
   await expect(dialog.getByRole('alert')).toContainText('恢复失败');
   await expect(dialog).toBeVisible();
-  await expect(page.locator('section[aria-label="插件市场"]')).toContainText('已部署版本 0.1.1');
+  await expect(page.locator('section[aria-label="服务连接"]')).toContainText('已部署版本 0.1.1');
   await expect(page.getByText('所选版本操作已完成。',{exact:false})).toHaveCount(0);
 });
 
@@ -159,7 +169,7 @@ test('仅安装执行器不启动服务时deploy传start_service:false且如实�
   await page.route('**/api/runtimes',route=>{runtimeReads++;return route.fulfill({json:{runtimes:deployed?[{id:'orchestra',available:true,capabilities:{native_tasks:true}}]:[]}});});
   await page.route('**/api/plugins',route=>route.fulfill({json:{profile:'minimal',plugins:deployed?[{
     id:'orchestra',version:'0.1.2',enabled:true,compatible:true,execution_supported:true,
-    granted_permissions:permissions,manifest:{name:'Orchestra',description:'可选独立项目',permissions},extensions:[],
+    granted_permissions:permissions,manifest:{name:'Orchestra',description:'Orchestra 旧描述',permissions},extensions:[],
     source:{deployment:{service_state:{status:'not_started',running:false},runtime:{native:{channels:['claude-native','claude-official']}}}},
   }]:[]}}));
   await page.route('**/api/plugins/orchestra/deploy',async route=>{

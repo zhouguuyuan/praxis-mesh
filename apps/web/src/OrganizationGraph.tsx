@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, MarkerType, Position, ReactFlow } from '@xyflow/react';
 import type { Edge, Node } from '@xyflow/react';
+import { runtimeLabel } from './data';
 import './OrganizationGraph.css';
 
 type GraphAgent = {id:string;runtime:string;lifecycle:string;work_status:string};
@@ -42,9 +43,9 @@ export function OrganizationGraph({agents,roles,appointments,messages,now}:{
           <strong>{name}</strong><span>{summary}</span><small>{recordId}</small>
         </div>}});
     }
-    agents.forEach((agent,index)=>node(`agent:${agent.id}`,'agent',agent.runtime,
+    agents.forEach((agent,index)=>node(`agent:${agent.id}`,'agent',runtimeLabel(agent.runtime),
       `${agent.lifecycle} / ${agent.work_status}`,agent.id,index,
-      `登记 Agent ${agent.id}；Runtime ${agent.runtime}；生命周期 ${agent.lifecycle}；工作状态 ${agent.work_status}。登记不证明当前在线。`));
+      `登记 Agent ${agent.id}；Runtime ${runtimeLabel(agent.runtime)}；生命周期 ${agent.lifecycle}；工作状态 ${agent.work_status}。登记不证明当前在线。`));
     roles.forEach((role,index)=>{
       const active=current.filter(item=>item.role_id===role.id&&item.status==='active').length;
       const reserved=current.filter(item=>item.role_id===role.id&&item.status==='switching').length;

@@ -27,7 +27,7 @@ PraxisMesh/
 └── pyproject.toml
 ```
 
-常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[Orchestra](https://github.com/zhouguuyuan/orchestra) 是独立 MIT 仓库的可选市场插件，不在本仓捆绑；保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
+常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[模型调度执行器](https://github.com/zhouguuyuan/orchestra) 是独立 MIT 仓库的可选市场插件，不在本仓捆绑；保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
 
 ## Agent 一条命令部署
 
@@ -42,7 +42,7 @@ python3 scripts/bootstrap.py --open-browser
 python3 scripts/bootstrap.py --open-browser --project /path/to/project
 ```
 
-它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。完整安装包含 MCP、ACP、插件管理依赖和 JS/TS 解析器。传入 `--project` 时会写入项目指南及 AGENTS.md 引用，输出只读 MCP 启动参数，不自动改写 MCP 客户端。默认向检测到的客户端部署 `praxismesh` 和 `praxismesh-skills`，重开客户端会话后使用。加 `--no-client-skills` 可跳过；显式 `--client` 改为只安装指定目标的两份技能与受支持的 Hook。不会接管已有服务或调用真实模型，Orchestra 从[插件市场](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
+它在独立实例中安装、构建工作台并以前台进程启动，只监听本机空闲端口；认证、数据库、首页及所选客户端接入全部成功后输出 `ready` JSON，token 只交给私有文件，不进入日志。完整安装包含 MCP、ACP、插件管理依赖和 JS/TS 解析器。传入 `--project` 时会写入项目指南及 AGENTS.md 引用，输出只读 MCP 启动参数，不自动改写 MCP 客户端。默认向检测到的客户端部署 `praxismesh` 和 `praxismesh-skills`，重开客户端会话后使用。加 `--no-client-skills` 可跳过；显式 `--client` 改为只安装指定目标的两份技能与受支持的 Hook。不会接管已有服务或调用真实模型，模型调度执行器从[服务连接](docs/PLUGINS.md#orchestra-可选插件)另行安装，不是平台内置组件。源码完整部署需要 Linux、Python ≥3.11（含 venv）、Node ≥22.12 和 npm；`--wheel` 可使用可信的本地含 UI 安装包而无需 Node，`--api-only` 明确选择仅 Core/API。
 
 Agent 的发现入口是 [AGENTS.md](AGENTS.md)；参数、前台进程管理、JSON 契约与失败恢复见 [部署说明](docs/AGENT_DEPLOYMENT.md)。
 
@@ -134,7 +134,7 @@ praxismesh run task_ID --runtime seatmux --seatmux-agent agy --model CONFIRMED_N
 praxismesh run task_ID --runtime claude-code --environment worktree --worktree-parent /path/to/isolated-worktrees
 ```
 
-市场部署 Orchestra 后可直接使用 `praxismesh orchestra on / off / status`，工作台也有对应按钮，不依赖源码目录。显式提供网关路径时使用当前宿主已有配置，不把生产配置内容复制进平台。外部适配器不自动增加 `--allow-tool`，不在失败后换通道重派；能力不支持时明确拒绝。
+在「模型调度 → 服务连接」部署执行器后，可检查服务状态。仅平台自管的服务可在此启停或切换版本。显式提供网关路径时使用当前宿主已有配置，不把生产配置内容复制进平台。外部适配器不自动增加 `--allow-tool`，不在失败后换通道重派；能力不支持时明确拒绝。
 
 ## MCP
 
@@ -181,7 +181,7 @@ PRAXISMESH_API_TARGET=http://127.0.0.1:8766 npm --prefix apps/web run dev -- --h
 
 ### 简洁网关视图
 
-工作台新增“网关”页，只读展示已连接的 Orchestra 服务的运行模型池、额度来源、当前／最近调用和已报告用量，不复制原控制台的路由、账号与配额写操作。启动所选平台服务时，显式加 `--gateway-url http://127.0.0.1:8000` 才连接网关；默认不请求、不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[网关工作台](docs/GATEWAY_WORKBENCH.md)。
+使用 `praxismesh open` 进入工作台。「本机算力」展示共享预算与资源余量。「模型调度」集中展示运行池、额度来源、当前／最近调用和已报告用量，可编辑候选顺序、选取任务执行目标、检查服务连接。候选保存不会发布，选择目标不会发起调用。网关地址由启动参数 `--gateway-url` 指定，不自动启动或重启已有服务。未知、过期和未计量的额度不会被显示成充足，失败来源也不会被伪装为空闲。连接方法、脱敏范围和验证边界见[模型调度](docs/GATEWAY_WORKBENCH.md)。
 
 ## 安全回收
 

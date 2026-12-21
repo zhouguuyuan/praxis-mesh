@@ -105,11 +105,11 @@ test('Orchestra目录读取失败不切换其他服务，不自动选择或重�
   let reads=0;
   await page.route('**/api/runtimes',route=>route.fulfill({json:{runtimes:[{id:'orchestra',available:true,capabilities:{}}]}}));
   await page.route('**/api/plugins/orchestra/execution-targets',route=>{
-    reads++;return route.fulfill({status:503,json:{detail:'插件自有服务不可连接'}});
+    reads++;return route.fulfill({status:503,json:{detail:'独立 Orchestra 未就绪；不回退到旧服务'}});
   });
   await page.getByRole('button',{name:'刷新数据',exact:true}).click();
   await page.getByLabel('选择 Runtime').selectOption('orchestra');
-  await expect(page.locator('.run-panel').getByRole('alert')).toContainText('插件自有服务不可连接');
+  await expect(page.locator('.run-panel').getByRole('alert')).toContainText('外部模型服务未就绪；不回退到旧服务');
   await expect(page.getByRole('button',{name:'开始执行',exact:true})).toBeDisabled();
   expect(reads).toBe(1);
   await page.getByRole('button',{name:'刷新执行目标',exact:true}).click();
@@ -268,7 +268,7 @@ test('旧版Orchestra无native_tasks能力时提示升级且不宣传原生可�
   await page.getByLabel('选择 Runtime').selectOption('orchestra');
   const mode=page.getByLabel('执行模式',{exact:true});
   await expect(mode.locator('option[value="native"]')).toHaveCount(0);
-  await expect(page.locator('.run-panel')).toContainText('请先在扩展页升级 Orchestra');
+  await expect(page.locator('.run-panel')).toContainText('请在「模型调度 → 服务连接」检查版本');
   expect(nativeReads).toBe(0);
 });
 

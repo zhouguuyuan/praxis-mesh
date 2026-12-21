@@ -36,7 +36,7 @@ test('真实平台登记目录、创建含验收目标的任务并扫描项目',
     await page.locator('.inspector').getByText('分析依据',{exact:true}).click();
     await expect(page.locator('.inspector')).toContainText('尚未专项评估，不能据此判断低风险');
     await page.screenshot({path:testInfo.outputPath('real-local-platform.png'),fullPage:true});
-    await page.getByRole('button',{name:'网关',exact:true}).click();
+    await page.getByRole('button',{name:'模型调度',exact:true}).click();
     await page.getByText('高级：任务能力建议',{exact:true}).click();
     await page.getByRole('button',{name:'计算需求建议，不执行模型',exact:true}).click();
     await expect(page.getByRole('heading',{name:/建议等级/})).toBeVisible();
