@@ -4,7 +4,7 @@ import { request } from './api';
 import './RunOptions.css';
 
 interface Target { id:string;model:string;channel:string;task_supported:boolean;available:boolean;reason:string|null }
-interface Catalog { source:'running';executed:false;targets:Target[] }
+export interface Catalog { source:'running';executed:false;targets:Target[] }
 interface NativeChannel { id:string;task_supported:boolean;available:boolean;reason:string|null;authentication_verified:false;generation_verified:false;served_model:null;selected_account:null }
 interface NativeCatalog { schema:'orchestra.execution-targets.v1';source:'unconfigured';executed:false;availability_scope:'local_prerequisites_only';channels:NativeChannel[] }
 type ExecutionMode = 'managed'|'native';
@@ -41,7 +41,8 @@ export function useRunOptions(runtime:string,taskId:string,connectionRevision:nu
     ...(model?{model}:{}),
     ...(seconds!==undefined&&!timeoutError?{timeout:seconds}:{}),
   };
-  return {value,mode,nativeSupported,change,catalog,nativeCatalog,blocker,parameters};
+  const chooseTarget=(model:string)=>setSaved({...value,key:JSON.stringify([taskId,'orchestra',connectionRevision]),mode:'managed',channel:'',model});
+  return {value,mode,nativeSupported,change,chooseTarget,catalog,nativeCatalog,blocker,parameters};
 }
 
 export function RunOptions({runtime,state,disabled}:{runtime:string;state:ReturnType<typeof useRunOptions>;disabled:boolean}) {
@@ -72,7 +73,7 @@ export function RunOptions({runtime,state,disabled}:{runtime:string;state:Return
         </select></label>
         <p className="hint">选择的是目标 ID，不是模型名。目录只描述运行配置与本地前提；账号认证、额度、原生权限和模型任务均未由目录验证。</p>
         {catalog.isError&&<p className="error-box" role="alert">{catalog.error.message}</p>}
-        {catalog.isSuccess&&!catalog.data.targets.some(target=>target.task_supported&&target.available)&&<p className="hint">尚无满足本地执行前提的任务目标。请从扩展页打开 Orchestra 控制台，配置目标并按其发布流程生效后刷新；候选不等于运行配置。</p>}
+        {catalog.isSuccess&&!catalog.data.targets.some(target=>target.task_supported&&target.available)&&<p className="hint">尚无满足本地执行前提的任务目标。请在网关页检查模型池，按实例发布流程生效后刷新；候选不等于运行配置。</p>}
         <button className="quiet-button" type="button" disabled={disabled||catalog.isFetching} onClick={()=>void catalog.refetch()}>刷新执行目标</button>
         {catalog.data?.targets.filter(target=>!target.available).map(target=><p className="hint" key={target.id}>{target.id}：{target.reason??'此目标当前不可用于任务。'}</p>)}
       </>}

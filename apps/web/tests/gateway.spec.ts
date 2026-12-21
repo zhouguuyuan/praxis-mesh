@@ -31,7 +31,7 @@ test('未配置时提供连接指导而不假装离线', async ({page}) => {
   await fixture(page, unconfigured);
   await page.goto('/?page=gateway');
   await expect(page.getByText('网关尚未连接',{exact:true})).toBeVisible();
-  await expect(page.getByText('praxismesh serve --gateway-url http://127.0.0.1:8000',{exact:true})).toBeVisible();
+  await expect(page.getByText('orchestra url',{exact:true})).toBeVisible();
   await expect(page.getByText('离线',{exact:true})).toHaveCount(0);
 });
 

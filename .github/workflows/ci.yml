@@ -54,7 +54,7 @@ jobs:
       - name: Check offline Core overhead plans, actual role tasks and failure evidence
         run: python -m pytest tests/test_core_overhead.py -q
       - name: Check one-time browser login and native opener
-        run: python -m pytest tests/test_browser_auth.py tests/test_workbench_open.py -q
+        run: python -m pytest tests/test_browser_auth.py tests/test_workbench_open.py tests/test_workbench.py -q
       - name: Check bootstrap, private credentials and authenticated readiness
         run: python -m pytest tests/test_bootstrap.py tests/test_serve_credentials.py tests/test_health_api.py -q
       - name: Check API and context
@@ -218,7 +218,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Check fixtures and actual local API connection
         working-directory: apps/web
-        run: npx playwright test tests/workbench.spec.ts tests/platform.spec.ts --reporter=line
+        run: npx playwright test tests/workbench.spec.ts tests/platform.spec.ts tests/desk.spec.ts --reporter=line
       - name: Check one-click project recognition and candidate pool editing
         working-directory: apps/web
         run: npx playwright test tests/usability.spec.ts --reporter=line

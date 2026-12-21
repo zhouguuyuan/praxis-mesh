@@ -29,12 +29,22 @@ app = create_app(allowed_origins=("http://127.0.0.1:5173",))
 
 前端开发代理默认指向本机 8765 端口，可用 `PRAXISMESH_API_TARGET` 选择其他本机服务，不能将其指向外部主机。没有默认公网监听、隧道或远程部署。
 
+## 统一入口
+
+使用 `praxismesh open` 登录当前本机工作台，不需要另开网关或算力监控页面。按 Ctrl / ⌘ + K 可按路径切换目录、打开当前空间的任务或跳转功能页。首页列出最近创建的 5 个任务；任务页按状态筛选、查看近 14 个本地日的创建数。运行记录页选择一行可回到对应任务和原始日志。
+
+选中任务后，进入「网关」查看运行池和插件执行目录，点「用于当前任务」只预填托管目标。仍要在任务页确认并开始执行；本机前提满足不代表认证、生成或目标验收成功。外部绑定的 Orchestra 不提供插件启停开关。服务端仍使用既有内部连接，浏览器数据请求只访问工作台同源 API。
+
+「本机算力」按共享池的整单元展示可新增量，区别于系统当前可用量；读数不是预留。采样失败时点刷新，不应把未知当作空闲。工作台复用 [Lucide](https://lucide.dev/)（ISC，含 MIT 来源图标）、[Radix Dialog](https://www.radix-ui.com/primitives/docs/components/dialog) 和 [TanStack Query](https://tanstack.com/query/)（MIT），沿用打包许可与查询缓存，不增加外部图表服务、字体或 CDN。
+
 ## 接口
 
 | 方法与路径 | 输入／结果 |
 | --- | --- |
 | GET `/api/workspaces` | `{workspaces: [...]}` |
 | POST `/api/workspaces` | `{path, kind}`；kind 为 temporary／persistent／external；只登记、不移动源码 |
+| GET `/api/system/resources` | 当前共享预算的整核与内存单元、保护水位、承诺与压力读数；无路径、租约内容和环境变量。 |
+| GET `/api/workspaces/{id}/runs` | `{runs: [...]}`，此空间最近 20 条，按创建时间和 ID 倒序，只返回运行与任务 ID、Runtime、状态、时间。 |
 | GET `/api/tasks?workspace_id=...` | `{tasks: [...]}` |
 | POST `/api/tasks` | `{workspace_id, goal, acceptance, context?, constraints?}`；验收条件不得为空 |
 | GET `/api/tasks/{id}/runs` | `{runs: [...]}` |

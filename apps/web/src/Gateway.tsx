@@ -1,27 +1,9 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { GatewayPools } from './GatewayPools';
-import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
-import { request } from './api';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import './Gateway.css';
 
-type SectionStatus = 'ok' | 'error';
-type GatewayView = {
-  schema: string; configured: boolean; url: string | null; sampled_at: number;
-  status: 'disabled' | 'online' | 'partial' | 'unreachable';
-  health: { status: SectionStatus; error: string | null; active: ActiveCall[]; recent: RecentCall[]; usage: Usage[] };
-  models: { status: SectionStatus; error: string | null; providers: Provider[]; pools: Pool[] };
-  quota: { status: SectionStatus; error: string | null; providers: QuotaProvider[] };
-};
-type ActiveCall = { alias: string; provider: string; model: string; phase: string; elapsed_s: number | null };
-type RecentCall = { ts: number | null; alias: string; provider: string; model: string; status: number | null; error_class: string; latency_s: number | null };
-type Usage = { provider: string; requests: number | null; errors: number | null; input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; usage_complete: boolean | null };
-type Provider = { id: string; models: string[] };
-type Pool = { id: string; targets: { id: string; model: string; provider: string | null; agent: string | null }[] };
-type QuotaProvider = { id: string; billing: string; metered: boolean | null; windows: QuotaWindow[] };
-type QuotaWindow = { window: string; source: string; stale: boolean | null; official_percent: number | null; used: number | null; limit: number | null; remaining: number | null; reset_in_s: number | null; fetched_age_s: number | null };
-
-const statusText: Record<GatewayView['status'], string> = { disabled: '未配置', online: '在线', partial: '部分可用', unreachable: '无法连接' };
+import { useGateway, poolLabel, statusText, type SectionStatus, type GatewayView, type QuotaWindow } from './gatewayData';
 const sectionText: Record<SectionStatus, string> = { ok: '已读取', error: '读取失败' };
 const value = (item: number | string | null | undefined) => item == null ? '未提供' : String(item);
 const seconds = (item: number | null) => item == null ? '未知' : `${item.toFixed(1)} 秒`;
@@ -45,14 +27,9 @@ function QuotaReading({ item, metered }: { item: QuotaWindow; metered: boolean |
   return <span className="gateway-unknown">未知</span>;
 }
 
-const poolLabel=(id:string)=>({'agentos-superior':'Super','agentos-subordinate':'Sub'} as Record<string,string>)[id]??id;
 export function Gateway() {
   const [manage,setManage]=useState(false);
-  const gateway = useQuery({ queryKey: ['gateway'], queryFn: async () => {
-    const data=await request<GatewayView>('/gateway');
-    if(data.schema!=='praxismesh.gateway-view/1'||typeof data.configured!=='boolean')throw new Error('网关接口版本不兼容，请检查平台版本。');
-    return data;
-  }, retry: false });
+  const gateway = useGateway();
   const snapshot = gateway.data;
   return <section className="gateway-page" aria-label="LLM 网关只读视图">
     <header className="gateway-hero">
@@ -63,7 +40,7 @@ export function Gateway() {
     {gateway.isError && !snapshot && <div className="error-box" role="alert"><AlertTriangle size={16} /><span>网关状态读取失败：{gateway.error instanceof Error ? gateway.error.message : String(gateway.error)} <button className="quiet-button" type="button" onClick={() => void gateway.refetch()}>重试</button></span></div>}
     {gateway.isError && snapshot && <div className="gateway-stale" role="alert"><AlertTriangle size={15} />刷新失败，以下内容是已过时的上次快照。<button className="quiet-button" type="button" onClick={() => void gateway.refetch()}>重试</button></div>}
     {snapshot && <>
-      {!snapshot.configured ? <section className="gateway-unconfigured"><Status value="disabled" /><h2>网关尚未连接</h2><p>这里不会把未配置误称为离线。配置网关后，工作台才会展示它的运行快照。</p><code>praxismesh serve --gateway-url http://127.0.0.1:8000</code></section> : <section className="gateway-overview"><div><span className="gateway-label">连接概况</span><Status value={snapshot.status} /><p>HTTP 可达不代表模型认证成功，也不代表任务已成功完成。</p></div><dl><div><dt>地址</dt><dd>{snapshot.url ?? '未知'}</dd></div><div><dt>采样时间</dt><dd>{sampled(snapshot.sampled_at)}</dd></div></dl>{snapshot.url && <a className="quiet-button gateway-console" href={`${snapshot.url.replace(/\/$/, '')}/dashboard`} target="_blank" rel="noreferrer noopener">打开原网关控制台 <ExternalLink size={13} /></a>}</section>}
+      {!snapshot.configured ? <section className="gateway-unconfigured"><Status value="disabled" /><h2>网关尚未连接</h2><p>这里不会把未配置误称为离线。配置网关后，工作台才会展示它的运行快照。</p><code>orchestra url</code></section> : <section className="gateway-overview"><div><span className="gateway-label">连接概况</span><Status value={snapshot.status} /><p>HTTP 可达不代表模型认证成功，也不代表任务已成功完成。</p></div><dl><div><dt>地址</dt><dd>{snapshot.url ?? '未知'}</dd></div><div><dt>采样时间</dt><dd>{sampled(snapshot.sampled_at)}</dd></div></dl></section>}
       {snapshot.configured && <>
         <button className="primary-button gateway-manage-button" type="button" aria-expanded={manage} onClick={()=>setManage(!manage)}>{manage?'收起模型池管理':'管理 Super / Sub'}</button>
         {manage&&<GatewayPools/>}

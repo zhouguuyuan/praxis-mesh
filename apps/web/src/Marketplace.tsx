@@ -5,12 +5,12 @@ import { request } from './api';
 import './Marketplace.css';
 
 interface Entry { id:string;repository:string;revision:string;version:string;description:string;deployment_permissions:string[] }
-interface Service { status:string;running?:boolean;url?:string;provider_status?:string }
+interface Service { owner?:string;status:string;running?:boolean;url?:string;provider_status?:string }
 interface Installed { id:string;version:string;enabled:boolean;source?:{deployment?:{service_state?:Service;previous_version?:string;runtime?:{native?:unknown}}} }
 interface Deployment { status:string;service?:Service;changed:boolean }
 interface Selection { entry:Entry;action:'deploy'|'upgrade'|'activate';version:string }
 
-export function Marketplace() {
+export function Marketplace({onGateway}:{onGateway:()=>void}) {
   const cache=useQueryClient();
   const [selected,setSelected]=useState<Selection>();
   const [grants,setGrants]=useState<string[]>([]);
@@ -44,22 +44,27 @@ export function Marketplace() {
       const current=installed.data?.plugins.find(plugin=>plugin.id===entry.id);
       const deployed=current?.source?.deployment;
       const observed=service.variables?.id===entry.id&&service.isSuccess?service.data:deployed?.service_state;
+      const external=deployed?.service_state?.owner==='external';
       const previous=deployed?.previous_version;
       return <article className="marketplace-entry" key={entry.id}>
         <div><h3>{entry.id==='orchestra'?'Orchestra':entry.id}</h3><p>{entry.description}</p>
           <p className="hint">独立 MIT 项目 · 版本 {entry.version} · 固定提交 {entry.revision.slice(0,12)}</p>
           <a href={`https://github.com/${entry.repository}`} target="_blank" rel="noreferrer">查看独立源码与许可</a>
           {deployed&&<p className="hint">已部署版本 {current.version}</p>}
-          {deployed&&<p role="status">{observed?.status==='ready'?'本机服务已就绪':observed?.status==='off'?'服务已停止':observed?.status==='not_started'?'仅安装执行器，服务未启动':'软件已部署，服务状态待确认'}{!!deployed.runtime?.native&&'；此版本声明免网关原生任务，仍须检查本机 CLI 与原生权限'}；Provider 与模型任务尚未验收。</p>}
-          {observed?.url&&<p className="hint">本机地址：{observed.url} {observed.status==='ready'&&<a href={observed.url} target="_blank" rel="noreferrer">打开 Orchestra 控制台</a>}</p>}
+          {deployed&&<p role="status">{service.variables?.id===entry.id&&service.isError?'状态刷新失败':observed?.status==='ready'?'上次检查：本机服务已就绪':observed?.status==='off'?'服务已停止':observed?.status==='not_started'?'仅安装执行器，服务未启动':'软件已部署，服务状态待确认'}{!!deployed.runtime?.native&&'；此版本声明免网关原生任务，仍须检查本机 CLI 与原生权限'}；Provider 与模型任务尚未验收。</p>}
+          {external&&<p className="hint">已绑定独立实例，启停与升级由实例管理。</p>}
+          {observed?.url&&<button className="quiet-button" onClick={onGateway}>查看网关与模型池</button>}
+          {!external&&observed?.url&&<p className="hint">{observed.url} {observed.status==='ready'&&<a href={observed.url} target="_blank" rel="noreferrer">打开 Orchestra 控制台</a>}</p>}
         </div>
         <div className="actions">
           {!deployed&&<button className="primary-button" disabled={busy||installed.isPending||!!installed.error} onClick={()=>choose(entry,'deploy')}>部署并启用</button>}
           {deployed&&<>
-            {current.version!==entry.version&&<button className="primary-button" disabled={busy} onClick={()=>choose(entry,'upgrade')}>升级到 {entry.version}</button>}
-            {previous&&previous!==current.version&&<button className="secondary-button" disabled={busy} onClick={()=>choose(entry,'activate',previous)}>切回 {previous}</button>}
+            {!external&&current.version!==entry.version&&<button className="primary-button" disabled={busy} onClick={()=>choose(entry,'upgrade')}>升级到 {entry.version}</button>}
+            {!external&&previous&&previous!==current.version&&<button className="secondary-button" disabled={busy} onClick={()=>choose(entry,'activate',previous)}>切回 {previous}</button>}
+            {!external&&<>
             <button className="primary-button" disabled={busy||!current.enabled} onClick={()=>service.mutate({id:entry.id,action:'on'})}>启用服务</button>
             <button className="secondary-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'off'})}>停用服务</button>
+            </>}
             <button className="quiet-button" disabled={busy} onClick={()=>service.mutate({id:entry.id,action:'status'})}>刷新状态</button>
           </>}
         </div>

@@ -18,6 +18,19 @@ function installedPlugin(version:string,previous?:string) {
     source:{deployment:{previous_version:previous,service_state:{status:'ready',running:true,url:version==='0.1.2'?'http://127.0.0.1:18081':'http://127.0.0.1:18080'}}}};
 }
 
+test('绑定的独立 Orchestra 只允许检查状态并在工作台查看模型池',async({page})=>{
+  const plugin=installedPlugin('0.1.1','0.1.0');
+  Object.assign(plugin.source.deployment.service_state,{owner:'external'});
+  await page.route('**/api/plugins/marketplace',r=>r.fulfill({json:{plugins:[entry]}}));
+  await page.route('**/api/plugins',r=>r.fulfill({json:{profile:'minimal',plugins:[plugin]}}));
+  const market=await openMarketplace(page);
+  await expect(market).toContainText('已绑定独立实例');
+  await expect(market.getByRole('button',{name:/启用服务|停用服务|升级到|切回/})).toHaveCount(0);
+  await expect(market.getByRole('link',{name:'打开 Orchestra 控制台'})).toHaveCount(0);
+  await market.getByRole('button',{name:'查看网关与模型池'}).click();
+  await expect(page).toHaveURL(/page=gateway/);
+});
+
 test('市场固定来源、明确授权、一键部署和常驻开关的手机布局',async({page},testInfo)=>{
   let deployed=false;
   let running=true;

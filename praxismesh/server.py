@@ -362,6 +362,17 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     async def missing_path(request: Request, exc: FileNotFoundError):
         return JSONResponse({"detail": str(exc)}, status_code=404)
 
+    from . import workbench
+
+    @app.get("/api/system/resources")
+    def resources():
+        return workbench.resources()
+
+    @app.get("/api/workspaces/{workspace_id}/runs")
+    def recent_runs(workspace_id: str):
+        with platform() as service:
+            return workbench.recent_runs(service, workspace_id)
+
     @app.get("/api/health")
     def health():
         # 经过与其他 API 相同的认证；真实打开持久库，不把进程存活当作可用。
@@ -896,6 +907,10 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             "semantic_analysis": {"enabled": True, "reason": "显式选择 Sub/Super Runtime 和有界预算；默认不执行、不选择账号、不自动重放"},
             "memory_management": {"enabled": True, "reason": "仅当前 Workspace 显式写入、更新或失效；不永久删除、不扩大指令优先级"},
             "web_workbench": app.state.web_workbench,
+            "agent_setup": {"enabled": find_spec("tomlkit") is not None and any(
+                getattr(route, "path", None) == "/api/agent-setup" for route in app.routes)},
+            "deployment_report": {"enabled": any(
+                getattr(route, "path", None) == "/api/system/deployment" for route in app.routes)},
             "automation_management": {"enabled": True, "reason": "持久队列与显式 tick；默认 disabled，没有后台守护进程"},
             "client_capabilities": {"enabled": True, "reason": "有界只读 Skills/Hooks 发现；接入写入复用显式 integration producer，不证明当前会话加载"},
             "plugin_management": {"enabled": find_spec("packaging") is not None, "reason": "声明式插件管理；第三方进程没有 OS 沙箱时仍 Unsupported"},

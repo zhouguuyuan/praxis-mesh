@@ -37,7 +37,8 @@ export function useTaskCommands(taskId:string, onCreated:(task:Task)=>void) {
     return cache.invalidateQueries({queryKey:['tasks',workspaceId]});
   }
   async function refreshRun(_:unknown,target:Target) {
-    await Promise.all([cache.invalidateQueries({queryKey:['runs',target.taskId]}),refreshWorkspace(target.workspaceId)]);
+    await Promise.all([cache.invalidateQueries({queryKey:['runs',target.taskId]}),
+      cache.invalidateQueries({queryKey:['recent-runs',target.workspaceId]}),refreshWorkspace(target.workspaceId)]);
   }
   const addTask = useCommand<Definition,Task>('task-create','',input=>['/tasks',input],task=>{
     cache.setQueryData<Task[]>(['tasks',task.workspace_id],current=>[...(current??[]).filter(item=>item.id!==task.id),task]);

@@ -1,0 +1,142 @@
+import { useEffect, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, Blocks, Bot, CheckCheck, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
+import type { Task, Workspace } from './data';
+import { formatTime, statusLabel, statusTone } from './data';
+import { request } from './api';
+import type { Catalog } from './RunOptions';
+import { poolLabel, statusText, useGateway } from './gatewayData';
+import { Resources } from './Resources';
+
+export const pages = [
+  ['overview','概览',LayoutGrid], ['tasks','任务',ListTodo], ['runs','运行记录',History],
+  ['workspaces','工作空间',Folder], ['intelligence','项目认知',Network], ['changes','代码变更',GitCompareArrows],
+  ['agents','Agent',Bot], ['memory','记忆',Blocks], ['automation','自动化',Timer],
+  ['gateway','网关',Orbit], ['resources','本机算力',Cpu], ['extensions','扩展',Puzzle], ['settings','设置',Settings],
+] as const;
+export type Page=typeof pages[number][0];
+type Go=(page:Page)=>void;
+type PickTask=(id:string,runId?:string)=>void;
+
+export function Mark() {
+  return <svg viewBox="0 0 48 48" width="46" height="46" fill="none" aria-hidden="true">
+    <path d="M5 14 24 3l19 11v11L24 36 5 25Z" stroke="currentColor" strokeWidth="4" strokeLinejoin="round"/>
+    <path d="m5 14 19 11 19-11M24 25v19M5 35l19 10 19-10" stroke="currentColor" strokeWidth="4" strokeLinejoin="round"/>
+    <path d="M15 14 24 9l9 5-9 5Z" fill="currentColor"/>
+  </svg>;
+}
+
+export function Finder({workspaces,tasks,go,select,pick,dark,toggle}:{
+  workspaces:Workspace[];tasks:Task[];go:Go;select:(id:string)=>void;pick:PickTask;dark:boolean;toggle:()=>void;
+}) {
+  const [open,setOpen]=useState(false);
+  const [term,setTerm]=useState('');
+  useEffect(()=>{
+    function key(e:KeyboardEvent){
+      if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('[role="dialog"]')){
+        e.preventDefault();setOpen(true);
+      }
+    }
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[]);
+  const match=(text:string)=>text.toLowerCase().includes(term.trim().toLowerCase());
+  const actions=open?[
+    ...pages.filter(([key,label])=>match(`${label} ${key} ${key==='gateway'?'模型池 orchestra':key==='resources'?'machinepilot':''}`))
+      .map(([key,label,Icon])=>({label,Icon,act:()=>go(key)})),
+    ...[dark?'切换浅色主题':'切换深色主题'].filter(match).map(label=>({label,Icon:dark?Sun:Moon,act:toggle})),
+    ...tasks.filter(t=>match(`${t.goal} ${t.id}`)).slice(-8).reverse().map(t=>({label:t.goal,Icon:ListTodo,act:()=>pick(t.id)})),
+    ...workspaces.filter(w=>match(w.root)).slice(0,30).map(w=>({label:w.root,Icon:Folder,act:()=>select(w.id)})),
+  ]:[];
+  const run=(action:()=>void)=>{setOpen(false);setTerm('');action();};
+  return <Dialog.Root open={open} onOpenChange={value=>{setOpen(value);setTerm('');}}>
+    <Dialog.Trigger className="finder-trigger" aria-label="快速切换"><Search/><span>搜索与切换</span><kbd>Ctrl K</kbd></Dialog.Trigger>
+    <Dialog.Portal><Dialog.Overlay className="dialog-overlay"/><Dialog.Content className="dialog-content finder" onKeyDown={event=>{
+      if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+      const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('input,.finder-list button'));
+      const index=items.indexOf(document.activeElement as HTMLElement);
+      event.preventDefault();items[(index+(event.key==='ArrowUp'?-1:1)+items.length)%items.length].focus();
+    }}>
+      <Dialog.Title>快速切换</Dialog.Title><Dialog.Close className="icon-button dialog-close" aria-label="关闭"><X/></Dialog.Close>
+      <Dialog.Description>搜索页面、当前空间的任务或目录路径。用方向键选择，回车打开。</Dialog.Description>
+      <input type="search" aria-label="查找页面、任务或工作空间" value={term} onChange={e=>setTerm(e.target.value)} onKeyDown={e=>{
+        if(e.key==='Enter'&&!e.nativeEvent.isComposing&&actions.length)run(actions[0].act);
+      }}/>
+      <div className="finder-list">{actions.map(({Icon,label,act},i)=><button key={i} onClick={()=>run(act)}><Icon/>{label}</button>)}
+        {!actions.length&&<p>没有匹配结果，请换个关键词。</p>}</div>
+    </Dialog.Content></Dialog.Portal>
+  </Dialog.Root>;
+}
+
+export function Banner({workspace,go,children}:{workspace?:Workspace;go:Go;children:React.ReactNode}) {
+  return <section className="desk-banner">
+    <svg aria-hidden="true" viewBox="0 0 520 220" preserveAspectRatio="xMidYMid slice" fill="none">
+      {Array.from({length:31},(_,i)=><path key={i} stroke={i%5===0?'#e1fbff':'#87e7f7'} strokeOpacity={i%5===0?.9:.55} strokeWidth={i%5===0?1.7:1}
+        d={`M-15 ${185+i*3} C120 ${210-i*7} 125 ${-72+i*6} 266 ${70+i*4} S420 ${225-i*7} 545 ${-45+i*4}`}/>)}
+      {Array.from({length:21},(_,i)=><path key={i} stroke="#d1c6ff" strokeOpacity=".64" d={`M80 240 Q${180+i*4} ${180-i*7} 310 ${148-i*4}T550 ${70+i*5}`}/>)}
+    </svg>
+    <div><h1>{workspace?.root.split('/').pop()||'PraxisMesh 工作台'}</h1>
+      <p>{workspace?.root??'接入本机目录，开始第一个任务。'}</p>
+      <div className="banner-tools">{workspace&&<><button onClick={()=>go('intelligence')}><Network/>查看项目</button><button onClick={()=>go('changes')}><GitCompareArrows/>查看变更</button></>}{children}</div>
+    </div>
+  </section>;
+}
+
+type Recent={id:string;task_id:string;runtime:string;created_at:number;status:string};
+export function RecentRuns({id,tasks,pick,go}:{id:string;tasks:Task[];pick:PickTask;go?:Go}) {
+  const runs=useQuery({queryKey:['recent-runs',id],queryFn:()=>request<{runs:Recent[]}>(`/workspaces/${encodeURIComponent(id)}/runs`)});
+  const rows=runs.data?.runs;
+  return <section className="desk-block" aria-label="最近运行">
+    <header><History/><h2>{go?'最近运行':'最近 20 次运行'}</h2>{go&&<button className="quiet-button" onClick={()=>go('runs')}>查看记录 <ArrowRight/></button>}</header>
+    {runs.isPending?<p>正在读取运行记录…</p>:runs.isError||!rows?<p>记录不可用。<button className="quiet-button" onClick={()=>void runs.refetch()}>重试</button></p>:
+      !rows.length?<p className="muted">此空间还没有运行记录。选择任务并开始执行后，可在这里查看日志。</p>:
+      rows.slice(0,go?4:20).map(row=><button key={row.id} className="desk-row" onClick={()=>pick(row.task_id,row.id)}>
+        <CircuitBoard/><span><strong>{tasks.find(t=>t.id===row.task_id)?.goal??row.task_id}</strong><small>{row.runtime}　{formatTime(row.created_at)}</small></span>
+        <span className={`badge ${statusTone(row.status)}`}><i/>{statusLabel(row.status)}</span><ChevronRight/>
+      </button>)}
+  </section>;
+}
+
+export function ModelPanel({go,revision,detail=false,onPick}:{go:Go;revision:number;detail?:boolean;onPick?:(target:string)=>void}) {
+  const gateway=useGateway();
+  const snapshot=gateway.isSuccess?gateway.data:undefined;
+  const catalog=useQuery({queryKey:['plugin-execution-targets','orchestra',revision],
+    queryFn:async()=>{
+      const result=await request<Catalog>('/plugins/orchestra/execution-targets');
+      if(!Array.isArray(result.targets))throw new Error('执行目录格式不兼容，请检查插件版本。');
+      return result;
+    },enabled:detail});
+  return <section className="desk-block model-panel" aria-label="Orchestra 模型池">
+    <header><Orbit/><h2>Orchestra</h2><button className="quiet-button" onClick={()=>go(detail?'extensions':'gateway')}>{detail?'插件管理':'模型池'} <ArrowRight/></button></header>
+    {!detail&&<>
+      <p className="desk-note">{snapshot?.status==='online'?<CheckCheck/>:<Orbit/>}网关{snapshot?statusText[snapshot.status]:gateway.isPending?'读取中…':'状态未知'}</p>
+      {snapshot?.models.status==='ok'&&snapshot.models.pools.map(pool=><button className="desk-row" key={pool.id} onClick={()=>go('gateway')}>
+        <span><strong>{poolLabel(pool.id)}</strong><small>{pool.targets[0]?`首选：${pool.targets[0].model}`:'暂无成员'}</small></span><b>{pool.targets.length} 个</b><ChevronRight/>
+      </button>)}
+    </>}
+    {detail&&<><p className="muted">插件执行目录只检查本机前提，不代表已认证或有额度。{onPick?'可将目标带回所选任务，不会自动执行。':'在任务页选中任务后，可在这里指定执行目标。'}</p>
+      {catalog.isPending?<p>正在读取执行目标…</p>:catalog.isError?<p role="alert">{catalog.error.message} <button className="quiet-button" onClick={()=>void catalog.refetch()}>重试目录</button></p>:
+        catalog.data.targets.length?catalog.data.targets.map(t=><div className="desk-row" key={t.id}>
+          <Bot/><span><strong>{t.model}</strong><small>{t.id}　{t.channel}</small></span>
+          {t.task_supported&&t.available?(onPick?<button className="secondary-button" onClick={()=>onPick(t.id)}>用于当前任务</button>:<span>本机前提满足</span>):<span>{t.reason||'不可用于任务'}</span>}
+        </div>):<p>执行目录为空。</p>}
+    </>}
+  </section>;
+}
+
+export function Overview({workspace,tasks,pick,go,revision,children}:{workspace?:Workspace;tasks:Task[];pick:PickTask;go:Go;revision:number;children:React.ReactNode}) {
+  return <div className="desk-grid"><div>
+    {workspace&&<section className="desk-block"><header><ListTodo/><h2>当前任务</h2><button className="quiet-button" onClick={()=>go('tasks')}>查看任务 <ArrowRight/></button></header>{children}</section>}
+    {workspace?<RecentRuns id={workspace.id} tasks={tasks} pick={pick} go={go}/>:<section className="desk-block"><h2>从一个工作空间开始</h2><p>接入现有目录即可创建任务。不会移动源文件或调用模型。</p></section>}
+  </div><div><Resources open={()=>go('resources')}/><ModelPanel go={go} revision={revision}/></div></div>;
+}
+
+export function Deployment() {
+  const report=useQuery({queryKey:['deployment'],queryFn:()=>request<{install_method:string;scenario:string;ok:boolean;problems:{code:string;message:string}[]}>('/system/deployment')});
+  return <section className="desk-block"><h2>本机部署</h2>{report.isSuccess?<>
+    <p>{report.data.install_method} / {report.data.scenario}：{report.data.ok?'检查通过':'需要检查'}</p>
+    {report.data.problems.map(p=><p key={p.code}>{p.message}</p>)}
+    <details><summary>完整部署报告与维护命令</summary><pre>{JSON.stringify(report.data,null,2)}</pre></details>
+  </>:<p>{report.error?.message??'正在检查部署…'}</p>}</section>;
+}
