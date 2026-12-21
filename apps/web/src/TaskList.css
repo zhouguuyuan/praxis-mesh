@@ -13,14 +13,14 @@
   flex-direction: column;
   gap: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .task-filter-search { flex-basis: 220px; }
 .task-filter input, .task-filter select { width: 100%; max-width: none; }
-.task-list-summary { color: var(--muted); font-size: 11px; margin: 8px 0 2px; }
+.task-list-summary { color: var(--muted); font-size: 13px; margin: 8px 0 2px; }
 .task-filter-empty { padding: 30px 10px; text-align: center; color: var(--muted); }
-.task-filter-empty p { margin-bottom: 12px; font-size: 12px; }
+.task-filter-empty p { margin-bottom: 12px; font-size: 13px; }
 
 .task-range, .task-pager { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .task-range { justify-content:space-between; }

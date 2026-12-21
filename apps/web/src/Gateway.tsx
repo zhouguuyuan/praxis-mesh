@@ -30,8 +30,8 @@ function QuotaReading({ item, metered }: { item: QuotaWindow; metered: boolean |
 
 const sections=[['pools','模型池',Layers],['targets','执行目标',Bot],['service','服务连接',Plug]] as const;
 
-export function Gateway({children,advice}:{children:React.ReactNode;advice:React.ReactNode}) {
-  const [view,setView]=useState<typeof sections[number][0]>('pools');
+type View=typeof sections[number][0];
+export function Gateway({children,advice,view,setView}:{children:React.ReactNode;advice:React.ReactNode;view:View;setView:(view:View)=>void}) {
   const [manage,setManage]=useState(false);
   const gateway = useGateway();
   const snapshot = gateway.data;

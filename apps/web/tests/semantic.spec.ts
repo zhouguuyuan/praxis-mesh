@@ -62,6 +62,12 @@ test('显式 Sub/Super 分析、真实 Task/Run、语义图区划与缓存复用
     }).toBe(true);
     await panel.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath('semantic-analysis-phone.png'),fullPage:true});
+    await panel.getByRole('button',{name:'打开运行日志'}).first().click();
+    await expect(page.getByRole('region',{name:'Run 原始日志'})).toContainText('browser-semantic-fixture-');
+    await page.goBack();
+    await expect(page.getByLabel('模型推断语义区划关系图')).toBeVisible();
+    await expect(panel).toContainText('复用历史记录，不重新调用');
+    expect(requests).toBe(2);
     // 外部调用扫描只能经事件更新网页，不能依赖页面 mutation 或重发模型请求。
     await mkdir(join(root,'newer'));await writeFile(join(root,'newer','main.py'),'def added():\n    return 2\n');
     const scanned=await page.request.post(`/api/workspaces/${workspace.id}/scan`,{headers});

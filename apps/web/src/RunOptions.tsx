@@ -10,6 +10,15 @@ interface NativeChannel { id:string;task_supported:boolean;available:boolean;rea
 interface NativeCatalog { schema:'orchestra.execution-targets.v1';source:'unconfigured';executed:false;availability_scope:'local_prerequisites_only';channels:NativeChannel[] }
 type ExecutionMode = 'managed'|'native';
 
+export function useExecutionTargets(revision:number,enabled:boolean) {
+  return useQuery({queryKey:['plugin-execution-targets','orchestra',revision],enabled,retry:false,
+    queryFn:async()=>{
+      const result=await request<Catalog>('/plugins/orchestra/execution-targets');
+      if(!Array.isArray(result.targets))throw new Error('执行目录格式不兼容，请检查执行器版本。');
+      return result;
+    }});
+}
+
 export function useRunOptions(runtime:string,taskId:string,connectionRevision:number,nativeSupported=false) {
   const key=JSON.stringify([taskId,runtime,connectionRevision]);
   const [saved,setSaved]=useState<{key:string;mode:ExecutionMode;channel:string;model:string;timeout:string}>({key,mode:'managed',channel:'',model:'',timeout:''});
@@ -20,8 +29,7 @@ export function useRunOptions(runtime:string,taskId:string,connectionRevision:nu
     else if(field==='channel')setSaved({...value,channel:text,model:''});
     else setSaved({...value,[field]:text});
   };
-  const catalog=useQuery({queryKey:['plugin-execution-targets',runtime,connectionRevision],
-    queryFn:()=>request<Catalog>(`/plugins/${encodeURIComponent(runtime)}/execution-targets`),enabled:runtime==='orchestra'&&mode==='managed',retry:false});
+  const catalog=useExecutionTargets(connectionRevision,runtime==='orchestra'&&mode==='managed');
   const nativeCatalog=useQuery({queryKey:['plugin-native-channels',runtime,connectionRevision],
     queryFn:()=>request<NativeCatalog>(`/plugins/${encodeURIComponent(runtime)}/native-channels`),enabled:runtime==='orchestra'&&mode==='native'&&nativeSupported,retry:false});
   const model=value.model.trim();

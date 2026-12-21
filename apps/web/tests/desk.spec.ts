@@ -12,6 +12,8 @@ async function desk(page:Page) {
     '/workspaces':{workspaces:[{id:'demo',root:'/projects/Atlas Studio',kind:'persistent',status:'active'},
       ...Array.from({length:50},(_,i)=>({id:`test-${i}`,root:`/labs/design-${i}`,kind:'temporary',status:'active'}))]},
     '/runtimes':{runtimes:[{id:'orchestra',available:true}]},'/tasks':{tasks},'/events':{events:[]},
+    '/automation/jobs':{jobs:[{id:'job',enabled:false,config:{goal:'同步组件文档'},trigger_kind:'manual'}]},
+    '/automation/jobs/job/triggers':{triggers:[{id:'trigger',state:'dispatched',task_id:'task-1',run_id:'r1'}]},
     '/workspaces/demo/runs':{runs:[run]},'/tasks/task-1/runs':{runs:[run]},'/tasks/task-0/runs':{runs:[]},
     '/tasks/task-1/runs/r1/logs':{available:true,data:btoa('sample output'),offset:0,next_offset:13,eof:true},
     '/system/resources':{sampled_at:now,status:'OK',io_status:'UNKNOWN',leases:2,cpu_available:9,effective_cpu:16,cpu_busy_units:4.7,
@@ -25,6 +27,9 @@ async function desk(page:Page) {
     const req=route.request();
     if(req.method()!=='GET'||new URL(req.url()).origin!==new URL(page.url()).origin) calls.push(req.method());
     const path=new URL(req.url()).pathname.slice(4);
+    if(path==='/events'&&new URL(req.url()).searchParams.get('task_id')==='task-1'){
+      return route.fulfill({json:{events:[{seq:1,workspace_id:'demo',task_id:'task-1',run_id:'r1',kind:'run.started',created_at:now,payload:{detail:'sample detail'}}]}});
+    }
     if(path.endsWith('/stream'))return route.fulfill({contentType:'text/event-stream',body:': ready\n\n'});
     return route.fulfill({json:routes[path]??{}});
   });
@@ -57,6 +62,63 @@ test('首页、运行日志与选择执行目标之间保持任务作用域，�
   await expect(page.getByRole('tooltip')).toContainText('1 项');
   await page.locator('.status-options button').first().click();
   await expect(page.locator('.task-row')).toHaveCount(1);
+  expect(calls).toEqual([]);
+});
+
+test('自动化、任务运行、活动、调度与算力共享任务；刷新可定位日志，切空间清除',async({page},info)=>{
+  const calls=await desk(page);
+  await page.locator('nav [data-page=automation]').click();
+  await page.getByRole('button',{name:'查看触发记录'}).click();
+  await page.getByRole('button',{name:'打开运行日志'}).click();
+  const context=page.getByRole('group',{name:'当前任务上下文'});
+  const logs=page.getByRole('region',{name:'Run 原始日志'});
+  await expect(logs).toContainText('sample output');
+  await expect(page).toHaveURL(/task=task-1&run=r1/);
+  await page.reload();
+  await expect(logs).toContainText('sample output');
+  await context.getByText('任务运行').click();
+  await page.getByRole('region',{name:'当前任务的运行'}).getByRole('button',{name:/r1/}).click();
+  await expect(logs).toBeVisible();
+  await page.getByRole('button',{name:'关闭日志'}).click();
+  await expect(page).not.toHaveURL(/run=/);
+  await context.getByText('全机算力').click();
+  await expect(page.locator('.capacity-detail')).toBeVisible();
+  await page.getByRole('button',{name:'实时活动'}).click();
+  const activity=page.getByRole('region',{name:'真实运行活动'});
+  await expect(activity.locator('pre')).toHaveCount(0);
+  await activity.getByText('原始记录').click();
+  await expect(activity.locator('pre')).toContainText('sample detail');
+  await activity.getByText('打开运行日志').click();
+  await expect(logs).toContainText('sample output');
+  await context.getByText('选目标').click();
+  await expect(page).toHaveURL(/view=targets/);
+  await page.reload();
+  await expect(page.getByText('用于当前任务')).toBeVisible();
+  await page.setViewportSize({width:320,height:680});
+  await expect(context).toContainText('同步组件文档');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.screenshot({path:info.outputPath('task-context.png')});
+  await page.goBack();
+  await expect(logs).toContainText('sample output');
+  await context.getByText('任务运行').click();
+  await page.getByText('查看整个工作空间').click();
+  await expect(context).toHaveCount(0);
+  await page.getByRole('region',{name:'最近运行'}).getByRole('button',{name:/同步组件文档/}).click();
+  await expect(logs).toBeVisible();
+  await page.getByLabel('选择工作空间').selectOption('test-1');
+  await expect(page).not.toHaveURL(/task=|run=/);
+  await expect(context).toHaveCount(0);
+  await expect(logs).toHaveCount(0);
+  expect(calls).toEqual([]);
+});
+
+test('失配运行链接不请求其他任务的日志',async({page})=>{
+  const calls=await desk(page);
+  const logs:string[]=[];
+  page.on('request',req=>{if(req.url().includes('/logs'))logs.push(req.url());});
+  await page.goto('/?page=tasks&workspace=demo&task=task-0&run=r1');
+  await expect(page.getByRole('alert')).toContainText('此运行不属于当前任务');
+  expect(logs).toEqual([]);
   expect(calls).toEqual([]);
 });
 

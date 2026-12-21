@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import type { PickTask } from './Desk';
+import { RunLink } from './Desk';
 import type { Terminal } from '@xterm/xterm';
 import type { ActivityEvent } from './data';
 import { eventLabel, eventText, formatTime } from './data';
 
-export function Activity({events, connected, error}: {
+export function Activity({events, connected, error, pick}: {
+  pick:PickTask;
   events: ActivityEvent[]; connected: boolean; error?: string;
 }) {
   const [output, setOutput] = useState(false);
@@ -48,7 +51,16 @@ export function Activity({events, connected, error}: {
     {(error || terminalError) && <p className="inline-error">{error || terminalError}</p>}
     {expanded&&(output ? <div className="terminal" ref={container} aria-label="只读运行输出；不是交互式Shell"/>
       : <div className="event-list">{events.length ? [...events].reverse().map(event => <div className="event-row" key={event.seq}>
-        <time>{formatTime(event.created_at)}</time><span className="event-kind">{eventLabel(event.kind)}</span><div>{eventText(event)}<details className="event-detail"><summary>原始记录</summary><code>{event.kind}</code><pre>{JSON.stringify(event.payload,null,2)}</pre></details></div>
+        <time>{formatTime(event.created_at)}</time><span className="event-kind">{eventLabel(event.kind)}</span><div>{eventText(event)}
+          {event.task_id&&event.run_id&&<RunLink taskId={event.task_id} runId={event.run_id} pick={pick}/>}
+          <EventDetail event={event}/></div>
       </div>) : <p className="empty-inline">还没有此工作空间的公共活动。选择任务可查看该任务的私有运行事件。</p>}</div>)}
   </section>;
+}
+
+// 活动流最多保留 500 条；原始记录展开时才序列化，避免每次刷新都处理全部载荷。
+function EventDetail({event}:{event:ActivityEvent}) {
+  const [open,setOpen]=useState(false);
+  return <details className="event-detail" onToggle={e=>setOpen(e.currentTarget.open)}><summary>原始记录</summary>
+    {open&&<><code>{event.kind}</code><pre>{JSON.stringify(event.payload,null,2)}</pre></>}</details>;
 }

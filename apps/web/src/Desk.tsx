@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Blocks, Bot, CheckCheck, ChevronDown, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
-import type { Task, Workspace } from './data';
+import type { Run, Task, Workspace } from './data';
 import { formatTime, runtimeLabel, statusLabel, statusTone } from './data';
 import { request } from './api';
-import type { Catalog } from './RunOptions';
+import { useExecutionTargets } from './RunOptions';
 import { poolLabel, serviceHint, statusText, useGateway } from './gatewayData';
 import { Resources } from './Resources';
 
@@ -17,7 +17,27 @@ export const pages = [
 ] as const;
 export type Page=typeof pages[number][0];
 type Go=(page:Page)=>void;
-type PickTask=(id:string,runId?:string)=>void;
+export type PickTask=(id:string,runId?:string)=>void;
+
+export function RunLink({taskId,runId,pick}:{taskId:string;runId?:string|null;pick:PickTask}) {
+  return <button className="quiet-button" type="button" onClick={()=>pick(taskId,runId??undefined)}>
+    {runId?'打开运行日志':'打开关联任务'}<ArrowRight/>
+  </button>;
+}
+
+export function TaskContext({task,page,go,targets,clear,logOpen}:{task:Task;page:Page;go:Go;targets:()=>void;clear:()=>void;logOpen:boolean}) {
+  return <div className="task-context" role="group" aria-label="当前任务上下文">
+    <button className="focus-task" title={task.goal} onClick={()=>{
+      if(page==='tasks')document.querySelector(logOpen?'.log-anchor':'.run-panel')?.scrollIntoView({block:'start'});
+      else go('tasks');
+    }}><ListTodo/><strong>{logOpen?'日志：':''}{task.goal}</strong>
+      <span className={`badge ${statusTone(task.status)}`}><i/>{statusLabel(task.status)}</span></button>
+    <button onClick={()=>go('runs')} aria-pressed={page==='runs'}><History/>任务运行</button>
+    <button onClick={targets}><Orbit/>选目标</button>
+    <button onClick={()=>go('resources')} aria-pressed={page==='resources'}><Cpu/>全机算力</button>
+    <button aria-label="清除当前任务" title="清除当前任务，返回工作空间范围" onClick={clear}><X/></button>
+  </div>;
+}
 
 export function Mark() {
   return <svg viewBox="0 0 48 48" width="46" height="46" fill="none" aria-hidden="true">
@@ -110,6 +130,23 @@ export function Banner({workspace,go,children}:{workspace?:Workspace;go:Go;child
 }
 
 type Recent={id:string;task_id:string;runtime:string;created_at:number;status:string};
+function RunRow({row,goal,pick}:{row:Recent;goal:string;pick:PickTask}) {
+  return <button className="desk-row" onClick={()=>pick(row.task_id,row.id)}>
+    <CircuitBoard/><span><strong>{goal}</strong><small>{runtimeLabel(row.runtime)}　{formatTime(row.created_at)}</small></span>
+    <span className={`badge ${statusTone(row.status)}`}><i/>{statusLabel(row.status)}</span><ChevronRight/>
+  </button>;
+}
+
+export function TaskRuns({task,runs,error,retry,pick,all}:{task:Task;runs?:Run[];error:unknown;retry:()=>void;pick:PickTask;all:()=>void}) {
+  return <section className="desk-block" aria-label="当前任务的运行">
+    <header><History/><h2>当前任务的运行</h2><button className="quiet-button" onClick={all}>查看整个工作空间 <ArrowRight/></button></header>
+    <p>{task.goal}</p>
+    {error?<p role="alert">运行记录不可用。<button className="quiet-button" onClick={retry}>重试</button></p>:
+      !runs?<p>正在读取运行记录…</p>:!runs.length?<p>此任务还没有运行记录。</p>:
+      runs.slice().reverse().map(row=><RunRow key={row.id} row={row} goal={row.id} pick={pick}/>)}
+  </section>;
+}
+
 export function RecentRuns({id,tasks,pick,go}:{id:string;tasks:Task[];pick:PickTask;go?:Go}) {
   const runs=useQuery({queryKey:['recent-runs',id],queryFn:()=>request<{runs:Recent[]}>(`/workspaces/${encodeURIComponent(id)}/runs`)});
   const rows=runs.data?.runs;
@@ -117,22 +154,14 @@ export function RecentRuns({id,tasks,pick,go}:{id:string;tasks:Task[];pick:PickT
     <header><History/><h2>{go?'最近运行':'最近 20 次运行'}</h2>{go&&<button className="quiet-button" onClick={()=>go('runs')}>查看记录 <ArrowRight/></button>}</header>
     {runs.isPending?<p>正在读取运行记录…</p>:runs.isError||!rows?<p>记录不可用。<button className="quiet-button" onClick={()=>void runs.refetch()}>重试</button></p>:
       !rows.length?<p className="muted">此空间还没有运行记录。选择任务并开始执行后，可在这里查看日志。</p>:
-      rows.slice(0,go?4:20).map(row=><button key={row.id} className="desk-row" onClick={()=>pick(row.task_id,row.id)}>
-        <CircuitBoard/><span><strong>{tasks.find(t=>t.id===row.task_id)?.goal??row.task_id}</strong><small>{runtimeLabel(row.runtime)}　{formatTime(row.created_at)}</small></span>
-        <span className={`badge ${statusTone(row.status)}`}><i/>{statusLabel(row.status)}</span><ChevronRight/>
-      </button>)}
+      rows.slice(0,go?4:20).map(row=><RunRow key={row.id} row={row} goal={tasks.find(t=>t.id===row.task_id)?.goal??row.task_id} pick={pick}/>)}
   </section>;
 }
 
 export function ModelPanel({go,revision,detail=false,onPick}:{go:Go;revision:number;detail?:boolean;onPick?:(target:string)=>void}) {
   const gateway=useGateway();
   const snapshot=gateway.isSuccess?gateway.data:undefined;
-  const catalog=useQuery({queryKey:['plugin-execution-targets','orchestra',revision],
-    queryFn:async()=>{
-      const result=await request<Catalog>('/plugins/orchestra/execution-targets');
-      if(!Array.isArray(result.targets))throw new Error('执行目录格式不兼容，请检查执行器版本。');
-      return result;
-    },enabled:detail});
+  const catalog=useExecutionTargets(revision,detail);
   return <section className="desk-block model-panel" aria-label={detail?'执行目标':'模型调度'}>
     <header><Orbit/><h2>{detail?'执行目标':'模型调度'}</h2>{!detail&&<button className="quiet-button" onClick={()=>go('gateway')}>模型池 <ArrowRight/></button>}</header>
     {!detail&&<>

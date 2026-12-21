@@ -66,6 +66,20 @@ main>* { max-width:1480px; margin-inline:auto; }
 .run-panel>p,.inspector,.desk-block { overflow-wrap:anywhere; }
 .run-panel,.run-row,.run-controls,.run-controls>* { min-width:0; max-width:100%; }
 .run-row { flex-wrap:wrap; }
+.task-context { display:flex; flex:none; align-items:center; padding-inline:clamp(14px,3vw,50px); background:var(--rail); border-bottom:1px solid var(--border); }
+.task-context button { display:flex; align-items:center; justify-content:center; gap:6px; min-height:44px; min-width:44px; padding:6px 10px; border:0; background:transparent; color:var(--accent); font-size:14px; }
+.task-context button:hover,.task-context [aria-pressed=true] { background:var(--accent-bg); }
+.task-context svg { width:19px; height:19px; }
+.task-context .focus-task { flex:1; min-width:0; padding-left:0; justify-content:flex-start; color:var(--text); gap:10px; }
+.focus-task strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.focus-task .badge { flex:none; }
+@media (max-width:720px) {
+  .task-context { display:grid; grid-template-columns:repeat(3,1fr) 44px; padding-inline:8px; }
+  .task-context .focus-task { grid-area:1/1/2/4; padding-left:6px; }
+  .task-context button:last-child { grid-area:1/4; }
+  .task-context button:not(.focus-task,:last-child) { grid-row:2; padding:4px; font-size:13px; }
+  .task-context button:nth-last-child(2) { grid-column:3/5; }
+}
 .activity.activity-collapsed { height:auto; min-height:50px; }
 .activity .section-toolbar { padding-block:6px; }
 .activity .tabs button { min-height:36px; font-size:14px; }
@@ -154,7 +168,6 @@ main>* { max-width:1480px; margin-inline:auto; }
   .finder-trigger { padding:8px; }
   .finder-trigger span { display:none; }
   .top-actions { gap:4px; }
-  .page-heading .space-picker { width:100%; max-width:none; }
   .topbar .space-picker>svg:first-child { display:none; }
   .topbar select,.topbar .space-picker { width:0; padding-inline:5px; font-size:14px; }
   .topbar .primary-button { padding-inline:10px; }
@@ -171,7 +184,7 @@ main>* { max-width:1480px; margin-inline:auto; }
   .desk-row>svg:last-child { display:none; }
   .task-stats { padding:15px; }
   .task-row strong { font-size:14px; }
-  .desk-block .badge { font-size:12px; }
+  .desk-block .badge { font-size:13px; }
   .activity .section-toolbar { flex-wrap:wrap; }
   .activity .tabs button { font-size:13px; }
   .inspector { overflow-wrap:anywhere; }
@@ -190,3 +203,11 @@ main>* { max-width:1480px; margin-inline:auto; }
   .banner-tools button { flex-direction:column; }
   .desk-block .task-glyph { display:none; }
 }
+
+/* 触控与可读性下限：折叠标题和选择框的可点区域不小于 44px。 */
+summary { padding-block:11px; line-height:22px; }
+input[type=checkbox],input[type=radio] { min-height:0; width:20px; height:20px; accent-color:var(--accent); }
+.permission-choice,.organization-workbench .org-confirm { min-height:44px; align-items:center; cursor:pointer; }
+.organization-workbench .org-confirm input { margin-top:0; }
+.react-flow__controls-button { width:40px; height:40px; }
+.react-flow__controls-button svg { max-width:18px; max-height:18px; }

@@ -5,12 +5,13 @@ import type { ProjectMap, Region } from './data';
 import { formatTime, semanticRegions } from './data';
 
 const exclusionLabels:Record<string,string>={legacy_installation:'旧框架部署目录',nested_repository:'独立子仓库',python_environment:'Python 安装环境',runtime_records:'运行记录与审计快照'};
-export function ProjectGraph({map, selected, onSelect, onConnect, connecting=false}: {
+export type ProjectView={view:'list'|'graph'|'table';semantic:boolean};
+export function ProjectGraph({map, display, onDisplay, selected, onSelect, onConnect, connecting=false}: {
+  display:ProjectView; onDisplay:(display:ProjectView)=>void;
   map: ProjectMap; selected?: string; onSelect: (region: Region) => void;
   onConnect?: (root:string)=>void; connecting?:boolean;
 }) {
-  const [view,setView]=useState<'list'|'graph'|'table'>('list');
-  const [semantic,setSemantic]=useState(false);
+  const {view,semantic}=display;
   const [filter,setFilter]=useState('');
   const canvas=useRef<HTMLDivElement>(null);
   const [canvasSize,setCanvasSize]=useState('');
@@ -54,8 +55,8 @@ export function ProjectGraph({map, selected, onSelect, onConnect, connecting=fal
     </section>
     <section className="graph-shell" aria-label="项目模块">
       <div className="section-toolbar"><div><strong>{showSemantic?'语义区划':'项目模块'}</strong><span className="muted">{allRegions.length} 个区域</span></div><div className="project-view-buttons">
-        <button className="quiet-button" disabled={!inferred.length} aria-pressed={showSemantic} onClick={()=>{const next=showSemantic?map.physical.regions:inferred;setSemantic(!showSemantic);if(next[0])onSelect(next[0]);}}>{showSemantic?'物理结构':'语义区划'}</button>
-        {(['list','graph','table'] as const).map(kind=><button key={kind} className="quiet-button" aria-pressed={view===kind} onClick={()=>setView(kind)}>{{list:'模块列表',graph:'关系图',table:'表格视图'}[kind]}</button>)}
+        <button className="quiet-button" disabled={!inferred.length} aria-pressed={showSemantic} onClick={()=>{const next=showSemantic?map.physical.regions:inferred;onDisplay({view,semantic:!showSemantic});if(next[0])onSelect(next[0]);}}>{showSemantic?'物理结构':'语义区划'}</button>
+        {(['list','graph','table'] as const).map(kind=><button key={kind} className="quiet-button" aria-pressed={view===kind} onClick={()=>onDisplay({view:kind,semantic})}>{{list:'模块列表',graph:'关系图',table:'表格视图'}[kind]}</button>)}
       </div></div>
       <label className="project-filter">查找模块<input aria-label="查找模块" value={filter} onChange={event=>setFilter(event.target.value)} placeholder="输入目录或职责名称"/></label>
       {showSemantic&&<p className="map-caveat">模型推断的职责区划与依赖，保留来源；它们不是已执行的运行关系。</p>}

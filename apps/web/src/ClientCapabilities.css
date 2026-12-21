@@ -13,21 +13,21 @@
 .cap-row { padding: 20px 0; border-bottom: 1px solid var(--border); min-width: 0; overflow-wrap: anywhere; }
 .cap-row-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .cap-row-title h3 { font-size: 15px; }
-.cap-row-title span { font-size: 11px; color: var(--muted); }
+.cap-row-title span { font-size: 13px; color: var(--muted); }
 .cap-row p { font-size: 13px; line-height: 1.75; color: var(--muted); margin: 9px 0; max-width: 80ch; }
-.cap-row code { color: var(--faint); font-size: 11px; }
-.cap-row a { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; }
+.cap-row code { color: var(--faint); font-size: 13px; }
+.cap-row a { font-size: 13px; display: inline-flex; align-items: center; gap: 4px; margin-right: 14px; }
 .cap-command { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; background: var(--raised); margin-top: 8px; border-radius: 5px; }
 .cap-command code { flex: 1; min-width: 0; color: var(--text); user-select: all; }
 .cap-command button { display: inline-flex; align-items: center; gap: 6px; }
 .cap-command small { flex-basis: 100%; color: var(--warning); }
-.cap-warnings { margin: 16px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.cap-warnings { margin: 16px 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .cap-warnings summary, .cap-install > summary { cursor: pointer; line-height: 1.8; }
 .cap-warnings p { margin: 8px 0; }
 .cap-install { padding: 18px 0; border-bottom: 1px solid var(--border); }
 .cap-install > p { max-width: 80ch; margin: 12px 0; }
 .cap-install-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
-.cap-install-fields label { display: grid; gap: 8px; color: var(--muted); font-size: 12px; }
+.cap-install-fields label { display: grid; gap: 8px; color: var(--muted); font-size: 13px; }
 .cap-install-fields select { width: 100%; min-width: 0; }
 .cap-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 .cap-preview { overflow-wrap: anywhere; }
