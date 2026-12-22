@@ -20,6 +20,19 @@ DEFAULTS = {"max_proposals": 10, "stale_after_days": 14, "min_duplicate_bytes": 
 _BOUNDS = {"max_proposals": (1, 50), "stale_after_days": (1, 365), "min_duplicate_bytes": (1, 1 << 20)}
 _CODE = {"python", "javascript", "typescript"}
 _ENTRY_FILES = {"__init__.py", "__main__.py", "conftest.py", "setup.py", "manage.py"}
+_REPORT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS observer_reports (
+ workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+ task_id TEXT NOT NULL REFERENCES tasks(id), run_id TEXT NOT NULL REFERENCES runs(id),
+ report_json TEXT NOT NULL, updated_at REAL NOT NULL
+)
+"""
+
+
+def _ensure_report_table(api):
+    if not api.store.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observer_reports'").fetchone():
+        with api.store.schema_transaction() as db:
+            db.execute(_REPORT_SCHEMA)
 
 
 def config(values):
@@ -98,13 +111,28 @@ def _failing_jobs(db, workspace_id):
                    "reason": "最近 3 次触发全部失败", "action": "停用该计划，修复原因后再启用"}
 
 
-def previous(db, workspace_id):
-    row = db.execute("SELECT r.id,r.task_id,r.result_json FROM runs r JOIN tasks t ON t.id=r.task_id "
+def previous(api, workspace_id):
+    _ensure_report_table(api)
+    row = api.store.connection.execute("SELECT task_id,run_id,report_json FROM observer_reports WHERE workspace_id=?",
+                                      (workspace_id,)).fetchone()
+    if row:
+        return {"run_id": row[1], "task_id": row[0], "report": json.loads(row[2])}
+    # 兼容在表加入前已经成功的首轮观察；首次新报告会收敛到单行状态。
+    row = api.store.connection.execute("SELECT r.id,r.task_id,r.result_json FROM runs r JOIN tasks t ON t.id=r.task_id "
                      "WHERE t.workspace_id=? AND r.runtime=? AND r.status='succeeded' "
                      "ORDER BY r.created_at DESC,r.id DESC LIMIT 1", (workspace_id, RUNTIME)).fetchone()
     if not row:
         return None
     return {"run_id": row[0], "task_id": row[1], "report": json.loads(row[2]).get("output")}
+
+
+def _save_report(api, workspace_id, task_id, run_id, report, now):
+    _ensure_report_table(api)
+    with api.store.transaction() as db:
+        db.execute("INSERT INTO observer_reports(workspace_id,task_id,run_id,report_json,updated_at) VALUES(?,?,?,?,?) "
+                   "ON CONFLICT(workspace_id) DO UPDATE SET task_id=excluded.task_id,run_id=excluded.run_id,"
+                   "report_json=excluded.report_json,updated_at=excluded.updated_at",
+                   (workspace_id, task_id, run_id, json.dumps(report, ensure_ascii=False), now))
 
 
 def observe(api, workspace_id, options, now):
@@ -131,7 +159,7 @@ def observe(api, workspace_id, options, now):
     counts = {"files": len(files), "bytes": sum(row["size"] for row in files),
               "code_files": sum(row["language"] in _CODE and not row["test"] for row in files),
               "open_tasks": sum(task.status not in TERMINAL_TASK for task in tasks)}
-    last = previous(db, workspace_id)
+    last = previous(api, workspace_id)
     before = (last or {}).get("report") or {}
     delta = {key: value - before["counts"][key] for key, value in counts.items()} if "counts" in before else None
     body = {"schema": SCHEMA, "workspace_id": workspace_id, "map_status": document["status"], "counts": counts,
@@ -150,8 +178,9 @@ def register(service, clock):
     def project_observer(api, event):
         options = config(event.config)
         report, last = observe(api, event.workspace_id, options, clock())
-        if last and (last["report"] or {}).get("fingerprint") == report["fingerprint"]:
-            # 结论未变：不为“无事发生”新增 Task/Run。
+        if last:
+            # 无论结论是否变化，都只更新一个 Workspace 的最新报告行，不新增 Task/Run。
+            _save_report(api, event.workspace_id, last["task_id"], last["run_id"], report, clock())
             return DispatchResult(last["task_id"], last["run_id"])
         criterion = "报告只列删减提案，未修改源码、任务或计划"
         task = api.tasks.create(event.workspace_id, "观察项目增长并提出删减建议", acceptance=[criterion],
@@ -160,6 +189,7 @@ def register(service, clock):
         from .core.store import encode
         api.tasks.complete(task.id, {criterion: encode({"proposals": len(report["proposals"]),
                                                         "applied": [], "model_calls": 0})})
+        _save_report(api, event.workspace_id, task.id, run.id, report, clock())
         return DispatchResult(task.id, run.id)
 
     service.register(CALLBACK, project_observer)
@@ -183,6 +213,6 @@ def schedule(platform, workspace_id, *, interval_seconds=86400, enabled=False, *
 def status(platform, workspace_id):
     platform.workspaces.get(workspace_id)
     jobs = [job for job in platform.automation().jobs(workspace_id) if job["callback"] == CALLBACK]
-    last = previous(platform.store.connection, workspace_id)
+    last = previous(platform, workspace_id)
     return {"workspace_id": workspace_id, "jobs": jobs, "report": last and last["report"],
             "task_id": last and last["task_id"], "run_id": last and last["run_id"], "applies_changes": False}

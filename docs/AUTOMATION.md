@@ -116,7 +116,7 @@ praxismesh observer status wsp_ID
 
 每次观察最多输出 `max_proposals`（1–50）条提案，默认 10 条，并以稳定 fingerprint 去重：结论没有变化时复用上次真实 Task／Run，不继续制造记录。候选仅包括内容完全重复文件、无静态引用的代码模块（且地图必须 complete）、重复或长期未变的未交付任务、连续失败的计划。静态“孤立”只是候选，不是删除证明；动态加载、外部调用和未观测文件保持 unknown。观察者不调用模型、不执行 Shell、不安装工具、不自动取消任务、不停用计划、不删除任何内容；`applied` 永远为空，用户确认后仍须使用既有生命周期或任务 API。
 
-观察报告带 `counts`、相对上次报告的 `delta`、`growing`、提案上限、`unknown`、`model_calls=0` 和 `source_deleted=false`。它可以指出项目增长，但不会为了压低数字增加第二套清理器；报告本身进入既有 Task／Run，并在无变化时复用已有收据。验证见 `tests/test_observer.py`。
+观察报告带 `counts`、相对上次报告的 `delta`、`growing`、提案上限、`unknown`、`model_calls=0` 和 `source_deleted=false`。它可以指出项目增长，但不会为了压低数字增加第二套清理器；每个 Workspace 只保留一行最新报告和首个确定性 Task／Run 收据，后续变化只更新这行并复用原收据，不制造 Task／Run 风暴。验证见 `tests/test_observer.py`。
 
 年龄复核、保护检查、状态变更与地图／完整基线清理同事务执行。周期扫描和生命周期维护不是用户使用：它们创建的 Task／确定性 Run 显式不更新 `touched_at`，也不把 idle／archived 状态改成 active；正常用户 Task、原生执行与普通程序仍会更新。这里不通过事后恢复旧时间实现，因此不会覆盖维护期间新到来的真实使用。dry-run 不改变生命周期状态或地图。所有经 `Platform.workspaces` 的实际回收入口（SDK、手动 CLI/API 和周期维护）都在同一事务停用该空间的已启用自动化 job，保留计划和触发历史；dry-run 不停用。Core Manager 只接收可信宿主生命周期回调，不直接依赖自动化表。重新 `workspace attach` 后须由宿主明确恢复，不自动重放。行为验证见 `tests/test_cleanup_automation.py`。
 

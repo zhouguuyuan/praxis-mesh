@@ -42,6 +42,11 @@ def test_observer_same_report_does_not_create_another_task_or_run(tmp_path):
         api.automation(clock=lambda: job["next_due_at"] + 1).tick()
         assert len(api.tasks.list(workspace.id)) == len(first_tasks)
         assert api.tasks.runs(first_tasks[-1].id)[0].id == first_runs[0].id
+        (tmp_path / "source" / "new.py").write_text("def new():\n    return 3\n", encoding="utf-8")
+        api.automation(clock=lambda: job["next_due_at"] + 61).tick()
+        assert len(api.tasks.list(workspace.id)) == len(first_tasks)
+        assert api.tasks.runs(first_tasks[-1].id)[0].id == first_runs[0].id
+        assert api.observer_status(workspace.id)["report"]["counts"]["files"] == 4
     finally:
         api.close()
 
