@@ -151,6 +151,11 @@ class StreamUsageAccumulator:
             obj = json.loads(data)
         except json.JSONDecodeError:
             return
+        self.add_parsed(obj)
+
+    def add_parsed(self, obj: Any) -> None:
+        if self._done or self._invalid_usage:
+            return
         try:
             self.adapter.merge_stream_usage(obj, self.acc)
         except (TypeError, ValueError, OverflowError):

@@ -1,11 +1,12 @@
 import asyncio
 import json
 import sys
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from test_claude_bridge import WORKER, body, client_for, make_app
+from test_claude_bridge import WORKER, body, client_for, install_backup, make_app
 
 from orchestra.engine import GatewayError
 
@@ -34,13 +35,13 @@ def test_tool_search_expands_catalog_and_offers_discovered_tool(tmp_path, monkey
     async def scenario():
         app = make_app(tmp_path, monkeypatch)
         worker = WORKER.replace(
-            "result=rpc('tools/call',{'name':'t0','arguments':{'file_path':'input.txt'}})",
+            "result=rpc('tools/call',{'name':first_tool,'arguments':{'file_path':'input.txt'}})",
             """if len(tools) == 1:
-  rpc('tools/call',{'name':'t0','arguments':{'query':'synthetic'}})
+  rpc('tools/call',{'name':first_tool,'arguments':{'query':'synthetic'}})
   Path(os.environ['BRIDGE_TEST_RECORD']+'.replayed').touch()
   sys.exit(1)
- assert tools[1]['description'].startswith('LookupRecord:')
- result=rpc('tools/call',{'name':'t1','arguments':{'record':'synthetic'}})""",
+ lookup=next(t['name'] for t in tools if t['description'].startswith('LookupRecord:'))
+ result=rpc('tools/call',{'name':lookup,'arguments':{'record':'synthetic'}})""",
         )
         (tmp_path / "claude").write_text(worker.replace("#!PYTHON", "#!" + sys.executable))
         gateway = app.state.gateway
@@ -111,6 +112,42 @@ def test_tool_search_expands_catalog_and_offers_discovered_tool(tmp_path, monkey
                 assert completed.status_code == 200 and completed.json()["stop_reason"] == "end_turn"
                 assert "DISCOVERED_TOOL_OK" in completed.text
                 assert not gateway.native_messages.sessions
+        finally:
+            await gateway.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_tool_search_during_confirmed_cooldown_skips_cold_restart(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch)
+        gateway = app.state.gateway
+        native = gateway.native_messages
+        calls = install_backup(app)
+        try:
+            async with client_for(app) as client:
+                request = body()
+                request["tools"][0]["name"] = "ToolSearch"
+                first = await client.post("/v1/messages", json=request)
+                blocks = first.json()["content"]
+                call = next(b for b in blocks if b["type"] == "tool_use")
+                original = next(iter(native.sessions.values()))
+                request["messages"] += [
+                    {"role": "assistant", "content": blocks},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"],
+                      "content": [{"type": "tool_reference", "tool_name": "LookupRecord"}]}]},
+                ]
+                request["tools"].append({"name": "LookupRecord", "input_schema": {"type": "object"}})
+                reset = time.time() + 3600
+                native.note_bridge_limit("official", {"resets_at": reset}, "concurrent-request")
+                native.note_bridge_limit("official", {}, "other-request")
+                assert native.cooldowns["official"] == pytest.approx(reset, abs=0.001)
+                (tmp_path / "request.json").unlink()
+                response = await client.post("/v1/messages", json=request)
+                assert not (tmp_path / "request.json").exists(), "cold launch during known cooldown"
+                assert response.status_code == 200 and len(calls) == 1
+                assert calls[0]["messages"] == request["messages"]
+                assert original.process.returncode is not None and not native.sessions
         finally:
             await gateway.aclose()
 

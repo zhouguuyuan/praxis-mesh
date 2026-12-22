@@ -15,6 +15,10 @@ from dataclasses import dataclass, field
 from .ir import Collector, Event, Usage
 
 
+def anthropic_stop(payload: object) -> bool:
+    return isinstance(payload, dict) and payload.get("type") == "message_stop"
+
+
 def stream_terminal(protocol: str, data: str) -> bool:
     """传输完成只认所属协议的终帧，内容 stop_reason 不代表流已完整结束。"""
     if protocol == "openai":
@@ -24,7 +28,7 @@ def stream_terminal(protocol: str, data: str) -> bool:
             payload = json.loads(data)
         except ValueError:
             return False
-        return isinstance(payload, dict) and payload.get("type") == "message_stop"
+        return anthropic_stop(payload)
     return False
 
 

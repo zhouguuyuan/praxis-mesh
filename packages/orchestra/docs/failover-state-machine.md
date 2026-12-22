@@ -46,7 +46,11 @@
 默认最多初始一圈加 `RESCUE_RETRIES=2` 圈救援；每圈每个 provider 至多调用一次。
 `max_attempts <= 1` 保留单圈模式，仍能顺延其它候选，但不新增救援圈。
 不再按 8 条腿截断一圈，避免长链反复重撞前缀而永远到不了健康末端。
-腿间退避封顶为 `retry_backoff_s * 8`（默认 1.6 秒），救援圈之间按 0.5、1 秒退避。
+每圈首次失败后立即检查下一个候选。此后按本次请求开始时间计算最小间隔（默认 0.2、0.4、0.8、1.6 秒封顶），扣除已花费的上游时间；救援圈之间仍按 0.5、1 秒退避。已由新鲜余量读数确认的临时削峰只短暂让路，不清空其它会话的绑定。
+
+原生 `ToolSearch` 扩展需要新进程。若该目标已明确限流，校验结果与工具目录后跳过冷启动，沿用原有 HTTP 后继准入；没有合规后继时返回限流。并发短冷却不缩短已有窗口，普通工具仍续接原进程。直通 Messages 流的用量、错误和终态共享帧解析，不改变输出字节。
+
+验证：`python -m pytest -o addopts= -q tests/test_claude_tool_search_continuation.py tests/test_failover_rounds.py tests/test_router.py`。无需修改池顺序或开启新渠道。升级和回退均先确认 `orchestra deploy --check` 显示 `restart_safe`，使用对应版本的安装包后执行 `orchestra deploy --restart`。
 真实熔断仍可能使后续圈没有可调用腿；此时不会强行撞冷却中的上游。
 
 ## 验证入口

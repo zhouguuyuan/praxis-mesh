@@ -520,7 +520,9 @@ def test_live_readout_overrides_the_upstream_quota_sentence(tmp_path):
     qm.note_official(gem.ledger_key, "quota", limit=100.0, used=0.0,
                      reset_at=now + 2 * 3600, percent=0.0, fetched_at=now)
 
+    healthy = aff.bind("other-session", gem.id, gem.cache_domain, "m", now=now)
     r.on_error(gem, "quota_exhausted", 7200.0, now=now)
+    assert not healthy.failed, "temporary shedding must not evict unrelated sessions"
 
     # 上游 Retry-After 是 7200s，但本轮 readout 明确说还有余量 ⇒ 只让路 1s，
     # 不记 provider breaker failure（否则几个并发请求就会把整档一起封掉）。

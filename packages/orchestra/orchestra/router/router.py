@@ -974,8 +974,6 @@ class Router:
         # 选择并不等于调用成功。错误必须撤销粘滞保护，即便尚未达到熔断阈值，
         # 或随后全腿不可用，也不能把最后失败的位置当作健康驻留点。
         # 请求本身错误/小输出预算造成的空文本不代表 provider 故障，不能连坐其它会话。
-        if error_class in RETRYABLE:
-            self.affinity.invalidate_provider(spec.id)
         # ⭐ 实时余量仍在、上游却说 quota exhausted ⇒ 它只是**削峰**，不是这条腿故障。
         # 只让路 1s，不记熔断失败、不指数退避、不触发 QUOTA_EXHAUSTED 的长封禁。
         # 否则两条 Gemini 腿同一波被削峰时，各自三次请求就能被 provider breaker
@@ -986,6 +984,9 @@ class Router:
             log.warning("实时余量仍有剩余，%s 被上游削峰：让路 %.1fs，不计 provider 熔断失败",
                         spec.id, CAPACITY_SHED_COOLDOWN_S)
             return
+        # 只在排除临时削峰后撤销渠道绑定；保留真正渠道故障的全局失效语义。
+        if error_class in RETRYABLE:
+            self.affinity.invalidate_provider(spec.id)
         self.breaker.record_failure(spec.id, error_class, now,
                                     cap_s=self._cooldown_cap(spec, error_class))
         if error_class == QUOTA_EXHAUSTED:

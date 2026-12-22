@@ -51,14 +51,15 @@ if mode!='text':
   with s.makefile('rb') as f: response=json.loads(f.readline())
   s.close(); return response
  tools=rpc('tools/list',{})['result']['tools']
- assert tools[0]['name']=='t0'
+ first_tool=tools[0]['name']
+ assert first_tool
  if mode=='disconnect':
   s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(path)
-  s.sendall(json.dumps({'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':'t0','arguments':{'file_path':'input.txt'}}}).encode()+b'\n')
+  s.sendall(json.dumps({'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':first_tool,'arguments':{'file_path':'input.txt'}}}).encode()+b'\n')
   s.shutdown(socket.SHUT_RDWR); s.close()
   import time; time.sleep(2)
   sys.exit(0)
- result=rpc('tools/call',{'name':'t0','arguments':{'file_path':'input.txt'}})
+ result=rpc('tools/call',{'name':first_tool,'arguments':{'file_path':'input.txt'}})
  if mode=='tool_quota':
   emit({'type':'assistant','error':'rate_limit','message':{'content':[]}}); sys.exit(1)
  delta(json.dumps(result['result'],ensure_ascii=False))

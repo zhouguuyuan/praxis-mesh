@@ -40,10 +40,11 @@ from .core.usage import to_ledger as usage_to_ledger
 from .core.middleware import Chain as MiddlewareChain
 from .core.middleware import Context as MiddlewareContext
 from .core.protocols import codec_for
-from .core.stream import SSESplitter, StreamTranslator, stream_terminal as _stream_terminal
+from .core.stream import SSESplitter, StreamTranslator, anthropic_stop
 from .events import EventBus, build_notifiers
 from .lifecycle import Lifecycle
 from .providers import PROTOCOL_ANTHROPIC, PROTOCOL_OPENAI, PROTOCOL_RESPONSES, REGISTRY, build as build_adapter
+from .providers.base import StreamUsageAccumulator
 from .providers.responses import ResponsesStreamState, validate_request as validate_responses_request
 from .quota.collectors import (
     EMPTY_TEXT,
@@ -996,6 +997,7 @@ class Gateway:
                 plan_rejections=decision.plan_rejections,
             )
 
+            started = time.monotonic()
             try:
                 result = await self._invoke(decision, protocol, body, req)
             except _Retryable as exc:
@@ -1024,9 +1026,13 @@ class Gateway:
                     auth_status = exc.status
                     self.control.note_auth_failure(decision.provider, exc.reason)
                 last_status, last_class = exc.status, exc.error_class
-                # 继续本圈；全圈耗尽只在 NoProviderAvailable 出口处理一次。
-                # 长链的腿间退避封顶，不能随候选数量无限指数增长。
-                await asyncio.sleep(self.retry_backoff_s * (2 ** min(len(round_tried) - 1, 3)))
+                # 首次顺延直接检查不同渠道；连续快速失败才限速，已等待的时间计入间隔。
+                # 同一渠道的救援轮仍由 NoProviderAvailable 单独退避。
+                if len(round_tried) > 1:
+                    spacing = self.retry_backoff_s * (2 ** min(len(round_tried) - 2, 3))
+                    remaining = spacing - (time.monotonic() - started)
+                    if remaining > 0:
+                        await asyncio.sleep(remaining)
                 continue
             except _Fatal as exc:
                 # 只有「请求本身错」走到这里 —— 换谁都没用，直接还回去
@@ -1769,20 +1775,41 @@ class Gateway:
         saw_events = False
         saw_terminal = False
 
+        # 仅共享内置收集器的解码结果；自定义收集器仍接收原始 data。
+        shared_usage = type(usage_collector) is StreamUsageAccumulator and responses_state is None
+
+        def observe_frame(data: str) -> None:
+            nonlocal saw_terminal
+            done = data.strip() == "[DONE]"
+            if usage_collector is not None and (not shared_usage or done):
+                usage_collector.add(data)
+            if responses_state is not None:
+                event = responses_state.observe(data)
+            elif done:
+                saw_terminal |= adapter.protocol == PROTOCOL_OPENAI
+                return
+            else:
+                try:
+                    payload = json.loads(data)
+                except json.JSONDecodeError:
+                    return
+                if shared_usage:
+                    usage_collector.add_parsed(payload)
+                if adapter.protocol == PROTOCOL_ANTHROPIC and anthropic_stop(payload):
+                    saw_terminal = True
+                event = _stream_error_event(payload)
+            if event is not None:
+                observer.add(event)
+
         def consume(chunk: bytes) -> list[bytes]:
-            nonlocal saw_events, saw_terminal
+            nonlocal saw_events
             if translator is not None:
                 frames = translator.feed(chunk)
                 saw_events = translator.saw_events
                 return frames
             for data in splitter.feed(chunk):
                 saw_events = True
-                if usage_collector is not None:
-                    usage_collector.add(data)
-                event = responses_state.observe(data) if responses_state is not None else _stream_error_event(data)
-                saw_terminal = saw_terminal or _stream_terminal(adapter.protocol, data)
-                if event is not None:
-                    observer.add(event)
+                observe_frame(data)
             return [chunk]
 
         while not prime or not saw_events:
@@ -1864,12 +1891,7 @@ class Gateway:
                         yield frame
                 else:
                     for data in splitter.flush():
-                        if usage_collector is not None:
-                            usage_collector.add(data)
-                        event = responses_state.observe(data) if responses_state is not None else _stream_error_event(data)
-                        saw_terminal = saw_terminal or _stream_terminal(adapter.protocol, data)
-                        if event is not None:
-                            observer.add(event)
+                        observe_frame(data)
                     if responses_state is not None and not responses_state.terminal and observer.error is None:
                         raise RuntimeError("Responses SSE 缺少终态；不重放请求")
                     if (adapter.protocol in {PROTOCOL_ANTHROPIC, PROTOCOL_OPENAI}
@@ -2281,9 +2303,8 @@ def _ir_thinking_only(result) -> bool:
             and all(p.kind == "thinking" or (p.kind == "text" and not p.text) for p in result.parts))
 
 
-def _stream_error_event(data: str) -> Event | None:
+def _stream_error_event(payload: Any) -> Event | None:
     """原生流只观察错误信封，不经语义 codec、更不重写字节。"""
-    payload = _safe_json(data.encode("utf-8"))
     if not isinstance(payload, dict) or not (payload.get("error") or payload.get("type") == "error"):
         return None
     error = payload.get("error") or {}

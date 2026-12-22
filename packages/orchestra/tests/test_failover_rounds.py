@@ -133,6 +133,32 @@ def test_more_than_eight_legs_reaches_healthy_tail_without_restarting_prefix(tmp
     assert delays and max(delays) <= 1.6
 
 
+def test_first_handoff_and_slow_attempt_do_not_add_sleep(tmp_path, monkeypatch):
+    gateway, calls = _gateway(tmp_path, monkeypatch)
+    gateway.retry_backoff_s = 0.2
+    delays = []
+    clock = [0.0]
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    async def invoke(decision, protocol, body, req):
+        calls.append(decision.provider.id)
+        if len(calls) == 2:
+            clock[0] += 2.0
+        if len(calls) < 3:
+            raise _transient(decision.provider.id)
+        return EngineResult(status=200, body={"ok": True})
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(engine_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(engine_module.asyncio, "sleep", sleep)
+    gateway._invoke = invoke
+    result = asyncio.run(gateway.handle("anthropic", _body()))
+    assert result.status == 200 and calls == ["p0", "p1", "p2"]
+    assert delays == []
+
+
 def test_single_leg_transient_failure_gets_one_new_round(tmp_path, monkeypatch):
     gateway, calls = _gateway(tmp_path, monkeypatch, ("only",))
     outcomes = [_transient("only"), "ok"]

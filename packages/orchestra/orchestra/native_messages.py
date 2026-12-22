@@ -674,8 +674,11 @@ class NativeMessages:
 
     def note_bridge_limit(self, target_id, first, request_id):
         reset = first.get("resets_at")
-        delay = max(1, min(reset - time.time(), 86400)) if type(reset) in (int, float) else 60
-        self.cooldowns[target_id] = time.time() + delay
+        now = time.time()
+        delay = max(1, min(reset - now, 86400)) if type(reset) in (int, float) else 60
+        # 并发收到的不带 reset 的短冷却不能覆盖已确认的较长窗口。
+        delay = max(delay, self.cooldowns.get(target_id, 0) - now)
+        self.cooldowns[target_id] = now + delay
         logging.getLogger(__name__).warning("native_bridge_limit request_id=%s target=%s cooldown=%.1f; no current-round content/tool emitted, continuing pool",
             request_id, target_id, delay)
 
@@ -781,6 +784,23 @@ class NativeMessages:
         finally:
             if not deferred:
                 self._inflight_results.difference_update(result_ids)
+
+    async def _continue_after_limit(self, key, target_id, result_ids, failure,
+                                    protocol, body, headers, query, request_id, request_context):
+        cfg = self.gateway.cfg
+        order = cfg.model_pools[body["model"]]
+        remaining = order[order.index(target_id) + 1:]
+        if not remaining or not all(cfg.execution_targets[item].provider is not None for item in remaining):
+            if failure is not None:
+                raise self.bridge_failure(target_id, failure, request_id)
+            raise GatewayError(429, "rate_limit", "Claude 原生通道正在额度冷却",
+                               retry_after_s=max(1, self.cooldowns[target_id] - time.time()))
+        # 当前轮尚未输出；只交接已经唯一匹配的结果。HTTP 池仍执行完整准入和费用检查。
+        successor = NativeSession(cfg.external_sub, cfg.execution_targets[remaining[0]])
+        successor.http_pool = True
+        successor.pending.update(result_ids)
+        self.sessions[key] = successor
+        return await self.http_target(key, successor, protocol, body, headers, query, request_id, request_context)
 
     async def _execute(self, key, session, results, result_ids, recover_completed_tools,
                        protocol, body, headers, query, request_id, request_context):
@@ -942,6 +962,12 @@ class NativeMessages:
                 if (not _tool_search_expansion(session, previous_catalog, current_catalog, results)
                         or not _matches_latest_tool_calls(_join_last_assistant(body)["messages"], result_ids)):
                     raise GatewayError(400, "tool_catalog_changed", "活动ACP会话的工具定义已变化；未重放任务")
+                # ToolSearch 扩展必须另起 CLI，不能像普通工具结果那样复用在途进程。
+                target_id = session.target.id
+                if self.cooldowns.get(target_id, 0) > time.time():
+                    await self.remove(key, session)
+                    return await self._continue_after_limit(key, target_id, result_ids, None,
+                        protocol, body, headers, query, request_id, request_context)
                 session, first = await self._continue_tool_search(key, session, body)
             else:
                 await session.lock.acquire()
@@ -972,17 +998,8 @@ class NativeMessages:
                 await self.remove(key, session)
                 if first.get("safe_fallback") is True:
                     self.note_bridge_limit(target_id, first, request_id)
-                    order = self.gateway.cfg.model_pools[body["model"]]
-                    remaining = order[order.index(target_id) + 1:]
-                    if remaining and all(self.gateway.cfg.execution_targets[item].provider is not None for item in remaining):
-                        # 当前请求尚未输出。把已执行工具及结果作为完整历史交给 HTTP 后继，
-                        # 不重新启动原生任务，也不再次执行那些工具。
-                        session = NativeSession(self.gateway.cfg.external_sub, self.gateway.cfg.execution_targets[remaining[0]])
-                        session.http_pool = True
-                        # 接管本轮已经唯一匹配的调用，不把后继准入失败误当作工具已交付。
-                        session.pending.update(result_ids)
-                        self.sessions[key] = session
-                        return await self.http_target(key, session, protocol, body, headers, query, request_id, request_context)
+                    return await self._continue_after_limit(key, target_id, result_ids, first,
+                        protocol, body, headers, query, request_id, request_context)
                 raise self.bridge_failure(target_id, first, request_id)
 
         handed_off = False
