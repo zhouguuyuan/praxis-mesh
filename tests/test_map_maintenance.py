@@ -51,6 +51,24 @@ def test_failed_program_retains_error_and_never_replays(scope, kind):
     assert run.process_exit_code is None
 
 
+def test_scan_without_changes_does_not_rewrite_map_or_emit(scope):
+    api, workspace, _ = scope
+    first = api.scan(workspace.id)
+    first_row = api.store.connection.execute(
+        "SELECT payload_json,updated_at FROM project_maps WHERE workspace_id=?", (workspace.id,)
+    ).fetchone()
+    first_event_count = len(api.events(workspace.id, limit=1000))
+
+    second = api.scan(workspace.id)
+
+    second_row = api.store.connection.execute(
+        "SELECT payload_json,updated_at FROM project_maps WHERE workspace_id=?", (workspace.id,)
+    ).fetchone()
+    assert second["physical"] == first["physical"]
+    assert second_row == first_row
+    assert len(api.events(workspace.id, limit=1000)) == first_event_count
+
+
 def test_interval_disabled_default_and_restart_consumes_same_queue(scope):
     api, workspace, source = scope
     job = api.schedule_map(workspace.id, interval_seconds=60)

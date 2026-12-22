@@ -1,4 +1,5 @@
 """减量观察者的可核验边界：只读提案、有界输出、同结论幂等且不调用模型。"""
+import pytest
 from fastapi.testclient import TestClient
 
 from praxismesh.sdk import Platform
@@ -26,6 +27,8 @@ def test_observer_is_disabled_bounded_and_propose_only(tmp_path):
         report = api.observer_status(workspace.id)["report"]
         assert report["schema"] == "praxismesh.observer/1"
         assert len(report["proposals"]) == 1
+        assert report["proposals"][0]["confidence"] == "static_candidate"
+        assert "观察者不删除" in report["proposals"][0]["action"]
         assert report["model_calls"] == 0 and report["source_deleted"] is False
         assert (source / "unused.py").exists() and (source / "copy.py").exists()
     finally:
@@ -47,6 +50,31 @@ def test_observer_same_report_does_not_create_another_task_or_run(tmp_path):
         assert len(api.tasks.list(workspace.id)) == len(first_tasks)
         assert api.tasks.runs(first_tasks[-1].id)[0].id == first_runs[0].id
         assert api.observer_status(workspace.id)["report"]["counts"]["files"] == 4
+    finally:
+        api.close()
+
+
+def test_observer_claim_rejects_inflight_replay(tmp_path):
+    api, workspace, _ = _scope(tmp_path)
+    try:
+        from praxismesh.observer import _claim, _finish_claim
+        first = _claim(api, workspace.id, 1000)
+        with pytest.raises(ValueError, match="不会并发或自动重放"):
+            _claim(api, workspace.id, 1001)
+        _finish_claim(api, workspace.id, *first, 1002)
+        assert _claim(api, workspace.id, 1003) == first
+    finally:
+        api.close()
+
+
+def test_observer_does_not_merge_different_task_contracts(tmp_path):
+    api, workspace, _ = _scope(tmp_path)
+    try:
+        api.tasks.create(workspace.id, "same goal", acceptance=["evidence a"])
+        api.tasks.create(workspace.id, "same goal", acceptance=["evidence b"])
+        from praxismesh.observer import observe
+        report, _ = observe(api, workspace.id, {"max_proposals": 10, "stale_after_days": 14, "min_duplicate_bytes": 256}, 1000)
+        assert not any(item["kind"] == "duplicate_task" for item in report["proposals"])
     finally:
         api.close()
 
@@ -79,7 +107,8 @@ def test_observer_partial_map_does_not_offer_orphan_deletion(tmp_path):
         api.scan = lambda workspace_id: document
         report, _ = __import__("praxismesh.observer", fromlist=["observe"]).observe(
             api, workspace.id, {"max_proposals": 10, "stale_after_days": 14, "min_duplicate_bytes": 256}, 1000)
-        assert not any(item["kind"] == "orphan_module" for item in report["proposals"])
-        assert "地图为 partial，未判断孤立模块" in report["unknown"]
+        assert not any(item["kind"] in {"orphan_module", "duplicate_files"} for item in report["proposals"])
+        assert any("地图为 partial" in item for item in report["unknown"])
+        assert report["delta"] is None
     finally:
         api.close()

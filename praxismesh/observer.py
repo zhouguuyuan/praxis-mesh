@@ -27,12 +27,24 @@ CREATE TABLE IF NOT EXISTS observer_reports (
  report_json TEXT NOT NULL, updated_at REAL NOT NULL
 )
 """
+_CLAIM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS observer_claims (
+ workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+ task_id TEXT REFERENCES tasks(id), run_id TEXT REFERENCES runs(id),
+ state TEXT NOT NULL, updated_at REAL NOT NULL
+)
+"""
 
 
 def _ensure_report_table(api):
-    if not api.store.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observer_reports'").fetchone():
+    tables = {row[0] for row in api.store.connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('observer_reports','observer_claims')")}
+    if len(tables) != 2:
         with api.store.schema_transaction() as db:
-            db.execute(_REPORT_SCHEMA)
+            if "observer_reports" not in tables:
+                db.execute(_REPORT_SCHEMA)
+            if "observer_claims" not in tables:
+                db.execute(_CLAIM_SCHEMA)
 
 
 def config(values):
@@ -53,10 +65,10 @@ def _duplicates(files, minimum):
     for rows in groups.values():
         if len(rows) > 1:
             paths = [row["path"] for row in rows]
-            yield {"kind": "duplicate_files", "targets": paths, "confidence": "exact",
+            yield {"kind": "duplicate_files", "targets": paths, "confidence": "static_candidate",
                    "reclaim": {"files": len(rows) - 1, "bytes": rows[0]["size"] * (len(rows) - 1)},
-                   "reason": f"{len(rows)} 个文件内容完全相同",
-                   "action": f"保留 {paths[0]}，其余改为引用它后删除"}
+                   "reason": f"{len(rows)} 个文件内容完全相同；路径用途和外部消费者未验证",
+                   "action": "人工核查入口、测试、包路径和外部调用后再决定是否合并；观察者不删除"}
 
 
 def _orphans(document, skip):
@@ -78,25 +90,31 @@ def _orphans(document, skip):
         yield {"kind": "orphan_module", "targets": [row["path"]], "confidence": "static_candidate",
                "reclaim": {"files": 1, "bytes": row["size"]},
                "reason": "没有静态导入、入口或脚本引用；动态加载与外部调用未知",
-               "action": "确认无动态或外部使用后删除，或并入使用它的模块"}
+               "action": "人工确认无动态或外部使用后再决定删除或并入；观察者不删除"}
+
+
+def _task_contract(task):
+    return (" ".join(task.goal.split()), task.context, tuple(task.constraints), tuple(task.acceptance),
+            task.slice_id, task.owner_role_id)
 
 
 def _tasks(tasks, now, stale_after):
-    open_tasks = [task for task in tasks if task.status not in TERMINAL_TASK and task.status != "running"]
+    # 只观察 pending；awaiting_acceptance、blocked、unknown 可能包含合法成果或待人工决定。
+    open_tasks = [task for task in tasks if task.status == "pending"]
     groups, seen = {}, set()
     for task in sorted(open_tasks, key=lambda task: task.created_at):
-        groups.setdefault(" ".join(task.goal.split()).lower(), []).append(task)
+        groups.setdefault(_task_contract(task), []).append(task)
     for rows in groups.values():
         if len(rows) > 1:
             seen.update(task.id for task in rows)
             yield {"kind": "duplicate_task", "targets": [task.id for task in rows], "confidence": "exact",
-                   "reclaim": {"tasks": len(rows) - 1}, "reason": f"{len(rows)} 个未结任务目标相同：{rows[0].goal[:80]}",
-                   "action": f"保留最早的 {rows[0].id}，其余取消"}
+                   "reclaim": {"tasks": len(rows) - 1}, "reason": f"{len(rows)} 个 pending 任务完整契约相同：{rows[0].goal[:80]}",
+                   "action": f"人工确认后保留最早的 {rows[0].id}，再取消其余 pending 任务"}
     for task in open_tasks:
         if task.id not in seen and now - task.updated_at > stale_after:
             yield {"kind": "stale_task", "targets": [task.id], "confidence": "exact", "reclaim": {"tasks": 1},
-                   "reason": f"{task.status} 已 {int((now - task.updated_at) // 86400)} 天无变化：{task.goal[:80]}",
-                   "action": "验收、补充输入或取消；不再需要就关闭"}
+                   "reason": f"pending 已 {int((now - task.updated_at) // 86400)} 天无变化：{task.goal[:80]}",
+                   "action": "人工确认后验收、补充输入或取消；观察者不自动关闭"}
 
 
 def _failing_jobs(db, workspace_id):
@@ -109,6 +127,30 @@ def _failing_jobs(db, workspace_id):
         if len(states) == 3 and set(states) == {"failed"}:
             yield {"kind": "failing_job", "targets": [job_id], "confidence": "exact", "reclaim": {"jobs": 1},
                    "reason": "最近 3 次触发全部失败", "action": "停用该计划，修复原因后再启用"}
+
+
+def _claim(api, workspace_id, now):
+    _ensure_report_table(api)
+    with api.store.transaction() as db:
+        db.execute("INSERT OR IGNORE INTO observer_claims(workspace_id,state,updated_at) VALUES(?,?,?)",
+                   (workspace_id, "ready", now))
+        row = db.execute("SELECT task_id,run_id,state FROM observer_claims WHERE workspace_id=?", (workspace_id,)).fetchone()
+        if row[2] != "ready":
+            raise ValueError("观察者已有在途或失败 claim；不会并发或自动重放")
+        task_id, run_id = row[0], row[1]
+        if not task_id or not run_id:
+            prior = db.execute("SELECT task_id,run_id FROM observer_reports WHERE workspace_id=?", (workspace_id,)).fetchone()
+            if prior:
+                task_id, run_id = prior[0], prior[1]
+        db.execute("UPDATE observer_claims SET task_id=?,run_id=?,state='running',updated_at=? "
+                   "WHERE workspace_id=? AND state='ready'", (task_id, run_id, now, workspace_id))
+        return task_id, run_id
+
+
+def _finish_claim(api, workspace_id, task_id, run_id, now, state="ready"):
+    with api.store.transaction() as db:
+        db.execute("UPDATE observer_claims SET task_id=?,run_id=?,state=?,updated_at=? WHERE workspace_id=?",
+                   (task_id, run_id, state, now, workspace_id))
 
 
 def previous(api, workspace_id):
@@ -142,12 +184,15 @@ def observe(api, workspace_id, options, now):
     tasks = api.tasks.list(workspace_id)
     db = api.store.connection
     unknown = []
-    proposals = list(_duplicates(files, options["min_duplicate_bytes"]))
-    if document["status"] == "complete":
+    inventory_complete = (document["status"] == "complete"
+                          and document.get("discovery", {}).get("inventory_complete") is True)
+    proposals = []
+    if inventory_complete:
+        proposals.extend(_duplicates(files, options["min_duplicate_bytes"]))
         duplicated = {path for proposal in proposals for path in proposal["targets"]}
         proposals.extend(_orphans(document, duplicated))
     else:
-        unknown.append("地图为 partial，未判断孤立模块")
+        unknown.append("地图为 partial 或清单不完整，未判断重复文件和孤立模块")
     proposals.extend(_tasks(tasks, now, options["stale_after_days"] * 86400))
     proposals.extend(_failing_jobs(db, workspace_id))
     proposals.sort(key=lambda item: (item["confidence"] != "exact", -item["reclaim"].get("bytes", 0),
@@ -161,7 +206,10 @@ def observe(api, workspace_id, options, now):
               "open_tasks": sum(task.status not in TERMINAL_TASK for task in tasks)}
     last = previous(api, workspace_id)
     before = (last or {}).get("report") or {}
-    delta = {key: value - before["counts"][key] for key, value in counts.items()} if "counts" in before else None
+    delta = ({key: value - before["counts"][key] for key, value in counts.items()}
+             if inventory_complete and "counts" in before else None)
+    if not inventory_complete:
+        unknown.append("清单不完整，counts 与上次报告不可比较")
     body = {"schema": SCHEMA, "workspace_id": workspace_id, "map_status": document["status"], "counts": counts,
             "delta": delta, "growing": sorted(key for key, value in (delta or {}).items() if value > 0),
             "proposals": shown, "omitted": omitted, "unknown": unknown}
@@ -177,20 +225,27 @@ def register(service, clock):
 
     def project_observer(api, event):
         options = config(event.config)
-        report, last = observe(api, event.workspace_id, options, clock())
-        if last:
-            # 无论结论是否变化，都只更新一个 Workspace 的最新报告行，不新增 Task/Run。
-            _save_report(api, event.workspace_id, last["task_id"], last["run_id"], report, clock())
-            return DispatchResult(last["task_id"], last["run_id"])
-        criterion = "报告只列删减提案，未修改源码、任务或计划"
-        task = api.tasks.create(event.workspace_id, "观察项目增长并提出删减建议", acceptance=[criterion],
-                                touch_workspace=False)
-        run = api.program(task.id, CALLBACK, lambda: report, touch_workspace=False)
-        from .core.store import encode
-        api.tasks.complete(task.id, {criterion: encode({"proposals": len(report["proposals"]),
-                                                        "applied": [], "model_calls": 0})})
-        _save_report(api, event.workspace_id, task.id, run.id, report, clock())
-        return DispatchResult(task.id, run.id)
+        claimed_task, claimed_run = _claim(api, event.workspace_id, clock())
+        try:
+            report, _ = observe(api, event.workspace_id, options, clock())
+            if claimed_task and claimed_run:
+                # 无论结论是否变化，都只更新一个 Workspace 的最新报告行，不新增 Task/Run。
+                _save_report(api, event.workspace_id, claimed_task, claimed_run, report, clock())
+                _finish_claim(api, event.workspace_id, claimed_task, claimed_run, clock())
+                return DispatchResult(claimed_task, claimed_run)
+            criterion = "报告只列删减提案，未修改源码、任务或计划"
+            task = api.tasks.create(event.workspace_id, "观察项目增长并提出删减建议", acceptance=[criterion],
+                                    touch_workspace=False)
+            run = api.program(task.id, CALLBACK, lambda: report, touch_workspace=False)
+            from .core.store import encode
+            api.tasks.complete(task.id, {criterion: encode({"proposals": len(report["proposals"]),
+                                                            "applied": [], "model_calls": 0})})
+            _save_report(api, event.workspace_id, task.id, run.id, report, clock())
+            _finish_claim(api, event.workspace_id, task.id, run.id, clock())
+            return DispatchResult(task.id, run.id)
+        except BaseException:
+            _finish_claim(api, event.workspace_id, claimed_task, claimed_run, clock(), state="failed")
+            raise
 
     service.register(CALLBACK, project_observer)
 

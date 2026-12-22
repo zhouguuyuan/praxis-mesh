@@ -179,6 +179,19 @@ class Platform:
         row = self.store.connection.execute("SELECT payload_json FROM project_maps WHERE workspace_id=?", (workspace_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    @staticmethod
+    def _stable_project_map(document):
+        """去掉每次扫描都会变化的收据字段，只比较地图事实本身。"""
+        stable = dict(document)
+        stable.pop("generated_at", None)
+        # incremental 是本次扫描相对基线的瞬时 delta，不是项目地图事实。
+        stable.pop("incremental", None)
+        counts = stable.get("counts")
+        if isinstance(counts, dict):
+            stable["counts"] = {key: value for key, value in counts.items()
+                                  if key not in {"parsed_files", "reused_files"}}
+        return stable
+
     def scan(self, workspace_id, *, full=False):
         from .intelligence import analyze
         workspace = self.workspaces.get(workspace_id)
@@ -190,13 +203,20 @@ class Platform:
             from .intelligence_models import preserve_semantics
             # 在事务内读取最新认知；静态维护不清空有效模型结果，也不触发模型重算。
             latest = db.execute("SELECT payload_json FROM project_maps WHERE workspace_id=?", (workspace_id,)).fetchone()
-            document = preserve_semantics(deterministic, json.loads(latest[0]) if latest else None)
+            latest_document = json.loads(latest[0]) if latest else None
+            document = preserve_semantics(deterministic, latest_document)
+            changed = (latest_document is None
+                       or self._stable_project_map(document) != self._stable_project_map(latest_document))
             now = time.time()
-            db.execute("INSERT INTO project_maps VALUES(?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at", (workspace_id, encode(document), now))
+            if changed:
+                db.execute("INSERT INTO project_maps VALUES(?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at", (workspace_id, encode(document), now))
             if deterministic.get("discovery", {}).get("inventory_complete", deterministic.get("status") == "complete"):
-                db.execute("INSERT INTO map_baselines VALUES(?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json", (workspace_id, encode(deterministic)))
-            Store.emit(db, "project_map.updated", workspace_id=workspace_id,
-                       payload={"status": document.get("status"), "incremental": document.get("incremental"), "runtime_verified": False})
+                baseline = db.execute("SELECT 1 FROM map_baselines WHERE workspace_id=?", (workspace_id,)).fetchone()
+                if changed or baseline is None:
+                    db.execute("INSERT INTO map_baselines VALUES(?,?) ON CONFLICT(workspace_id) DO UPDATE SET payload_json=excluded.payload_json", (workspace_id, encode(deterministic)))
+            if changed:
+                Store.emit(db, "project_map.updated", workspace_id=workspace_id,
+                           payload={"status": document.get("status"), "incremental": document.get("incremental"), "runtime_verified": False})
         return document
 
     def context(self, *, workspace_id=None, run_id=None):
