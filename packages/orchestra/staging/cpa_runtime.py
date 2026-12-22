@@ -630,6 +630,8 @@ models:
 server:
   host: "{LOOPBACK_HOST}"
   port: {port}
+  # CPA 与受管包装均有 30 秒退出期限，预留 10 秒给其余清理工作。
+  shutdown-timeout: 20
   response-compression:
     enabled: false
   discovery:
@@ -1303,11 +1305,19 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
             cleaner_state_file=FREE_CLEANER_STATE,
             error_type=CheckpointError,
         ).encode("utf-8")
+        actual_sha = hashlib.sha256(config_bytes).hexdigest()
+        manifest_matches = (manifest_doc is not None and
+                            str(manifest_doc.get("config_sha256") or "").lower() == actual_sha)
         if config_bytes != expected_now:
             expected_doc = _parse_yaml_mapping(
                 expected_now.decode("utf-8"), CheckpointError,
                 what="expected runtime config",
             )
+            # serve 先 checkpoint 再 materialize。仅迁移原清单仍逐字节匹配的旧配置，
+            # 新配置被删掉排空字段或改为零时仍须拒绝。
+            server = actual_doc.get("server")
+            if manifest_matches and isinstance(server, dict) and "shutdown-timeout" not in server:
+                del expected_doc["server"]["shutdown-timeout"]
             if not _matches_checkpoint_config(actual_doc, expected_doc):
                 raise CheckpointError(
                     "runtime config changed outside supported management settings",
@@ -1324,14 +1334,12 @@ def checkpoint(*, vault_root=None, runtime_root=None, output=None,
                 config_secret_rotated = True
 
         # 合法日志切换和 YAML 重排都只刷新实际哈希，不伪称 secret 轮换。
-        if manifest_doc is not None:
-            actual_sha = hashlib.sha256(config_bytes).hexdigest()
-            if str(manifest_doc.get("config_sha256") or "").lower() != actual_sha:
-                manifest_updated = dict(manifest_doc)
-                manifest_updated["config_sha256"] = actual_sha
-                manifest_updated["config_refreshed_at"] = _iso(now_ts)
-                if config_secret_rotated:
-                    manifest_updated["config_secret_rotated"] = True
+        if manifest_doc is not None and not manifest_matches:
+            manifest_updated = dict(manifest_doc)
+            manifest_updated["config_sha256"] = actual_sha
+            manifest_updated["config_refreshed_at"] = _iso(now_ts)
+            if config_secret_rotated:
+                manifest_updated["config_secret_rotated"] = True
 
     new_payload = dict(payload)
     new_payload["auth_files"] = updated

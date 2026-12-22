@@ -911,6 +911,29 @@ def test_checkpoint_accepts_log_switch_and_first_bcrypt_rotation_together(tmp_pa
     assert vault.decrypt()["management_secret_hash"] == BCRYPT_ROTATED
 
 
+def test_checkpoint_migrates_only_manifest_bound_pre_drain_config(tmp_path):
+    import yaml
+
+    vault, runtime, manifest_path = prepared_runtime(tmp_path)
+    config_path = runtime / "config.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    assert config["server"].pop("shutdown-timeout") == 20
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False))
+    legacy = config_path.read_bytes()
+    # 新版运行态删掉排空配置是漂移，不能当成老版本升级。
+    with pytest.raises(cpa_runtime.CheckpointError):
+        cpa_runtime.checkpoint(vault=vault, runtime_root=runtime, manifest=manifest_path)
+
+    manifest = json.loads(manifest_path.read_text())
+    manifest["config_sha256"] = hashlib.sha256(legacy).hexdigest()
+    manifest_path.write_text(json.dumps(manifest))
+    cpa_runtime.checkpoint(vault=vault, runtime_root=runtime, manifest=manifest_path)
+    assert config_path.read_bytes() == legacy
+    materialize(vault, tmp_path)
+    assert yaml.safe_load(config_path.read_text())["server"]["shutdown-timeout"] == 20
+    cpa_runtime.checkpoint(vault=vault, runtime_root=runtime, manifest=manifest_path)
+
+
 def test_checkpoint_accepts_cpa_generated_server_id(tmp_path):
     import yaml
 
@@ -944,6 +967,8 @@ def test_checkpoint_accepts_first_start_rotation_without_manifest(tmp_path):
 
 
 @pytest.mark.parametrize("mutate", [
+    pytest.param(lambda text, payload: text.replace(
+        "shutdown-timeout: 20", "shutdown-timeout: 0"), id="disable-http-drain"),
     pytest.param(lambda text, payload: text.replace(
         "server:\n", "server:\n  server-id: invalid\n"), id="invalid-server-id"),
     pytest.param(lambda text, payload: text.replace(

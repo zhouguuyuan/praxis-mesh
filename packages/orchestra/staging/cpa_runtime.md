@@ -6,6 +6,14 @@ vault，并在旧 CPA 停掉后把 Codex 的 refresh 能力一次性交接给新
 它**不**负责 serve、systemd、promote、candidate/release，也不主动刷新
 OAuth、不启动 CPA、不修改任何候选。
 
+## 受控重启与 HTTP 断流
+
+`materialize` 生成 `server.shutdown-timeout: 20`，使用 [CPA v8.0.69 起内置的排空功能](https://github.com/router-for-me/CLIProxyAPI/releases/tag/v8.0.69)。收到 SIGTERM 后先停接新连接，最多等 20 秒让在途 HTTP 流结束，给 30 秒退出期限内的清理留出余量。超时、强杀及 WebSocket 不受保证；不自动重放请求。
+
+- 首次升级：安装新版 helper 后，等 CPA 无在途请求时执行 `systemctl --user restart cpa-v8`。`serve` 先校验旧快照，只有旧 manifest 仍逐字节匹配且其余配置通过校验时，才接受缺少该字段的旧配置。随后重新生成配置。
+- 验证：`pytest -q tests/test_cpa_runtime.py -k 'pre_drain or config_change_outside_secret_key'`；检查运行配置的 `server.shutdown-timeout` 以及首次周期 checkpoint。
+- 回退：空闲时用新版 helper 停服并确认最终 checkpoint 成功，保留 vault 和私有运行目录备份。旧版不识别新字段，须用旧版 `materialize` 从最新 vault 重新生成配置和清单后再启动，不手改配置或回退凭据。
+
 ## 生命周期职责
 
 | 命令 | 输入 | 输出 | 明确不做 |
