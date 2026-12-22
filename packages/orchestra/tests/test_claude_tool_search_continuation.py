@@ -118,9 +118,10 @@ def test_tool_search_expands_catalog_and_offers_discovered_tool(tmp_path, monkey
     asyncio.run(scenario())
 
 
-def test_tool_search_during_confirmed_cooldown_skips_cold_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("native_only", [False, True])
+def test_tool_search_during_confirmed_cooldown_skips_cold_restart(tmp_path, monkeypatch, native_only):
     async def scenario():
-        app = make_app(tmp_path, monkeypatch)
+        app = make_app(tmp_path, monkeypatch, native_only=native_only)
         gateway = app.state.gateway
         native = gateway.native_messages
         calls = install_backup(app)
@@ -145,8 +146,12 @@ def test_tool_search_during_confirmed_cooldown_skips_cold_restart(tmp_path, monk
                 (tmp_path / "request.json").unlink()
                 response = await client.post("/v1/messages", json=request)
                 assert not (tmp_path / "request.json").exists(), "cold launch during known cooldown"
-                assert response.status_code == 200 and len(calls) == 1
-                assert calls[0]["messages"] == request["messages"]
+                if native_only:
+                    assert response.status_code == 429 and not calls
+                    assert response.json()["error"]["type"] == "rate_limit"
+                else:
+                    assert response.status_code == 200 and len(calls) == 1
+                    assert calls[0]["messages"] == request["messages"]
                 assert original.process.returncode is not None and not native.sessions
         finally:
             await gateway.aclose()

@@ -787,6 +787,8 @@ class NativeMessages:
 
     async def _continue_after_limit(self, key, target_id, result_ids, failure,
                                     protocol, body, headers, query, request_id, request_context):
+        from .engine import GatewayError
+
         cfg = self.gateway.cfg
         order = cfg.model_pools[body["model"]]
         remaining = order[order.index(target_id) + 1:]
