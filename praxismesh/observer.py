@@ -1,0 +1,188 @@
+"""减量观察者：周期读取项目地图与平台状态，只产出有上限的删减提案。
+
+复用 AutomationService 的 interval job、Platform.scan 增量地图和 program 记录，不另建调度器、
+扫描器或守护进程。观察者不删除源码、成果、任务或日志，不调用模型；提案由人或明确授权的
+Agent 采纳。输入与结论未变时复用上次观察的 Task/Run，自身不制造记录增量。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import PurePosixPath
+
+from .core.models import TERMINAL_TASK
+from .intelligence import _module_names
+
+CALLBACK = "project_observer"
+RUNTIME = "deterministic:" + CALLBACK
+SCHEMA = "praxismesh.observer/1"
+DEFAULTS = {"max_proposals": 10, "stale_after_days": 14, "min_duplicate_bytes": 256}
+_BOUNDS = {"max_proposals": (1, 50), "stale_after_days": (1, 365), "min_duplicate_bytes": (1, 1 << 20)}
+_CODE = {"python", "javascript", "typescript"}
+_ENTRY_FILES = {"__init__.py", "__main__.py", "conftest.py", "setup.py", "manage.py"}
+
+
+def config(values):
+    if not isinstance(values, dict) or set(values) - set(DEFAULTS):
+        raise ValueError("project_observer 仅接受 max_proposals、stale_after_days、min_duplicate_bytes")
+    result = {**DEFAULTS, **values}
+    for key, (low, high) in _BOUNDS.items():
+        if type(result[key]) is not int or not low <= result[key] <= high:
+            raise ValueError(f"{key} 必须是 {low}–{high} 的整数")
+    return result
+
+
+def _duplicates(files, minimum):
+    groups = {}
+    for row in files:
+        if row["revision"].startswith("content:") and row["size"] >= minimum:
+            groups.setdefault(row["revision"], []).append(row)
+    for rows in groups.values():
+        if len(rows) > 1:
+            paths = [row["path"] for row in rows]
+            yield {"kind": "duplicate_files", "targets": paths, "confidence": "exact",
+                   "reclaim": {"files": len(rows) - 1, "bytes": rows[0]["size"] * (len(rows) - 1)},
+                   "reason": f"{len(rows)} 个文件内容完全相同",
+                   "action": f"保留 {paths[0]}，其余改为引用它后删除"}
+
+
+def _orphans(document, skip):
+    files = document["physical"]["files"]
+    imported = {edge["target_path"] for edge in document["semantic"]["dependencies"]}
+    entries = document["operational"]["entries"]
+    commands = " ".join(str(entry.get("command", "")) for entry in entries)
+    scripted = {entry["target"].split(":")[0] for entry in entries if isinstance(entry.get("target"), str)}
+    parsers = document["semantic"].get("language_parsers", {})
+    for row in files:
+        path = PurePosixPath(row["path"])
+        if (row["language"] not in _CODE or parsers.get(row["language"], "unavailable") == "unavailable"
+                or row["test"] or row["path"] in imported or row["path"] in skip
+                or row["analysis"].get("status") not in {"analyzed"}
+                or row["analysis"].get("entrypoint") or path.name in _ENTRY_FILES
+                or path.stem in {"main", "index"} or ".config." in path.name or path.name.endswith(".d.ts")
+                or row["path"] in commands or scripted & set(_module_names(row["path"]))):
+            continue
+        yield {"kind": "orphan_module", "targets": [row["path"]], "confidence": "static_candidate",
+               "reclaim": {"files": 1, "bytes": row["size"]},
+               "reason": "没有静态导入、入口或脚本引用；动态加载与外部调用未知",
+               "action": "确认无动态或外部使用后删除，或并入使用它的模块"}
+
+
+def _tasks(tasks, now, stale_after):
+    open_tasks = [task for task in tasks if task.status not in TERMINAL_TASK and task.status != "running"]
+    groups, seen = {}, set()
+    for task in sorted(open_tasks, key=lambda task: task.created_at):
+        groups.setdefault(" ".join(task.goal.split()).lower(), []).append(task)
+    for rows in groups.values():
+        if len(rows) > 1:
+            seen.update(task.id for task in rows)
+            yield {"kind": "duplicate_task", "targets": [task.id for task in rows], "confidence": "exact",
+                   "reclaim": {"tasks": len(rows) - 1}, "reason": f"{len(rows)} 个未结任务目标相同：{rows[0].goal[:80]}",
+                   "action": f"保留最早的 {rows[0].id}，其余取消"}
+    for task in open_tasks:
+        if task.id not in seen and now - task.updated_at > stale_after:
+            yield {"kind": "stale_task", "targets": [task.id], "confidence": "exact", "reclaim": {"tasks": 1},
+                   "reason": f"{task.status} 已 {int((now - task.updated_at) // 86400)} 天无变化：{task.goal[:80]}",
+                   "action": "验收、补充输入或取消；不再需要就关闭"}
+
+
+def _failing_jobs(db, workspace_id):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='automation_jobs'").fetchone():
+        return
+    for (job_id,) in db.execute("SELECT id FROM automation_jobs WHERE workspace_id=? AND enabled=1 ORDER BY id",
+                                (workspace_id,)).fetchall():
+        states = [row[0] for row in db.execute("SELECT state FROM automation_triggers WHERE job_id=? "
+                                               "ORDER BY created_at DESC,id DESC LIMIT 3", (job_id,))]
+        if len(states) == 3 and set(states) == {"failed"}:
+            yield {"kind": "failing_job", "targets": [job_id], "confidence": "exact", "reclaim": {"jobs": 1},
+                   "reason": "最近 3 次触发全部失败", "action": "停用该计划，修复原因后再启用"}
+
+
+def previous(db, workspace_id):
+    row = db.execute("SELECT r.id,r.task_id,r.result_json FROM runs r JOIN tasks t ON t.id=r.task_id "
+                     "WHERE t.workspace_id=? AND r.runtime=? AND r.status='succeeded' "
+                     "ORDER BY r.created_at DESC,r.id DESC LIMIT 1", (workspace_id, RUNTIME)).fetchone()
+    if not row:
+        return None
+    return {"run_id": row[0], "task_id": row[1], "report": json.loads(row[2]).get("output")}
+
+
+def observe(api, workspace_id, options, now):
+    """只读计算报告；唯一写入是 scan 维护的派生地图。"""
+    document = api.scan(workspace_id)
+    files = document["physical"]["files"]
+    tasks = api.tasks.list(workspace_id)
+    db = api.store.connection
+    unknown = []
+    proposals = list(_duplicates(files, options["min_duplicate_bytes"]))
+    if document["status"] == "complete":
+        duplicated = {path for proposal in proposals for path in proposal["targets"]}
+        proposals.extend(_orphans(document, duplicated))
+    else:
+        unknown.append("地图为 partial，未判断孤立模块")
+    proposals.extend(_tasks(tasks, now, options["stale_after_days"] * 86400))
+    proposals.extend(_failing_jobs(db, workspace_id))
+    proposals.sort(key=lambda item: (item["confidence"] != "exact", -item["reclaim"].get("bytes", 0),
+                                     -sum(item["reclaim"].values()), item["targets"]))
+    shown = proposals[:options["max_proposals"]]
+    omitted = {}
+    for item in proposals[options["max_proposals"]:]:
+        omitted[item["kind"]] = omitted.get(item["kind"], 0) + 1
+    counts = {"files": len(files), "bytes": sum(row["size"] for row in files),
+              "code_files": sum(row["language"] in _CODE and not row["test"] for row in files),
+              "open_tasks": sum(task.status not in TERMINAL_TASK for task in tasks)}
+    last = previous(db, workspace_id)
+    before = (last or {}).get("report") or {}
+    delta = {key: value - before["counts"][key] for key, value in counts.items()} if "counts" in before else None
+    body = {"schema": SCHEMA, "workspace_id": workspace_id, "map_status": document["status"], "counts": counts,
+            "delta": delta, "growing": sorted(key for key, value in (delta or {}).items() if value > 0),
+            "proposals": shown, "omitted": omitted, "unknown": unknown}
+    fingerprint = hashlib.blake2b(json.dumps(body, sort_keys=True, ensure_ascii=False).encode(),
+                                  digest_size=16).hexdigest()
+    report = {**body, "fingerprint": fingerprint, "observed_at": now, "mode": "propose_only", "applied": [],
+              "previous_run_id": last and last["run_id"], "model_calls": 0, "source_deleted": False}
+    return report, last
+
+
+def register(service, clock):
+    from .automation import DispatchResult
+
+    def project_observer(api, event):
+        options = config(event.config)
+        report, last = observe(api, event.workspace_id, options, clock())
+        if last and (last["report"] or {}).get("fingerprint") == report["fingerprint"]:
+            # 结论未变：不为“无事发生”新增 Task/Run。
+            return DispatchResult(last["task_id"], last["run_id"])
+        criterion = "报告只列删减提案，未修改源码、任务或计划"
+        task = api.tasks.create(event.workspace_id, "观察项目增长并提出删减建议", acceptance=[criterion],
+                                touch_workspace=False)
+        run = api.program(task.id, CALLBACK, lambda: report, touch_workspace=False)
+        from .core.store import encode
+        api.tasks.complete(task.id, {criterion: encode({"proposals": len(report["proposals"]),
+                                                        "applied": [], "model_calls": 0})})
+        return DispatchResult(task.id, run.id)
+
+    service.register(CALLBACK, project_observer)
+
+
+def schedule(platform, workspace_id, *, interval_seconds=86400, enabled=False, **values):
+    if type(enabled) is not bool:
+        raise ValueError("enabled 必须是显式 bool")
+    if platform.workspaces.get(workspace_id).status == "recycled":
+        raise ValueError("工作空间已回收；先重新 attach 项目，再明确恢复观察计划")
+    scheduler = platform.automation()
+    job_id = "project-observer-" + workspace_id
+    # 首次到期即为现在：启用后的下一次 tick 就给出基线，之后按间隔观察。
+    scheduler.create_job(job_id, workspace_id=workspace_id, callback=CALLBACK, trigger="interval",
+                         interval_seconds=interval_seconds, next_due_at=scheduler.clock(), config=config(values))
+    if enabled:
+        scheduler.set_enabled(job_id, True)
+    return scheduler.job(job_id)
+
+
+def status(platform, workspace_id):
+    platform.workspaces.get(workspace_id)
+    jobs = [job for job in platform.automation().jobs(workspace_id) if job["callback"] == CALLBACK]
+    last = previous(platform.store.connection, workspace_id)
+    return {"workspace_id": workspace_id, "jobs": jobs, "report": last and last["report"],
+            "task_id": last and last["task_id"], "run_id": last and last["run_id"], "applies_changes": False}

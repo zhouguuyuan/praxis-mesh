@@ -166,6 +166,17 @@ def parser():
     schedule.add_argument("--enable", action="store_true")
     maintenance = maps.add_parser("maintenance-status", help="显示地图与周期维护状态；不设执行门禁")
     maintenance.add_argument("workspace_id")
+    observer = commands.add_parser("observer", help="周期提出减量建议；默认禁用、只读、不调用模型")
+    observer_sub = observer.add_subparsers(dest="action", required=True)
+    observer_schedule = observer_sub.add_parser("schedule")
+    observer_schedule.add_argument("workspace_id")
+    observer_schedule.add_argument("--interval", type=float, default=86400)
+    observer_schedule.add_argument("--enable", action="store_true")
+    observer_schedule.add_argument("--max-proposals", type=int, default=10)
+    observer_schedule.add_argument("--stale-after-days", type=int, default=14)
+    observer_schedule.add_argument("--min-duplicate-bytes", type=int, default=256)
+    observer_status = observer_sub.add_parser("status")
+    observer_status.add_argument("workspace_id")
     understand = maps.add_parser("understand", help="显式调用 Sub/Super Runtime；摘要可能发送到其已配置服务")
     understand.add_argument("workspace_id")
     understand.add_argument("--sub-runtime", required=True)
@@ -491,6 +502,12 @@ def dispatch(args, platform):
         if not cancelled:
             raise ValueError("当前服务没有可取消的活跃 Runtime；请向启动该运行的 API 服务请求，不根据旧 PID 强杀")
         return {"cancel_requested": True, "run_id": args.run_id}
+    if args.command == "observer":
+        if args.action == "schedule":
+            return platform.schedule_observer(args.workspace_id, interval_seconds=args.interval, enabled=args.enable,
+                                             max_proposals=args.max_proposals, stale_after_days=args.stale_after_days,
+                                             min_duplicate_bytes=args.min_duplicate_bytes)
+        return platform.observer_status(args.workspace_id)
     if args.command == "map":
         if args.action == "schedule":
             return platform.schedule_map(args.workspace_id, interval_seconds=args.interval, enabled=args.enable)

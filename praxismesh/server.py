@@ -60,6 +60,13 @@ class CleanupScheduleInput(MapScheduleInput):
     recycle_after: float = Field(default=2592000, ge=0, allow_inf_nan=False)
 
 
+class ObserverScheduleInput(MapScheduleInput):
+    interval_seconds: float = Field(default=86400, gt=0, allow_inf_nan=False)
+    max_proposals: int = Field(default=10, ge=1, le=50)
+    stale_after_days: int = Field(default=14, ge=1, le=365)
+    min_duplicate_bytes: int = Field(default=256, ge=1, le=1048576)
+
+
 CommandKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256)]
 
 
@@ -452,6 +459,16 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
     def schedule_map(workspace_id: str, body: MapScheduleInput):
         with platform() as service:
             return service.schedule_map(workspace_id, interval_seconds=body.interval_seconds, enabled=body.enabled)
+
+    @app.get("/api/workspaces/{workspace_id}/observer")
+    def observer_status(workspace_id: str):
+        with platform() as service:
+            return service.observer_status(workspace_id)
+
+    @app.post("/api/workspaces/{workspace_id}/observer/schedule", status_code=201)
+    def schedule_observer(workspace_id: str, body: ObserverScheduleInput):
+        with platform() as service:
+            return service.schedule_observer(workspace_id, **body.model_dump())
 
     @app.get("/api/tasks")
     def tasks(workspace_id: str):

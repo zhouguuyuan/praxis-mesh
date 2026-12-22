@@ -568,7 +568,20 @@ class Platform:
         service.register("agent_task", agent_task)
         service.register("project_scan", project_scan)
         service.register("workspace_maintenance", workspace_maintenance)
+        from .observer import register as register_observer
+        register_observer(service, clock)
         return service
+
+    def schedule_observer(self, workspace_id, *, interval_seconds=86400, enabled=False, max_proposals=10,
+                          stale_after_days=14, min_duplicate_bytes=256):
+        from .observer import schedule
+        return schedule(self, workspace_id, interval_seconds=interval_seconds, enabled=enabled,
+                        max_proposals=max_proposals, stale_after_days=stale_after_days,
+                        min_duplicate_bytes=min_duplicate_bytes)
+
+    def observer_status(self, workspace_id):
+        from .observer import status
+        return status(self, workspace_id)
 
     def schedule_map(self, workspace_id, *, interval_seconds=3600, enabled=False):
         if type(enabled) is not bool:

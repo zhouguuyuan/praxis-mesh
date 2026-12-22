@@ -23,6 +23,7 @@ export function WorkspaceLifecycle({workspace}:{workspace:Workspace}) {
     {preview&&<div className="memory-record"><p>{preview.action}</p><p>源文件删除：{preview.source_deleted?'是':'否'}；成果删除：{preview.artifacts_deleted?'是':'否'}</p>
       {preview.dry_run?<button className="secondary-button" disabled={!eligible||recycle.isPending} onClick={()=>recycle.mutate(false)}>确认只回收此空间的派生地图</button>:<p>回收已执行；历史记录和用户文件保留。</p>}</div>}
     <ScheduledCleanup workspace={workspace}/>
+    <ScheduledObserver workspaceId={workspace.id}/>
   </section>;
 }
 
@@ -38,6 +39,26 @@ function ScheduledCleanup({workspace}:{workspace:Workspace}) {
     <ErrorMessage error={status.error??create.error??toggle.error}/>
     {status.data?.jobs.map(job=><div className="feature-row" key={job.id}><div><strong>{job.enabled?'已启用':'已禁用'}；{job.config.dry_run?'仅预览':'按保护规则维护派生地图'}</strong></div><button className="secondary-button" disabled={toggle.isPending||workspace.status==='recycled'} onClick={()=>toggle.mutate(job)}>{job.enabled?'停用清理计划':'启用清理计划'}</button></div>)}
     {status.data&&!status.data.jobs.length&&<form onSubmit={event=>{event.preventDefault();create.mutate();}}><label>清理方式<select aria-label="清理方式" value={dryRun?'preview':'apply'} onChange={event=>setDryRun(event.target.value==='preview')}><option value="preview">只预览，不改变生命周期或地图</option><option value="apply">明确允许按保护规则维护派生地图</option></select></label><button className="secondary-button" disabled={create.isPending||workspace.status==='recycled'}>创建清理计划（默认禁用）</button></form>}
+  </div>;
+}
+
+type ObserverJob={id:string;enabled:boolean;interval_seconds:number;config:{max_proposals:number;stale_after_days:number;min_duplicate_bytes:number}};
+type ObserverReport={map_status:string;counts:Record<string,number>;proposals:Array<{kind:string;confidence:string;reason:string;action:string;targets:string[]}>;unknown:string[];mode:string;applied:string[];model_calls:number;fingerprint:string}|null;
+type ObserverStatus={jobs:ObserverJob[];report:ObserverReport;task_id:string|null;run_id:string|null;applies_changes:boolean};
+
+function ScheduledObserver({workspaceId}:{workspaceId:string}) {
+  const cache=useQueryClient();
+  const key=['project-observer',workspaceId];
+  const status=useQuery({queryKey:key,queryFn:()=>request<ObserverStatus>(`/workspaces/${workspaceId}/observer`),retry:false});
+  const create=useMutation({mutationFn:()=>request(`/workspaces/${workspaceId}/observer/schedule`,{method:'POST',body:JSON.stringify({enabled:false})}),onSuccess:()=>void cache.invalidateQueries({queryKey:key})});
+  const toggle=useMutation({mutationFn:(job:ObserverJob)=>request(`/automation/jobs/${job.id}/state`,{method:'POST',body:JSON.stringify({enabled:!job.enabled})}),onSuccess:()=>void cache.invalidateQueries({queryKey:key})});
+  const report=status.data?.report;
+  return <div className="memory-record" aria-label="项目观察者">
+    <h3>减量观察者</h3><p className="hint">按周期读取地图、任务和调度状态，只提出有限的删减建议；不调用模型，不删除源码、成果、任务或日志。报告相同不会重复创建 Task／Run。</p>
+    <ErrorMessage error={status.error??create.error??toggle.error}/>
+    {status.data?.jobs.map(job=><div className="feature-row" key={job.id}><div><strong>{job.enabled?'已启用':'已禁用'}；每 {job.interval_seconds} 秒</strong><p>最多 {job.config.max_proposals} 条提案，连续失败不会自动修复。</p></div><button className="secondary-button" disabled={toggle.isPending||!workspaceId} onClick={()=>toggle.mutate(job)}>{job.enabled?'停用观察者':'启用观察者'}</button></div>)}
+    {status.data&&!status.data.jobs.length&&<form onSubmit={event=>{event.preventDefault();create.mutate();}}><button className="secondary-button" disabled={create.isPending}>创建观察者计划（默认禁用）</button></form>}
+    {report&&<div className="observer-report"><p><strong>最近报告：</strong>{report.proposals.length} 条提案；地图 {report.map_status}；模型调用 {report.model_calls}</p>{report.proposals.slice(0,5).map(item=><p key={`${item.kind}/${item.targets.join(',')}`}><strong>{item.kind}</strong>：{item.reason}<br/><span className="hint">建议：{item.action}</span></p>)}{report.unknown.map(item=><p className="hint" key={item}>未判断：{item}</p>)}</div>}
   </div>;
 }
 
