@@ -350,7 +350,8 @@ export default function App() {
           {workspaces.isSuccess&&!workspaces.data.length&&<Empty title="从一个工作空间开始">接入现有目录即可创建任务。项目无需安装插件，也不会写入运行日志。</Empty>}
           {page==='workspaces'&&active&&<Suspense fallback={<p className="muted">正在读取生命周期…</p>}><WorkspaceLifecycle key={active.id} workspace={active}/></Suspense>}
           </>}
-          {page==='overview'&&workspaces.isSuccess&&<Overview workspace={active} tasks={tasks.data??[]} pick={setTaskId} go={setPage} revision={connectionRevision}>
+          {page==='overview'&&workspaces.isSuccess&&<Overview workspace={active} tasks={tasks.data??[]} pick={setTaskId} go={setPage}
+            filter={status=>{setTaskView({...initialTaskView,status});setPage('tasks');}} revision={connectionRevision}>
             <TaskList compact key={id} tasks={tasks.data??[]} selected={taskId} onSelect={setTaskId} loading={tasks.isFetching} error={tasks.error} onRetry={()=>void tasks.refetch()}/>
           </Overview>}
         </>}

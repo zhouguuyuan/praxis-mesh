@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Blocks, Bot, CheckCheck, ChevronDown, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
+import { ArrowRight, BellRing, Blocks, Bot, CheckCheck, ChevronDown, ChevronRight, CircuitBoard, Cpu, Folder, GitCompareArrows, History, LayoutGrid, ListTodo, Moon, Network, Orbit, Puzzle, Search, Settings, Sun, Timer, X } from 'lucide-react';
 import type { Run, Task, Workspace } from './data';
 import { formatTime, runtimeLabel, statusLabel, statusTone } from './data';
 import { request } from './api';
@@ -23,6 +23,20 @@ export function RunLink({taskId,runId,pick}:{taskId:string;runId?:string|null;pi
   return <button className="quiet-button" type="button" onClick={()=>pick(taskId,runId??undefined)}>
     {runId?'打开运行日志':'打开关联任务'}<ArrowRight/>
   </button>;
+}
+
+// 按处理优先级排列；只给计数入口，任务行由下方“当前任务”承担，避免同一任务出现两次。
+const followUp=['awaiting_acceptance','needs_input','blocked','failed','unknown','running','pending'];
+
+export function FollowUp({tasks,filter}:{tasks:Task[];filter:(status:string)=>void}) {
+  const groups=followUp.map(status=>[status,tasks.filter(t=>t.status===status).length] as const).filter(([,count])=>count);
+  if(!groups.length)return null;
+  return <section className="desk-block" aria-label="待跟进">
+    <header><BellRing/><h2>待跟进</h2></header>
+    <div className="follow-status">{groups.map(([status,count])=><button key={status} onClick={()=>filter(status)}>
+      <span className={`badge ${statusTone(status)}`}><i/>{statusLabel(status)}</span><b>{count}</b>
+    </button>)}</div>
+  </section>;
 }
 
 export function scrollToTask(logOpen:boolean) {
@@ -75,7 +89,7 @@ export function Finder(props:FinderProps) {
   const needle=term.trim().toLowerCase();
   const match=(text:string)=>text.toLowerCase().includes(needle);
   const directories=!open?[]:needle?workspaces.filter(w=>match(w.root)):workspaces;
-  const actions:{label:string; Icon:typeof Folder; current?:boolean; act:()=>void}[]=[];
+  const actions:{label:string; hint?:string; Icon:typeof Folder; current?:boolean; act:()=>void}[]=[];
   if(open&&!directoryOnly){
     const {go,dark,toggle,tasks,pick}=props;
     for(const [key,label,Icon] of pages){
@@ -85,9 +99,11 @@ export function Finder(props:FinderProps) {
     const label=dark?'切换浅色主题':'切换深色主题';
     if(match(label))actions.push({label,Icon:dark?Sun:Moon,act:toggle});
     const end=actions.length+8;
-    for(let i=tasks.length-1;i>=0&&actions.length<end;i--){
-      const t=tasks[i];
-      if(!needle||match(`${t.goal} ${t.id}`))actions.push({label:t.goal,Icon:ListTodo,act:()=>pick(t.id)});
+    // 最新任务优先；状态名和验收条件也可检索，例如输入“等待”找出待验收任务。
+    for(const t of [...tasks].sort((a,b)=>b.created_at-a.created_at)){
+      if(actions.length>=end)break;
+      if(!needle||match(`${t.goal} ${t.id} ${statusLabel(t.status)} ${(t.acceptance??[]).join(' ')}`))
+        actions.push({label:t.goal,hint:statusLabel(t.status),Icon:ListTodo,act:()=>pick(t.id)});
     }
   }
   for(const w of directories.slice(0,limit))actions.push({label:w.root,Icon:Folder,current:directoryOnly&&props.current?.id===w.id,act:()=>select(w.id)});
@@ -112,7 +128,7 @@ export function Finder(props:FinderProps) {
       <input ref={input} type="search" aria-label={directoryOnly?'查找工作空间':'查找页面、任务或工作空间'} value={term} onChange={e=>{setTerm(e.target.value);setLimit(30);}} onKeyDown={e=>{
         if(e.key==='Enter'&&!e.nativeEvent.isComposing&&actions.length)run(actions[0].act);
       }}/>
-      <div className="finder-list" key={term}>{actions.map(({Icon,label,current,act},i)=><button key={i} aria-current={current||undefined} onClick={()=>run(act)}><Icon/>{label}</button>)}
+      <div className="finder-list" key={term}>{actions.map(({Icon,label,hint,current,act},i)=><button key={i} aria-current={current||undefined} onClick={()=>run(act)}><Icon/>{label}{hint&&<small>{hint}</small>}</button>)}
         {directories.length>limit&&<button className="quiet-button" onClick={()=>setLimit(limit+30)}>更多目录（还有 {directories.length-limit} 个）</button>}
         {!actions.length&&<p>没有匹配结果，请换个关键词。</p>}</div>
     </Dialog.Content></Dialog.Portal>
@@ -184,8 +200,9 @@ export function ModelPanel({go,revision,detail=false,onPick}:{go:Go;revision:num
   </section>;
 }
 
-export function Overview({workspace,tasks,pick,go,revision,children}:{workspace?:Workspace;tasks:Task[];pick:PickTask;go:Go;revision:number;children:React.ReactNode}) {
+export function Overview({workspace,tasks,pick,go,filter,revision,children}:{workspace?:Workspace;tasks:Task[];pick:PickTask;go:Go;filter:(status:string)=>void;revision:number;children:React.ReactNode}) {
   return <div className="desk-grid"><div>
+    {workspace&&<FollowUp tasks={tasks} filter={filter}/>}
     {workspace&&<section className="desk-block"><header><ListTodo/><h2>当前任务</h2><button className="quiet-button" onClick={()=>go('tasks')}>查看任务 <ArrowRight/></button></header>{children}</section>}
     {workspace?<RecentRuns id={workspace.id} tasks={tasks} pick={pick} go={go}/>:<section className="desk-block"><h2>从一个工作空间开始</h2><p>接入现有目录即可创建任务。不会移动源文件或调用模型。</p></section>}
   </div><div><Resources open={()=>go('resources')}/><ModelPanel go={go} revision={revision}/></div></div>;

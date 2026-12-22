@@ -112,6 +112,37 @@ test('自动化、任务运行、活动、调度与算力共享任务；刷新�
   expect(calls).toEqual([]);
 });
 
+test('首页待跟进按状态进入筛选后的任务列表，搜索按状态和验收条件找任务',async({page})=>{
+  const calls=await desk(page);
+  const follow=page.getByRole('region',{name:'待跟进'});
+  // 夹具状态：待执行、运行中、等待验收各 1 项，已完成不计；等待验收排在最前，且不重复列出任务行。
+  const chips=follow.locator('.follow-status button');
+  await expect(chips).toHaveText([/等待目标验收\s*1/,/运行中\s*1/,/待执行\s*1/]);
+  await expect(follow.locator('.desk-row')).toHaveCount(0);
+  await chips.first().click();
+  await expect(page).toHaveURL(/page=tasks/);
+  await expect(page.getByLabel('任务状态',{exact:true})).toHaveValue('awaiting_acceptance');
+  await expect(page.locator('.task-row')).toHaveCount(1);
+  await page.goBack();
+  await page.keyboard.press('Control+k');
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('searchbox').fill('等待');
+  const result=dialog.locator('.finder-list button');
+  await expect(result).toHaveCount(1);
+  await expect(result).toContainText('检查多语言布局');
+  await dialog.getByRole('searchbox').fill('查看结果');
+  await expect(result.first()).toContainText('核对发布清单');
+  await expect(result).toHaveCount(4);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:320,height:680});
+  await page.getByRole('button',{name:'展开导航'}).click();
+  await page.locator('nav [data-page=overview]').click();
+  await expect(follow).toBeVisible();
+  for(const chip of await follow.locator('.follow-status button').all())expect(await chip.evaluate(e=>e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(calls).toEqual([]);
+});
+
 test('失配运行链接不请求其他任务的日志',async({page})=>{
   const calls=await desk(page);
   const logs:string[]=[];

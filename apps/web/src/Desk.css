@@ -51,6 +51,11 @@ button:focus-visible,summary:focus-visible,[tabindex]:focus-visible { outline:3p
 .finder input,.space-search { width:100%; }
 .finder-list { overflow:auto; max-height:50dvh; margin:14px -5px 0; padding:5px; }
 .finder-list button { display:flex; width:100%; align-items:center; text-align:left; gap:12px; padding:11px; border-radius:8px; overflow-wrap:anywhere; }
+.finder-list button small { margin-inline-start:auto; flex:none; padding-inline-start:8px; color:var(--muted); font-weight:400; }
+.follow-status { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:6px; }
+.follow-status button { display:inline-flex; align-items:center; gap:10px; min-height:44px; padding:6px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.follow-status button:hover { background:var(--raised); }
+.follow-status b { font-variant-numeric:tabular-nums; }
 .finder-list button[aria-current=true] { color:var(--accent); font-weight:700; }
 .finder-list button:hover,.finder-list button:focus-visible,.finder:has(input:focus) .finder-list button:first-child { background:var(--accent-bg); }
 main { padding:clamp(20px,2.5vw,40px) clamp(20px,3vw,50px) 48px; scrollbar-gutter:stable; }
