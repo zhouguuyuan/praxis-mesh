@@ -815,7 +815,9 @@ def create_app(
         now = time.time()
         for target_id in pool:
             target = cfg.execution_targets[target_id]
-            if target.native_session_only:
+            if target.gateway == 'claude-official' and gw.native_messages.cooldowns.get(target_id, 0) > now:
+                eligible, reason = False, 'native_cooldown'
+            elif target.native_session_only:
                 eligible, reason = None, "由官方 CLI 在实际派工前检查原生认证；此处不执行或预留"
             elif target.provider is None:
                 eligible, reason = None, "由 SeatMux run auto 刷新官方快照并原子选择"

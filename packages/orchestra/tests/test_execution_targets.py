@@ -252,6 +252,47 @@ print(json.dumps({'status':'success','agent':'antigravity','model':'gemini-4-hyd
         assert app.state.gateway.stats()["total_requests"] == 0
 
 
+def test_gateway_sub_skips_only_active_shared_native_cooldown(tmp_path, monkeypatch, capsys):
+    import io
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from orchestra import cli, sub_pool
+    from orchestra.app import create_app
+
+    official = dict(agent='claude_code', gateway='claude-official', model='opus',
+                    account={'mode': 'configured', 'ref': 'claude-code'}, provider=None)
+    cfg = GatewayConfig.load(_write(tmp_path, settings={'native_claude_bridge': True},
+        execution_targets={'official': official, **TARGETS}, model_aliases={},
+        model_pools={'agentos-superior': ['official'], 'agentos-subordinate': ['official', 'wk-hy4']}))
+    monkeypatch.setenv('WK_KEY', 'synthetic')
+    monkeypatch.setenv('CPA_KEY', 'synthetic')
+    app = create_app(cfg, tmp_path / 'ledger.db')
+    calls = []
+    def execute(target, *args):
+        calls.append(target.id)
+        return {'status': 'success', 'target_id': target.id}, 0, ''
+    monkeypatch.setattr(sub_pool, 'run_target', execute)
+    monkeypatch.setattr(cli, '_load', lambda _: cfg)
+    with TestClient(app) as client:
+        monkeypatch.setattr(sub_pool.httpx, 'get', lambda *a, **kw: client.get('/admin/sub-admission'))
+        workspace = tmp_path / 'project'
+        workspace.mkdir()
+        def dispatch(channel):
+            args = SimpleNamespace(status=False, model=None, cwd=str(workspace), timeout=30,
+                                   harness='other', host_channel=channel, gateway_url='http://127.0.0.1:8000')
+            monkeypatch.setattr(cli.sys, 'stdin', io.StringIO('synthetic'))
+            assert cli.cmd_sub(args) == 0
+            return yaml.safe_load(capsys.readouterr().out)['selection']['skipped']
+        bridge = app.state.gateway.native_messages
+        assert dispatch('gateway') == []
+        bridge.note_bridge_limit('official', {'resets_at': time.time() + 60}, 'synthetic')
+        assert dispatch('gateway') == [{'target_id': 'official', 'reason': 'native_cooldown'}]
+        assert dispatch('other') == []
+        bridge.cooldowns['official'] = time.time() - 1
+        assert dispatch('gateway') == []
+        assert calls == ['official', 'wk-hy4', 'official', 'official']
+
+
 def test_task_admission_uses_live_gates_without_taking_probe_or_running_cli(tmp_path, monkeypatch):
     from orchestra.app import create_app
     cfg = GatewayConfig.load(_write(tmp_path))

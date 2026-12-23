@@ -963,6 +963,8 @@ def cmd_sub(args) -> int:
     if args.model is None:
         from .sub_pool import run_pool
         options = {}
+        if host_channel == 'gateway' and cfg.settings.get('native_claude_bridge'):
+            options['consult_bridge'] = True
         if order != list(cfg.model_pools.get("agentos-subordinate", ())):
             options["order"] = order
         if getattr(args, "policy", None):

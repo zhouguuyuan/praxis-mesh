@@ -10,7 +10,7 @@ from .sub_executor import NativeAgentExecutor, run_target, validate_task
 POOL = "agentos-subordinate"
 
 
-def fetch_admission(gateway_url: str) -> dict:
+def fetch_admission(gateway_url: str | None) -> dict:
     # 共用执行器的本机 URL 限制；不发送认证、任务正文或工作目录。
     base = NativeAgentExecutor(gateway_url).gateway_url.removesuffix("/v1")
     try:
@@ -24,7 +24,7 @@ def fetch_admission(gateway_url: str) -> dict:
     return data
 
 
-def _http_eligible(cfg, target, gateway_url: str) -> tuple[bool, str]:
+def _admission(cfg, target, gateway_url: str | None) -> tuple[bool | None, str]:
     data = fetch_admission(gateway_url)
     if data.get("pool") != list(cfg.model_pools[POOL]):
         raise ValueError("运行网关与派工配置的完整池顺序不一致；未启动任务")
@@ -33,9 +33,16 @@ def _http_eligible(cfg, target, gateway_url: str) -> tuple[bool, str]:
         raise ValueError("运行网关缺少 Sub 准入目标")
     row = rows.get(target.id)
     if (not isinstance(row, dict) or row.get("target") != target.to_dict()
-            or type(row.get("eligible")) is not bool or not isinstance(row.get("reason"), str)):
+            or "eligible" not in row or not isinstance(row.get("reason"), str)):
         raise ValueError("运行网关的目标身份或准入读数不匹配；未启动任务")
-    return row["eligible"], row["reason"]
+    eligible = row["eligible"]
+    if target.native_session_only:
+        # null 保留官方 CLI 的原生判定，不代表已验证可用。旧网关也返回 null。
+        if eligible is not None and not (eligible is False and row["reason"] == "native_cooldown"):
+            raise ValueError("运行网关的原生冷却读数不匹配；未启动任务")
+    elif type(eligible) is not bool:
+        raise ValueError("运行网关的 HTTP 准入读数不匹配；未启动任务")
+    return eligible, row["reason"]
 
 
 def _prestart_unavailable(result: dict) -> bool:
@@ -58,7 +65,8 @@ def _prestart_unavailable(result: dict) -> bool:
 
 
 def run_pool(cfg, prompt: str, cwd: str, timeout: float,
-             gateway_url: str | None = None, *, order=None, policy=None) -> tuple[dict, int, str]:
+             gateway_url: str | None = None, *, order=None, policy=None,
+             consult_bridge: bool = False) -> tuple[dict, int, str]:
     """按完整 canonical 顺序选择一次真实任务；显式目标仍由 run_target 持有。"""
     canonical = cfg.model_pools.get(POOL, ())
     order = canonical if order is None else tuple(order)
@@ -92,12 +100,14 @@ def run_pool(cfg, prompt: str, cwd: str, timeout: float,
         if target.agent == "gemini_cli" and shutil.which("gemini") is None:
             selection["skipped"].append({"target_id": target_id, "reason": "cli_unavailable"})
             continue
-        if target.provider is not None:
+        shared_native = (consult_bridge and target.gateway == 'claude-official'
+                         and target_id in cfg.model_pools.get('agentos-superior', ()))
+        if target.provider is not None or shared_native:
             try:
-                eligible, reason = _http_eligible(cfg, target, gateway_url)
+                eligible, reason = _admission(cfg, target, gateway_url)
             except ValueError as exc:
                 return failed("admission_unavailable", str(exc))
-            if not eligible:
+            if eligible is False:
                 selection["skipped"].append({"target_id": target_id, "reason": reason})
                 continue
         # SeatMux 的 run --account auto 自行刷新过期官方快照并原子选号。

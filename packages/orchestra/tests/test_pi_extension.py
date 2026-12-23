@@ -1,0 +1,109 @@
+"""用真实 Pi 与回环假网关检查工具往返；不使用用户配置、账号或模型。"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+
+@pytest.mark.skipif(not shutil.which('pi'), reason='需要安装 Pi coding agent')
+def test_pi_parallel_sub_receipts_and_session_identity(tmp_path):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append((self.path, body))
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+
+            def send(kind, **kwargs):
+                data = json.dumps(dict(type=kind, **kwargs))
+                self.wfile.write(f'event: {kind}\ndata: {data}\n\n'.encode())
+
+            first = len(body['messages']) == 1
+            send('message_start', message=dict(id='fixture', type='message', role='assistant',
+                 content=[], model=body['model'], usage={'input_tokens': 1, 'output_tokens': 0}))
+            if first:
+                for i, task in enumerate(['read $(false)', 'denied']):
+                    send('content_block_start', index=i, content_block=dict(type='tool_use',
+                         id=f'sub{i}', name='orchestra_sub', input={}))
+                    send('content_block_delta', index=i, delta=dict(type='input_json_delta',
+                         partial_json=json.dumps(dict(task=task))))
+                    send('content_block_stop', index=i)
+            else:
+                send('content_block_start', index=0, content_block={'type': 'text', 'text': ''})
+                send('content_block_delta', index=0, delta={'type': 'text_delta', 'text': 'done'})
+                send('content_block_stop', index=0)
+            send('message_delta', delta={'stop_reason': 'tool_use' if first else 'end_turn'},
+                 usage={'output_tokens': 1})
+            send('message_stop')
+
+    project = tmp_path / 'project'
+    project.mkdir()
+    (project / 'AGENTS.md').write_text('PROJECT_RULE')
+    (project / 'CLAUDE.md').write_text('SECONDARY_RULE')
+    agent = tmp_path / '.pi/agent'
+    (agent / 'extensions').mkdir(parents=True)
+    shutil.copy(Path(__file__).parents[1] / 'examples/pi/orchestra.ts', agent / 'extensions')
+    (agent / 'AGENTS.md').write_text('GLOBAL_RULE')
+    (agent / 'settings.json').write_text(json.dumps(dict(defaultProvider='orchestra',
+        defaultModel='agentos-superior', defaultThinkingLevel='high', retry={'enabled': False, 'provider': {'maxRetries': 0}})))
+    cli = tmp_path / '.local/bin/orchestra'
+    cli.parent.mkdir(parents=True)
+    cli.write_text('''#!/usr/bin/env python3
+import json, os, sys, pathlib, time
+if sys.argv[1:] == ['url']:
+    print(os.environ['FIXTURE_URL'])
+    sys.exit()
+task = sys.stdin.read()
+assert sys.argv[1:] == ['sub', '--harness', 'other', '--host-channel', 'gateway', '--cwd', os.getcwd(), '--timeout', '600', '--gateway-url', os.environ['FIXTURE_URL']]
+with open('called', 'a') as log:
+    print(task, file=log)
+for _ in range(80):
+    if len(pathlib.Path('called').read_text().splitlines()) == 2:
+        break
+    time.sleep(.025)
+else:
+    sys.exit(3)
+if task == 'denied':
+    print(json.dumps(dict(status='error', permission_denials=['read'], error={'code':'permission_denied'})))
+    sys.exit(1)
+print(json.dumps(dict(status='success', native_exit_code=0, subtype='success', is_error=False,
+      target_id='fixture', requested_model='synthetic', response='content from sub')))
+''')
+    cli.chmod(0o700)
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = dict(HOME=str(tmp_path), PATH=os.environ['PATH'], PI_OFFLINE='1',
+                       FIXTURE_URL=f'http://127.0.0.1:{server.server_port}')
+            for _ in range(2):
+                run = subprocess.run(['pi', '--no-session', '-p', 'same first question'], cwd=project,
+                                     env=env, text=True, capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+                assert run.returncode == 0 and 'done' in run.stdout, (run.stdout, run.stderr)
+                assert sorted((project / 'called').read_text().splitlines()) == ['denied', 'read $(false)']
+                (project / 'called').unlink()
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(requests) == 4
+    ids = []
+    for path, body in requests:
+        assert path.startswith('/v1/messages') and body['model'] == 'agentos-superior'
+        assert body['thinking'] == {'type': 'adaptive'} and body['output_config']['effort'] == 'high'
+        system = str(body['system'])
+        assert 'GLOBAL_RULE' in system and 'PROJECT_RULE' in system and 'SECONDARY_RULE' not in system
+        assert any(t['name'] == 'orchestra_sub' for t in body['tools'])
+        ids.append(body['metadata']['user_id'])
+    assert ids[0] == ids[1] != ids[2] == ids[3]
+    for _, body in requests[1::2]:
+        results = {r['tool_use_id']: r for r in body['messages'][-1]['content'] if r['type'] == 'tool_result'}
+        assert not results['sub0'].get('is_error') and 'content from sub' in str(results['sub0'])
+        assert results['sub1']['is_error'] and 'permission_denied' in str(results['sub1'])

@@ -50,6 +50,8 @@ After configuring an authorized Sub pool, inspect its dispatch plan:
 orchestra sub --cwd /path/to/project --dispatch-plan
 ```
 
+For a Pi session connected to this gateway, see the [Pi extension](docs/pi.md). Use `--harness other --host-channel gateway` for its headless tasks. In this mode a shared official target in an active native bridge cooldown is skipped before launch; unknown quota is not exhaustion.
+
 To execute, provide a concrete task and an explicit file boundary:
 
 ```bash
