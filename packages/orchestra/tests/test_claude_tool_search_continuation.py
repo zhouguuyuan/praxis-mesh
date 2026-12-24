@@ -73,22 +73,14 @@ def test_tool_search_expands_catalog_and_offers_discovered_tool(tmp_path, monkey
                     request["tools"].append({**request["tools"][1], "name": name})
                     request["messages"][-1]["content"][0]["content"].append(
                         {"type": "tool_reference", "tool_name": name})
-                for invalid in ("unreferenced", "changed_schema", "removed", "changed_description", "is_error"):
-                    rejected = deepcopy(request)
-                    if invalid == "unreferenced":
-                        rejected["tools"][1]["name"] = "Unrelated"
-                    elif invalid == "changed_schema":
-                        rejected["tools"][0]["input_schema"]["required"] = []
-                    elif invalid == "removed":
-                        rejected["tools"].pop(0)
-                    elif invalid == "changed_description":
-                        rejected["tools"][0]["description"] = "Changed contract"
-                    else:
-                        rejected["messages"][-1]["content"][0]["is_error"] = True
-                    response = await client.post("/v1/messages", json=rejected)
-                    assert response.status_code == 400
-                    assert response.json()["error"]["type"] == "tool_catalog_changed"
-                    assert next(iter(gateway.native_messages.sessions.values())) is original
+                # server tool 约束不能在续接中变化；拒绝时保留原会话并说明差异。
+                rejected = deepcopy(request)
+                rejected["tools"].append({"type": "web_search_20250305", "name": "web_search"})
+                response = await client.post("/v1/messages", json=rejected)
+                assert response.status_code == 400
+                assert response.json()["error"]["type"] == "tool_catalog_changed"
+                assert "added=" in response.json()["error"]["message"]
+                assert next(iter(gateway.native_messages.sessions.values())) is original
 
                 request["stream"] = stream
                 request["tools"][0].update(cache_control={"type": "ephemeral"}, defer_loading=False)
@@ -192,14 +184,52 @@ def test_tool_search_restart_failure_cleans_up_without_replay(monkeypatch, failu
         native.sessions[key] = previous
         if failure is asyncio.CancelledError:
             with pytest.raises(asyncio.CancelledError):
-                await native._continue_tool_search(key, previous, {})
+                await native._continue_with_catalog(key, previous, {})
         else:
             with pytest.raises(GatewayError) as error:
-                await native._continue_tool_search(key, previous, {})
+                await native._continue_with_catalog(key, previous, {})
             assert error.value.status == 502
             assert error.value.code == "native_continuation_failed"
         assert not native.sessions
         assert len(created) == 2 and all(session.closed for session in created)
         assert all(not session.lock.locked() for session in created)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("mutation", ["removed", "changed_description", "added_unreferenced"])
+def test_client_catalog_change_restarts_with_imported_history(tmp_path, monkeypatch, mutation):
+    """Claude Code 压缩、插件或 MCP 重载会在工具轮之间改目录（真实故障：移除 McpTaskCheck/SavePlugin）。"""
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch, native_only=True)
+        gateway = app.state.gateway
+        try:
+            async with client_for(app) as client:
+                request = body()
+                request["tools"].append({"name": "SavePlugin", "description": "保存插件",
+                                         "input_schema": {"type": "object"}})
+                first = await client.post("/v1/messages", json=request)
+                assert first.status_code == 200, first.text
+                call = next(block for block in first.json()["content"] if block["type"] == "tool_use")
+                original = next(iter(gateway.native_messages.sessions.values()))
+                request["messages"] += [
+                    {"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call["id"],
+                                                "content": "已读取"}]},
+                ]
+                if mutation == "removed":
+                    request["tools"].pop()
+                elif mutation == "changed_description":
+                    request["tools"][1]["description"] = "新版保存插件"
+                else:
+                    request["tools"].append({"name": "McpTaskCheck", "input_schema": {"type": "object"}})
+                resumed = await client.post("/v1/messages", json=request)
+                assert resumed.status_code == 200, resumed.text
+                assert original.process.returncode is not None
+                # 新进程导入已完成的工具结果作为历史，而不是重放工具调用。
+                recorded = json.loads((tmp_path / "request.json").read_text())
+                assert recorded["messages"] == request["messages"]
+        finally:
+            await gateway.aclose()
 
     asyncio.run(scenario())

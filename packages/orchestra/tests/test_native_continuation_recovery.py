@@ -154,6 +154,7 @@ def test_native_catalog_change_is_actionable_without_explicit_session_header(nat
             with pytest.raises(GatewayError) as error:
                 await gw.handle("anthropic", follow)
             assert error.value.code == "tool_catalog_changed"
+            assert "added=Extra" in str(error.value)  # 不能导入历史的目标仍拒绝，但写明差异
             assert len(gw.native_messages.sessions) == 1
             last = await gw.handle("anthropic", continuation(request(), first.body, "原会话仍可续接"))
             assert last.body["stop_reason"] == "end_turn"

@@ -31,23 +31,25 @@ def _catalog(tools):
             for tool in sorted(tools, key=lambda item: item["name"])}
 
 
-def _tool_search_expansion(session, previous, current, results):
-    """Accept only custom tools referenced by the pending ToolSearch result."""
-    if (session.target.channel != "claude-official" or session.choice["type"] != "auto"
-            or len(results) != 1):
-        return False
-    result = results[0]
-    if (getattr(session, "pending_tool", None) != (result["tool_use_id"], "ToolSearch")
-            or result.get("is_error") or not isinstance(result.get("content"), list)):
-        return False
-    added = current.keys() - previous.keys()
-    if (not added or any(current.get(name) != tool for name, tool in previous.items())
-            or any(current[name].get("type", "custom") != "custom" for name in added)):
-        return False
-    references = {block["tool_name"] for block in result["content"]
-                  if isinstance(block, dict) and block.get("type") == "tool_reference"
-                  and isinstance(block.get("tool_name"), str)}
-    return added <= references
+def _catalog_continuation(session, previous, current):
+    """客户端在工具轮之间增删/修改 custom 工具（ToolSearch、压缩、插件或 MCP 重载）时，
+    可另起会话导入已完成历史并换上新目录。会话身份已由唯一 pending ID 与最新
+    assistant 工具调用确定，目录不承担身份；server tool 约束必须保持不变。"""
+    def server(catalog):
+        return {name: tool for name, tool in catalog.items() if tool.get("type", "custom") != "custom"}
+
+    return (session.target.channel == "claude-official" and session.choice["type"] == "auto"
+            and server(previous) == server(current))
+
+
+def _catalog_diff(previous, current):
+    def names(items):
+        items = sorted(items)
+        return ",".join(items[:8]) + (f",+{len(items) - 8}" if len(items) > 8 else "")
+
+    parts = (("added", current.keys() - previous.keys()), ("removed", previous.keys() - current.keys()),
+             ("changed", {n for n in previous.keys() & current.keys() if previous[n] != current[n]}))
+    return "; ".join(f"{label}={names(items)}" for label, items in parts if items)
 
 
 class NativeResponseStream:
@@ -443,7 +445,7 @@ class NativeMessages:
             self.gateway.affinity.bind(scope_key(key[1], key[0]), spec.id,
                                        spec.cache_domain, result.model)
 
-    async def _continue_tool_search(self, key, previous, body):
+    async def _continue_with_catalog(self, key, previous, body):
         from .claude_bridge import ClaudeBridgeSession
         from .engine import GatewayError
 
@@ -461,13 +463,13 @@ class NativeMessages:
             async with asyncio.timeout(session.spec.timeout):
                 first = await session.start(body)
             if first.get("type") not in {"ready", "error"}:
-                raise GatewayError(502, "native_continuation_failed", "Claude 工具搜索续接没有返回有效的启动事件")
+                raise GatewayError(502, "native_continuation_failed", "Claude 工具目录续接没有返回有效的启动事件")
         except BaseException as exc:
             session.lock.release()
             await self.remove(key, session)
             if isinstance(exc, (OSError, ValueError, TypeError, TimeoutError)):
                 raise GatewayError(502, "native_continuation_failed",
-                                   "Claude 工具搜索续接启动失败；未重放工具或切换目标") from exc
+                                   "Claude 工具目录续接启动失败；未重放工具或切换目标") from exc
             raise
         session.pending.clear()
         return session, first
@@ -961,16 +963,21 @@ class NativeMessages:
                 raise GatewayError(400, "tool_choice_changed", "活动ACP会话不支持改变tool_choice；未发送工具结果或重放任务")
             previous_catalog, current_catalog = _catalog(session.tools), _catalog(body.get("tools", []))
             if current_catalog != previous_catalog:
-                if (not _tool_search_expansion(session, previous_catalog, current_catalog, results)
+                if (not _catalog_continuation(session, previous_catalog, current_catalog)
                         or not _matches_latest_tool_calls(_join_last_assistant(body)["messages"], result_ids)):
-                    raise GatewayError(400, "tool_catalog_changed", "活动ACP会话的工具定义已变化；未重放任务")
-                # ToolSearch 扩展必须另起 CLI，不能像普通工具结果那样复用在途进程。
+                    diff = _catalog_diff(previous_catalog, current_catalog)
+                    logging.getLogger(__name__).warning(
+                        "native_tool_catalog_rejected request_id=%s target=%s %s",
+                        request_id, session.target.id, diff)
+                    raise GatewayError(400, "tool_catalog_changed",
+                                       f"活动ACP会话的工具定义已变化（{diff}），该目标不能携带新目录续接；未重放任务")
+                # 新目录必须另起 CLI 导入已完成历史，不能像普通工具结果那样复用在途进程。
                 target_id = session.target.id
                 if self.cooldowns.get(target_id, 0) > time.time():
                     await self.remove(key, session)
                     return await self._continue_after_limit(key, target_id, result_ids, None,
                         protocol, body, headers, query, request_id, request_context)
-                session, first = await self._continue_tool_search(key, session, body)
+                session, first = await self._continue_with_catalog(key, session, body)
             else:
                 await session.lock.acquire()
                 if session.timer:
@@ -1057,7 +1064,6 @@ class NativeMessages:
                                 "is_error": failed})
                             continue
                         session.pending.add(event["id"])
-                        session.pending_tool = (event["id"], event["name"])
                         yield Event("tool_start", id=event["id"], name=event["name"])
                         yield Event("tool_args", text=json.dumps(event["input"], ensure_ascii=False))
                         # 在发出终态前交还所有权，客户端收到工具轮后可立即续接。
