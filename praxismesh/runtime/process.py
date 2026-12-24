@@ -149,17 +149,17 @@ class ProcessRuntime:
     def session(self, record: dict) -> str | None:
         return None
 
-    def _spawn(self, command, cwd, request):
+    def _spawn(self, command, cwd, request, *, env=None):
         with tempfile.TemporaryFile() as stdin:
             stdin.write(request.prompt.encode("utf-8"))
             stdin.seek(0)
             if self.owner_watchdog:
                 from .owner_worker import spawn_owned
                 return spawn_owned(command, cwd, stdin, directory=self.home / 'runs' / request.run_id,
-                                   run_id=request.run_id)
+                                   run_id=request.run_id, env=env)
             return subprocess.Popen(
                 command, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, start_new_session=True,
+                stderr=subprocess.PIPE, start_new_session=True, env=env,
             )
 
     def _read_stream(self, stream):
@@ -169,7 +169,7 @@ class ProcessRuntime:
         """None 表示沿用 JSONL；可选终端适配器返回真实字节事件。"""
         return None
 
-    def start(self, request: RuntimeRequest) -> RunHandle:
+    def start(self, request: RuntimeRequest, *, process_budget=None) -> RunHandle:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request.run_id):
             raise ValueError("run_id 只能包含字母、数字、下划线和连字符，长度不超过 128")
         if not request.prompt.strip():
@@ -225,7 +225,10 @@ class ProcessRuntime:
                     command, cwd = plan.argv, plan.cwd
                     if not command or not shutil.which(command[0]):
                         raise FileNotFoundError("未安装执行环境入口")
-                process = self._spawn(command, cwd, request)
+                if process_budget is None:
+                    process = self._spawn(command, cwd, request)
+                else:
+                    process = self._spawn(command, cwd, request, env=process_budget.env)
                 if plan is not None:
                     plan.started = True
             except BaseException as exc:
@@ -240,9 +243,22 @@ class ProcessRuntime:
                 target=self._collect, args=(handle,), name=f"praxismesh-{request.run_id}", daemon=True,
             )
             try:
+                if process_budget is not None:
+                    process_budget.bind_child(process.pid)
                 handle.thread.start()
             except BaseException:
-                self._terminate_group(process)
+                self._runs.pop(request.run_id, None)
+                try:
+                    self._terminate_group(process)
+                finally:
+                    if self.owner_watchdog:
+                        from .owner_worker import close_owned
+                        close_owned(process)
+                    for stream in (process.stdout, process.stderr):
+                        if stream is not None:
+                            stream.close()
+                    if plan is not None:
+                        plan.close()
                 raise
         return handle
 

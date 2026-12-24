@@ -86,6 +86,21 @@ praxismesh run-adaptive TASK_ID \
 
 `Platform.run_adaptive(task_id, features, *, bindings=..., profiles=..., discovery=..., transport=..., allow_upgrade=...)` 与公开 `execute_proposal` 参数相同，仅薄转调，结果和事件仍为同一份 Core 数据。普通原生 `run` 入口不以这些高级配置为前置条件。
 
+### 从已部署的 Orchestra 直接派工
+
+在已授予所需权限、服务可用的[可选插件](PLUGINS.md#orchestra-可选插件)上，可以省掉手写 `bindings.json` 和目录副本。源码工作区将下列 `praxismesh` 替换为 `python3 -m praxismesh`。先只读查看，再由宿主明确选择目标：
+
+```bash
+praxismesh orchestra targets
+# 以下命令会实际派工，可能消耗已配置服务的额度；ID 从上一条输出获取。
+praxismesh run-adaptive TASK_ID --features features.json \
+  --orchestra-sub SUB_TARGET_ID --orchestra-super SUPER_TARGET_ID
+```
+
+- 可只给一个等级。Sub 读取 `default_pool.targets`，Super 读取 `targets[].super_member`；两者都须支持无头任务。Super 是认知等级，不是打开交互式 Super 会话。托管执行向 `orchestra sub --model` 传**目标 ID**，不是目录里的模型名；不会按同名模型匹配、换池、补选账号或自动重放。仅通过本地前提检查时，`fit_status` 仍是 `unknown`。公开目录没有价格，带明确费用上限的任务在估算未知时拒绝。
+- SDK 为 `platform.run_orchestra(task.id, features, sub=..., super_target=..., compute=...)`。新入口默认使用共享池 1 CPU、1024 MiB，忙时立即返回；SDK 可传 `ComputeRequest`。角色任务须提供已认领的 `execution_id`、`token`（CLI `--execution-id`、`--token`）。仅在获得预算后读取一次已部署服务的公开目录，仍走 `run_adaptive → Platform.run` 的授权和 Attempt；拒绝后不会生成替代 Run。
+- 不与 `--bindings`、`--profiles`、`--transport native` 混用。缺目录、插件未启用或状态陈旧时停止；检查插件自有服务或[显式绑定的独立实例](PLUGINS.md#工作台选择执行目标与本次参数)，不能把其他实例当作回退。原来的显式绑定及原生入口保持不变。平台不读取账号、密钥或私有配置，也不接管独立服务。要撤回此次接线，改用原来的 `--bindings` 即可。
+
 ## 需求规则
 
 | 明确输入 | 建议 |
@@ -165,10 +180,43 @@ assert advice.can_replay is False
 
 本模块不解析任务收据或重做被拒绝的收据判定任务，也不负责把 Task 标成成功。
 
+## 本机计算与统一资源池
+
+`praxismesh compute status` 直接读取 `resource_budget` 的 CPU、RAM、PSI 和活动租约，不创建平台数据库。其余三个命令通过 PATH 中可信的 `mach compute` 前台进程复用 MachinePilot，不在平台解释器导入计算依赖。需要 Linux，使用同一 `PRAXISMESH_RESOURCE_STATE_DIR` 或系统默认共享池。
+
+```bash
+praxismesh compute status
+praxismesh compute bench --threads 2 --memory-mb 1024 --wait 5
+praxismesh compute run --threads 2 --workers 2 --apply -- python3 -c 'import os; print(os.environ["OMP_NUM_THREADS"])'
+praxismesh compute profile --tool memray --output-dir new-profile -- script.py
+```
+
+`run`、`profile` 默认仅预览，不申请租约；实际执行要在 `--` 前加 `--apply`。`bench` 直接测量。默认申请 1 CPU 和 1024 MiB，命令行按固定线程宽度申请，`--wait` 是等待资源的秒数，不是执行时限。可信子进程继承租约 FD 与亲和性；不得脱离前台继续运行。直接调用 `mach`、独立的 Orchestra 服务和旧 `run` 不会因此自动进入共享池。Orchestra 的原有服务策略、额度和配置仍独立。
+
+```python
+from praxismesh.compute import ComputeRequest, host_status, run
+
+status = host_status()                 # 只读，不创建资源状态目录
+result = run(
+    lambda: build_features(),         # 可信宿主 callable；不从插件或模型文本导入
+    ComputeRequest(cpu=2, memory_mb=2048, timeout=30, label="features"),
+)
+```
+
+需要持久 Task 时用 `platform.compute(task.id, "sum", lambda: {"sum": sum(range(7))}, ComputeRequest(1, 256))`。它复用 `program`，把分配和结构化输出分别写入 Run 的 `result.compute` 与 `result.output`，不自动验收。角色任务仍需原有 Execution 与 token。普通 `run` 和前台计算 CLI 不创建业务 Task。
+
+**同一宿主并发派工**：每个工作线程单独打开 `Platform` 连接。没有继承父租约时，多个 `run_orchestra` 可以同时占用各自的 CPU 和内存份额。启动线程设置亲和性，退出预算作用域时恢复；[subprocess.Popen](https://docs.python.org/3/library/subprocess.html#subprocess.Popen) 显式传递单次环境，不改宿主 `os.environ`。普通本机子进程与 owner 监护进程都不接收租约 FD；只有可信的 `mach compute` 执行路径显式转交。Run 的 `result.compute` 只记录分配和线程限制，不写入完整环境或 FD。
+
+**资源计量**：启动前全额保留内存承诺，启动后按子进程或监护进程的 PID 和启动时间识别对应进程树，不用整棵宿主树的 RSS 重复抵扣。内存是准入承诺，不是硬隔离或连续 RSS 限制。已继承父租约时先验证再借用，不重复扣减或提高父承诺。SDK 可在 `minimum_cpu` 以上缩核；线程上限只收紧不抬高，无法重设已初始化的线程池。
+
+**进程内回调**：`compute.run` 和 `Platform.compute` 临时改变宿主线程变量，返回或异常时恢复。并发使用进程内环境或重复借用同一父租约会收到 `AdmissionBusy`，不要把它当成任务已执行。需要并行时使用独立进程任务，不另建调度器。
+
 ## 验证
 
 ```bash
-python3 -m pytest tests/test_orchestration.py tests/test_orchestration_execution.py -q
+python3 -m pytest tests/test_compute.py tests/test_orchestration_execution.py tests/test_adaptive_cli.py -q
+# 可选跨包验证：给出已装 Orchestra 的隔离解释器；只生成派工计划，不启动模型。
+ORCHESTRA_TEST_PYTHON=/path/to/venv/bin/python python3 -m pytest tests/test_plugin_targets.py::test_installed_orchestra_plan_only -q
 ```
 
 建议层测试使用合成目录和事件；执行层测试使用真实 Platform、临时文件和合成原生子进程。覆盖普通程序／Sub／Super 到真实 Run、同源 Task 事件、native bypass、目录单次读取与顺序、未知元数据、预算不足、能力与窗口匹配、已启动／部分成果／权限拒绝不重放、能力升级批准、环境故障不升级、失败保留成果且不 fallback。没有真实模型生成、生产配置改写、模型池更新或账号操作。

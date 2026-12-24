@@ -51,6 +51,55 @@ def test_bad_contract_is_not_treated_as_available(catalog, field, value):
         plugin_targets.project(catalog)
 
 
+def test_installed_orchestra_plan_only(tmp_path, monkeypatch):
+    """可选互操作测试：使用真实目录生产者和派工解析器，绝不启动原生客户端。"""
+    import os
+    import subprocess
+    from pathlib import Path
+
+    from praxismesh.orchestration import TaskFeatures
+    from praxismesh.plugins import PluginManager, deployment
+    from praxismesh.sdk import Platform
+
+    python = os.environ.get('ORCHESTRA_TEST_PYTHON')
+    if not python:
+        pytest.skip('指定已安装 Orchestra 的隔离 Python 以验证跨发行包契约')
+    cfg = tmp_path / 'example.json'
+    cfg.write_text(json.dumps({
+        'settings': {'env_file': ''}, 'providers': {}, 'model_aliases': {},
+        'execution_targets': {'local-demo': {'agent': 'claude_code', 'gateway': 'claude-native',
+                              'model': 'fixture-model', 'account': {'mode': 'configured', 'ref': 'claude-code'},
+                              'provider': None}}, 'model_pools': {'agentos-subordinate': ['local-demo']},
+    }))
+    producer = '''from orchestra.config import GatewayConfig
+from orchestra.execution_catalog import execution_catalog
+import sys,json
+print(json.dumps(execution_catalog(GatewayConfig.load(sys.argv[1]),source='running')))
+'''
+    data = subprocess.check_output([python, '-I', '-c', producer, str(cfg)], timeout=10)
+    catalog = json.loads(data)
+    assert catalog['targets'][0]['available'], '目录检查需要 PATH 中的原生 CLI；不会启动它'
+    manager = Manager()
+    item = manager.item
+    item['version'] = 'fixture'
+    item['source']['deployment'].update(python=python, config=str(cfg), runtime={
+        'module': 'orchestra.cli', 'arguments': ['sub', '--dispatch-plan', '--config', '{config}',
+                                                '--cwd', '{cwd}', '--timeout', '{timeout}',
+                                                '--gateway-url', '{gateway_url}']})
+    monkeypatch.setattr(PluginManager, 'get', lambda self, name: manager.get(name))
+    monkeypatch.setattr(plugin_targets, '_get', lambda base, path: catalog)
+    source = tmp_path / 'source'
+    source.mkdir()
+    with Platform(tmp_path / 'state', runtime_factory=deployment.runtime_for) as api:
+        task = api.tasks.create(api.workspaces.attach(source).id, 'offline plan', acceptance=['inspect only'])
+        run = api.run_orchestra(task.id, TaskFeatures(), sub='local-demo')
+        plan = json.loads((Path(api.store.home) / 'runs' / run.id / 'stdout.jsonl').read_text())
+        assert plan['order'] == ['local-demo'] and plan['executed'] is False
+        assert plan['targets'][0]['requested_model'] == 'fixture-model'
+        assert api.execution.attempt_for(run.id).run_id == run.id
+        assert api.tasks.get(task.id).status != 'succeeded'
+
+
 def test_unsupported_task_cannot_be_available(catalog):
     catalog['targets'][0].update(task_supported=False,reason_code='executor_unavailable')
     result=plugin_targets.project(catalog)

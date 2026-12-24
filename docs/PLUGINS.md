@@ -263,7 +263,17 @@ praxismesh run task_ID --runtime orchestra
 
 选择 Orchestra 时，模型输入改为**执行目标 ID**下拉框（需要 Orchestra 0.1.3 或更新版本），不会把原始模型名误传为目标。工作台必须明确选择一个 `task_supported=true` 且 `available=true` 的目标；这只是本地执行器和后端接线满足，**不证明账号认证、额度、原生工具授权、上游健康或生成成功**。不支持 Sub 的原生会话目标保持不可选；没有可用目标时提示从扩展页打开控制台配置，并按 Orchestra 的既有发布流程使目标生效。候选不是运行配置，读取失败不自动选择目标、不重试任务、不切换到其他网关。
 
-目录 API 为 `GET /api/plugins/orchestra/execution-targets`。只连接当前 data-home 中已启用部署插件自己的 `service_state.url`，不消费平台独立的 `--gateway-url`，不扫描配置/账号/认证，也不在平台进程 import 插件。后端对 `GET /v1/execution-targets` 做有界、本机、无代理、无认证转发且不跟随重定向的只读投影；只接受运行中目录和公开字段，不返回账号引用、路径或上游原始错误，不把目录声明提升为模型验收。旧插件缺少目录时返回明确升级提示。插件执行适配仍从同一部署记录取配置与端点，不混用现有生产服务。
+目录 API 为 `GET /api/plugins/orchestra/execution-targets`。默认只连接当前 data-home 中已启用部署插件自己的 `service_state.url`，不消费平台独立的 `--gateway-url`。后端对 `GET /v1/execution-targets` 做有界、本机、无代理、无认证转发且不跟随重定向的只读投影；只接受运行中目录和公开字段，不返回账号引用、路径或上游原始错误，不把目录声明提升为模型验收。旧插件缺少目录时返回明确升级提示。
+
+**已有独立 Orchestra 的本机绑定**：仅在操作员明确选择该实例作为目录和托管执行来源后，使用本机 CLI（不是 HTTP 服务控制接口）。`--python` 必须是可信的独立 Orchestra 安装环境，保留 venv 路径，不传凭据。
+
+```bash
+praxismesh orchestra bind --instance /absolute/orchestra-home --python /absolute/orchestra-venv/bin/python
+praxismesh orchestra status
+praxismesh orchestra targets
+```
+
+绑定前验证插件授权、实例登记、unit、地址、健康及目录。绑定后 `status` 返回 `owner=external`，托管执行由该实例的 Python 读取自己的配置和账本，不复制到插件目录，不接受其他配置或端点覆盖；原生模式不变。实例离线或 unit、地址漂移时拒绝执行，不自动换实例。插件不能启停独立服务，升级或卸载前先 `praxismesh orchestra unbind`。解除只撤销绑定，不恢复过期 `ready`、不启动已退役服务。验证：`python3 -m pytest tests/test_external_orchestra.py -q`。
 
 首次空白配置的设置服务可返回空目录，这不等于该配置可执行任务。`orchestra targets` 不指定配置时只发现本机原生入口，标记 `source=unconfigured`，不扫描账号或读取旧网关；显式 `--config` 仍要求完整有效配置，空白配置会明确拒绝，不伪造 canonical 目标。
 

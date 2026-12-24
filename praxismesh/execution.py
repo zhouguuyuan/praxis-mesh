@@ -249,7 +249,8 @@ class ExecutionCoordinator:
             resume_from_attempt_id=None, resume_from_run_id=None,
             access: Literal["read-only", "read-write"] = "read-write", terminal=False, on_started=None,
             execution_id=None, token=None,
-            owner_protection=False, execution_mode=None, channel=None, include_retrieval=True, **runtime_options):
+            owner_protection=False, execution_mode=None, channel=None, include_retrieval=True,
+            process_budget=None, **runtime_options):
         """显式执行一次；include_retrieval 仅控制补充地图和记忆，不改变任务约束或组织指令。"""
         if type(include_retrieval) is not bool:
             raise ValueError('include_retrieval 须为布尔值')
@@ -310,12 +311,21 @@ class ExecutionCoordinator:
                 raise NotImplementedError("所选 Runtime 未声明此执行模式，不能静默忽略参数")
             selection = ({"execution": {"mode": execution_mode or "managed", "channel": channel,
                                          "requested_model": model}} if modes else {})
-            if (task.owner_role_id is not None or owner_protection) and not terminal:
-                from .runtime.process import ProcessRuntime
-                if (isinstance(adapter, ProcessRuntime)
-                        and type(adapter)._spawn is ProcessRuntime._spawn
-                        and (adapter.environment is None or adapter.environment.name in {'local', 'worktree'})):
+            from .runtime.process import ProcessRuntime
+            if (not terminal and isinstance(adapter, ProcessRuntime)
+                    and type(adapter)._spawn is ProcessRuntime._spawn
+                    and (adapter.environment is None or adapter.environment.name in {'local', 'worktree'})):
+                if process_budget is not None:
+                    from .compute import ProcessBudget
+                    if session_id or type(adapter).start is not ProcessRuntime.start:
+                        raise NotImplementedError('进程预算仅适用于本机标准新启动路径')
+                    if not isinstance(process_budget, ProcessBudget) or process_budget.allocation.pass_fds:
+                        raise ValueError('Runtime 只接受不传递租约 FD 的进程预算')
+                    selection['compute'] = process_budget.allocation.to_dict()
+                if task.owner_role_id is not None or owner_protection:
                     adapter.owner_watchdog = True
+            elif process_budget is not None:
+                raise NotImplementedError('此 Runtime 不能消费本地进程预算，不静默忽略约束')
             if terminal and adapter.capabilities().get("terminal") is not True:
                 raise NotImplementedError("选定 Runtime 不支持真实 PTY；不能降级成 Shell 或批处理")
         except BaseException as exc:
@@ -391,7 +401,9 @@ class ExecutionCoordinator:
             with _ACTIVE_LOCK:
                 _ACTIVE[key] = adapter
             start_attempted = True
-            if session_id:
+            if process_budget is not None and isinstance(adapter, ProcessRuntime):
+                adapter.start(request, process_budget=process_budget)
+            elif session_id:
                 adapter.resume(request)
             else:
                 adapter.start(request)

@@ -47,7 +47,15 @@ def project(data):
         seen.add(row['id'])
         available = row['available'] and row['task_supported']
         code = row.get('reason_code')
+        memberships = row.get('pool_memberships', [])
+        capabilities = row.get('capabilities', [])
+        if any(not isinstance(values, list) or len(values) > 200 or
+               any(not isinstance(v, str) or not _ID.fullmatch(v) for v in values)
+               for values in (memberships, capabilities)):
+            _invalid()
         targets.append({'id': row['id'], 'model': row['model'],
+                        'super_member': 'agentos-superior' in memberships,
+                        'capabilities': capabilities,
                         'channel': row.get('channel') if row.get('channel') in {
                             'claude-official','codex-official','claude-native','codex-native',
                             'gateway','codex-gateway','seatmux'} else 'unknown',
@@ -76,11 +84,21 @@ def describe(manager, plugin_id):
     if not plugin['enabled'] or not plugin['compatible'] or not REQUIRED_PERMISSIONS <= set(plugin['granted_permissions']):
         raise TargetCatalogError(403, '插件未启用、权限不足或版本不兼容；不会读取或执行插件代码。')
     deployment = plugin['source'].get('deployment')
-    state = deployment.get('service_state', {}) if deployment else {}
+    if deployment and 'external_orchestra' in deployment:
+        from .plugins.external_orchestra import status
+        from .plugins.manifest import PluginError
+        try:
+            state = status(deployment['external_orchestra'])
+        except PluginError as exc:
+            raise TargetCatalogError(503, str(exc)) from exc
+    else:
+        state = deployment.get('service_state', {}) if deployment else {}
     if state.get('status') != 'ready' or not state.get('url'):
         raise TargetCatalogError(409, '插件自有服务尚未就绪；请在扩展页启用服务并刷新状态。')
     try:
         url = validate_gateway_url(state['url'])
+        if not url:
+            raise ValueError('未指定目录地址')
         return project(_get(url, '/v1/execution-targets'))
     except TargetCatalogError:
         raise
@@ -92,6 +110,32 @@ def describe(manager, plugin_id):
         raise TargetCatalogError(503, '无法连接插件自有服务；请检查扩展页状态后重试。') from exc
     except (ValueError, TypeError, KeyError) as exc:
         raise TargetCatalogError(502, '插件目录地址或响应无效；未读取其他服务或本机配置。') from exc
+
+
+def orchestra_bindings(manager, *, budget, sub=None, super_target=None, execution_id=None, token=None):
+    """只绑定宿主点名的池成员。Orchestra sub --model 消费目标 ID，而非模型名。"""
+    from .orchestration import ModelProfile, RuntimeBinding
+    if sub is None and super_target is None:
+        raise ValueError('须指定 Orchestra 的 Sub 或 Super 目标 ID')
+    catalog = describe(manager, 'orchestra')
+    members = (catalog['default_pool'] or {}).get('targets', [])
+    rows = {row['id']: row for row in catalog['targets']}
+    bindings, profiles = {}, []
+    for tier in ('sub', 'super'):
+        target_id = sub if tier == 'sub' else super_target
+        if target_id is None:
+            continue
+        row = rows.get(target_id)
+        if not row or not (target_id in members if tier == 'sub' else row['super_member']):
+            raise ValueError(f'指定目标不在 Orchestra 运行中的 {tier} 池；请用 orchestra targets 查看')
+        # 同一目标可以是两个池的成员。通过本机前提不等于认证或服务可用。
+        profile_id = f'{tier}:{target_id}'
+        profiles.append(ModelProfile(profile_id, tier, capabilities=row['capabilities'] or None,
+                                     availability='unknown' if row['available'] else 'unavailable'))
+        bindings[tier] = RuntimeBinding('orchestra', model=target_id, profile_id=profile_id,
+                                        options={'execution_mode': 'managed', 'execution_id': execution_id,
+                                                 'token': token, 'process_budget': budget})
+    return bindings, profiles
 
 
 NATIVE_TIMEOUT = 5

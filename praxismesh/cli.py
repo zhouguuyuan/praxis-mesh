@@ -35,6 +35,8 @@ def parser():
     from .organization_cli import configure as configure_organization
     configure_organization(commands)
     commands.add_parser("status")
+    from .compute_cli import configure as configure_compute
+    configure_compute(commands)
     runtimes = commands.add_parser("runtimes", help="自动发现本机 Agent 和已部署 Runtime，不启动模型")
     runtimes.add_argument("--installed", action="store_true", help="仅显示已检测到安装的 Runtime，不代表已登录")
     from .git_cli import configure as configure_git
@@ -139,9 +141,13 @@ def parser():
     adaptive = commands.add_parser("run-adaptive", help="按任务需求选择显式绑定的 Sub/Super，一次执行，不自动升级或重放")
     adaptive.add_argument("task_id")
     adaptive.add_argument("--features", type=Path, required=True, help="TaskFeatures JSON；不能用模型名猜能力")
-    adaptive.add_argument("--bindings", type=Path, required=True, help="sub/super 到 runtime/model 的显式 JSON 绑定")
+    adaptive.add_argument("--bindings", type=Path, help="sub/super 到 runtime/model 的显式 JSON 绑定")
+    adaptive.add_argument("--orchestra-sub", metavar="ID", help="已部署 Orchestra 的 Sub 池目标 ID，代替绑定文件")
+    adaptive.add_argument("--orchestra-super", metavar="ID", help="已部署 Orchestra 的 Super 池目标 ID，须支持无头任务")
+    adaptive.add_argument('--execution-id', help='Orchestra 角色任务已认领的组织 Execution')
+    adaptive.add_argument('--token', type=int, help='对应 Execution 的任职代次')
     adaptive.add_argument("--profiles", type=Path, help="可选公开模型能力与价格元数据 JSON")
-    adaptive.add_argument("--transport", choices=["native", "gateway"], default="native")
+    adaptive.add_argument("--transport", choices=["native", "gateway"])
     commands.add_parser("pending-commands", help="列出尚未终结的命令及关联 Run，不显示请求正文")
     interrupted = commands.add_parser("resolve-command", help="终结孤立的 pending command，不重放")
     interrupted.add_argument("command_id", help="command.accepted 事件中的 command_id")
@@ -210,7 +216,12 @@ def parser():
     plugins = plugin.add_subparsers(dest="action", required=True)
     plugins.add_parser("list")
     orchestra = commands.add_parser("orchestra", help="控制已部署 Orchestra 插件的常驻服务，不依赖源码目录")
-    orchestra.add_argument("action", choices=["on", "off", "status"])
+    actions = orchestra.add_subparsers(dest='action', required=True)
+    for action in ('on', 'off', 'status', 'targets', 'unbind'):
+        actions.add_parser(action)
+    bind = actions.add_parser('bind', help='显式绑定独立 Orchestra，仅连接，不接管启停')
+    bind.add_argument('--instance', type=Path, required=True)
+    bind.add_argument('--python', type=Path, required=True, help='已安装 Orchestra 的可信 Python 绝对路径')
     registry = plugins.add_parser("registry", help="只读显式本地索引，不把索引当信任或权限批准")
     registry.add_argument("--index", type=Path, required=True)
     indexed = plugins.add_parser("install-index", help="从明确索引选择固定 GitHub 版本，安装仍默认禁用")
@@ -307,7 +318,16 @@ def dispatch(args, platform):
     if args.command == "orchestra":
         from .plugins import PluginManager
         from .plugins.deployment import control_service
-        return control_service(PluginManager(platform.store.home), "orchestra", args.action)
+        manager = PluginManager(platform.store.home)
+        if args.action in ('bind', 'unbind'):
+            from .plugins.external_orchestra import bind
+            if args.action == 'bind':
+                return bind(manager, instance=args.instance, python=args.python)
+            return bind(manager)
+        if args.action == "targets":
+            from .plugin_targets import describe
+            return describe(manager, "orchestra")
+        return control_service(manager, "orchestra", args.action)
     if args.command in {"organization", "org"}:
         from .organization_cli import dispatch as dispatch_organization
         return dispatch_organization(args, platform)
@@ -467,7 +487,15 @@ def dispatch(args, platform):
                 raise ValueError("路由配置超过 1MiB")
             return json.loads(data)
 
-        raw_features, raw_bindings = load(args.features), load(args.bindings)
+        orchestra = args.orchestra_sub is not None or args.orchestra_super is not None
+        if orchestra and (args.bindings or args.profiles or args.transport == 'native'):
+            raise ValueError('Orchestra 托管目标不能与绑定文件、第二份目录或 native 混用')
+        if not orchestra and (args.execution_id is not None or args.token is not None):
+            raise ValueError('此处的 Execution 参数仅用于 Orchestra 目录绑定')
+        if not orchestra and not args.bindings:
+            raise ValueError('请提供 --bindings 或显式 Orchestra 目标 ID')
+        raw_features = load(args.features)
+        raw_bindings = load(args.bindings) if args.bindings else {}
         raw_profiles = load(args.profiles) if args.profiles else []
         if not isinstance(raw_features, dict) or not isinstance(raw_bindings, dict) or not isinstance(raw_profiles, list):
             raise ValueError("features/bindings 须为 object，profiles 须为 array")
@@ -488,8 +516,16 @@ def dispatch(args, platform):
                 bindings[tier] = RuntimeBinding(**item)
         except (TypeError, KeyError) as exc:
             raise ValueError("路由 JSON 不符合 TaskFeatures/ModelProfile/RuntimeBinding 契约") from exc
+        if orchestra:
+            from .compute import AdmissionError
+            try:
+                return platform.run_orchestra(args.task_id, features, sub=args.orchestra_sub,
+                                              super_target=args.orchestra_super,
+                                              execution_id=args.execution_id, token=args.token)
+            except AdmissionError as exc:
+                raise ValueError(str(exc)) from exc
         return platform.run_adaptive(args.task_id, features, bindings=bindings, profiles=profiles,
-                                     transport=args.transport)
+                                     transport=args.transport or 'native')
     if args.command == "pending-commands":
         return platform.commands.pending()
     if args.command == "resolve-command":
@@ -633,6 +669,17 @@ def dispatch(args, platform):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
+        if args.command == 'compute':
+            from .compute import AdmissionError, host_status
+            from .compute_cli import machinepilot
+            if args.action == 'status':
+                output(host_status())
+                return 0
+            try:
+                code = machinepilot(args)
+                return code if code >= 0 else 128 - code
+            except AdmissionError as exc:
+                raise ValueError(str(exc)) from exc
         if args.command == "open":
             from .core.store import data_home
             from .workbench_open import open_workbench

@@ -163,7 +163,8 @@ def _capacity_state(
         used_ids.update(int(cpu_id) for cpu_id in item.get("cpu_ids", []))
         pid = int(item.get("pid", 0))
         rss = 0
-        if pid > 0 and os.path.isdir(f"/proc/{pid}"):
+        # 子进程尚未启动时全额保留，不用宿主及其他作业的 RSS 冲抵本次承诺。
+        if not item.get('pending_child') and pid > 0 and os.path.isdir(f"/proc/{pid}"):
             current_start = _proc_start(pid)
             if item.get("start_time") and current_start and current_start != item["start_time"]:
                 problems.append(f"活动租约 PID {pid} 已发生复用")
@@ -942,7 +943,10 @@ class Admission:
         io_class: Optional[str] = None,
         minimum_memory_mb: Optional[int] = None,
         cpu_placement: str = "physical-core-first",
+        *, child_process: bool = False,
     ) -> None:
+        self._child_process = child_process
+        self._child_identity: tuple[int, str] | None = None
         if int(cpu) < 0 or int(ram_floor) < 0:
             raise ValueError("cpu、ram_floor 必须非负")
         quantized_memory = quantize_memory_mb(memory_mb)
@@ -1091,7 +1095,10 @@ class Admission:
                     return None
             finally:
                 os.close(probe)
-            meta = _read_json_locked(path)
+            # 前台子进程可能在宿主绑定 PID 的同时借用，不能读到截断中的元数据。
+            with (root / 'admission.lock').open('r') as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
+                meta = _read_json_locked(path)
             requested_memory = quantize_memory_mb(memory_mb)
             requested_gpu_ids = tuple(sorted({int(device_id) for device_id in (gpu_ids or ())}))
             requested_vram = int(vram_mb)
@@ -1339,29 +1346,61 @@ class Admission:
         self._lease_path = self.state_dir / f"{self.owner_pid}-{time.time_ns()}.lease"
         self.fd = os.open(self._lease_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         fcntl.flock(self.fd, fcntl.LOCK_EX)
-        self._original_affinity = (set(os.sched_getaffinity(0))
-                                   if cpu_ids and hasattr(os, "sched_getaffinity") else None)
-        self._lease_start_epoch = time.time()
-        self._write_metadata(cpu_ids)
         try:
+            self._original_affinity = (set(os.sched_getaffinity(0))
+                                       if cpu_ids and hasattr(os, "sched_getaffinity") else None)
+            self._lease_start_epoch = time.time()
+            self._write_metadata(cpu_ids)
             if cpu_ids and hasattr(os, "sched_setaffinity"):
-                os.sched_setaffinity(0, cpu_ids)
-        except OSError:
-            self._release()
-            raise AdmissionError("无法设置当前进程 CPU affinity")
+                try:
+                    os.sched_setaffinity(0, cpu_ids)
+                except OSError as exc:
+                    raise AdmissionError("无法设置当前进程 CPU affinity") from exc
+        except BaseException:
+            # 仍在分配事务中，未交接 FD；不能经 _release 再次 flock 同一把锁。
+            os.close(self.fd)
+            self.fd = -1
+            self._lease_path.unlink(missing_ok=True)
+            raise
         # 阶段 GPU 不替换进程级 CPU 父租约；并行线程进入/退出顺序可交错。
-        if not ((self.gpu_ids and self.cpu == 0) or self.io_class):
-            self._env_previous = {key: os.environ.get(key) for key in ("CQ_BATCH_ADMISSION_FD", "CQ_BATCH_ADMISSION_PATH")}
-            os.environ["CQ_BATCH_ADMISSION_FD"] = str(self.fd)
-            os.environ["CQ_BATCH_ADMISSION_PATH"] = str(self._lease_path)
+        if not (self._child_process or (self.gpu_ids and self.cpu == 0) or self.io_class):
+            handoff = self.lease_environment()
+            self._env_previous = {key: os.environ.get(key) for key in handoff}
+            os.environ.update(handoff)
         if self._queue_started is not None:
             self._queue_wait_sec = max(0.0, time.monotonic() - self._queue_started)
+        if self._child_process:
+            return  # 启动前没有可归属的 CPU/RSS 样本。
         self._last_sample_mono = time.monotonic()
         self._rebalance_window_started = self._last_sample_mono
         with contextlib.suppress(AdmissionError):
             self._last_cpu_seconds = _proc_cpu_seconds(self.owner_pid)
             self._rebalance_cpu_started = self._last_cpu_seconds
             self._last_rss_mb = process_tree_rss_mb(self.owner_pid)
+
+    @property
+    def allocated_cpu_ids(self) -> tuple[int, ...]:
+        """读取已承诺的核，不触发进程树采样或重写租约。"""
+        return tuple(self._current_cpu_ids())
+
+    def lease_environment(self) -> dict[str, str]:
+        """仅与 pass_fds 同时提供给明确借用此租约的前台子进程。"""
+        if self.fd < 0 or self._lease_path is None:
+            raise AdmissionError('租约尚未 acquire')
+        return {'CQ_BATCH_ADMISSION_FD': str(self.fd), 'CQ_BATCH_ADMISSION_PATH': str(self._lease_path)}
+
+    def bind_child(self, pid: int) -> None:
+        """每份独立进程租约只核销自己的子树，持锁和回收仍由宿主负责。"""
+        if self.borrowed:
+            return
+        if not self._child_process or self.fd < 0 or self._child_identity is not None:
+            raise AdmissionError('需要尚未绑定的活动子进程租约')
+        start = _proc_start(pid)
+        if not start:
+            return  # 瞬时任务可能已退出；无身份证据时保持全额预留。
+        with self._metrics_lock, self._allocation_lock():
+            self._child_identity = (pid, start)
+            self._write_metadata(self._current_cpu_ids())
 
     def _write_metadata(self, cpu_ids: list[int]) -> None:
         assert self._lease_path is not None
@@ -1387,6 +1426,11 @@ class Admission:
             "io_class": self.io_class,
             "label": self.label,
         }
+        if self._child_process:
+            if self._child_identity is None:
+                data['pending_child'] = True
+            else:
+                data['pid'], data['start_time'] = self._child_identity
         payload = json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
         os.lseek(self.fd, 0, os.SEEK_SET)
         os.ftruncate(self.fd, 0)
@@ -1402,7 +1446,8 @@ class Admission:
         if self.borrowed or self.fd < 0:
             return
         with self._metrics_lock:
-            self._metrics_locked()
+            if not self._child_process:
+                self._metrics_locked()
             with self._allocation_lock():
                 try:
                     if self._original_affinity is not None and hasattr(os, "sched_setaffinity"):

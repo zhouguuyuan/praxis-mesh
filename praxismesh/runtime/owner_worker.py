@@ -42,7 +42,7 @@ def _supported() -> None:
         os.close(fd)
 
 
-def spawn_owned(command, cwd, stdin, *, directory, run_id) -> subprocess.Popen:
+def spawn_owned(command, cwd, stdin, *, directory, run_id, env=None) -> subprocess.Popen:
     """启动当前宿主持有的 supervisor；不启用任何其他 Runtime 路径。"""
     _supported()
     if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
@@ -68,7 +68,7 @@ def spawn_owned(command, cwd, stdin, *, directory, run_id) -> subprocess.Popen:
              "--lifetime-fd", str(read_fd), "--directory", str(directory),
              "--run-id", run_id, "--", *command],
             cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, close_fds=True, pass_fds=(read_fd,),
+            start_new_session=True, close_fds=True, pass_fds=(read_fd,), env=env,
         )
     except BaseException:
         os.close(write_fd)

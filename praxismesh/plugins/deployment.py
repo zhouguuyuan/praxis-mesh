@@ -247,6 +247,11 @@ def _control_service(manager, plugin_id, action, *, selected_version=None):
         raise PluginError("unsupported_deployment", "插件尚未部署常驻服务")
     if action == "on" and (not plugin["enabled"] or not REQUIRED_PERMISSIONS <= set(plugin["granted_permissions"])):
         raise PluginError("permission_required", "启动服务前须明确启用插件并授予其权限")
+    if plugin_id == 'orchestra' and 'external_orchestra' in deployment:
+        from .external_orchestra import status
+        if action != 'status':
+            raise PluginError('deployment_conflict', '外部实例由 Orchestra 自行管理，插件不能启停；切换部署前请先解除绑定')
+        return status(deployment['external_orchestra'])
     command = [deployment["python"], "-I", "-m", deployment["service"]["module"], action,
                "--home", deployment["home"]]
     if action == "on":
@@ -459,6 +464,7 @@ def runtime_for(name, home, **options):
     if not deployment or not plugin["compatible"]:
         raise PluginError("unsupported_deployment", "插件尚未部署或版本不兼容")
     spec = deployment["runtime"]
+    external = deployment.get('external_orchestra') if name == 'orchestra' else None
     mode = options.pop("execution_mode", "managed")
     channel = options.pop("channel", None)
     if mode not in {"managed", "native"}:
@@ -475,18 +481,24 @@ def runtime_for(name, home, **options):
         if channel is not None:
             raise ValueError("channel 仅适用于明确的原生执行模式")
         selected = spec
-        config = Path(options.pop("config", deployment["config"])).expanduser().absolute()
-        gateway_url = options.pop("gateway_url", deployment.get("service_state", {}).get("url"))
-        if gateway_url is not None:
-            parts = urlsplit(gateway_url)
-            if (parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
-                    or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment):
-                raise ValueError("外部资源端点必须为明确的无凭据本机 HTTP 地址")
-        bindings = {"{config}": str(config), "{gateway_url}": gateway_url}
+        if external is not None:
+            if 'config' in options or 'gateway_url' in options:
+                raise ValueError('已绑定独立 Orchestra，不能混用另一个配置或网关')
+            bindings = {}
+        else:
+            config = Path(options.pop("config", deployment["config"])).expanduser().absolute()
+            gateway_url = options.pop("gateway_url", deployment.get("service_state", {}).get("url"))
+            if gateway_url is not None:
+                parts = urlsplit(gateway_url)
+                if (parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost", "::1"}
+                        or parts.username or parts.password or parts.path not in ("", "/") or parts.query or parts.fragment):
+                    raise ValueError("外部资源端点必须为明确的无凭据本机 HTTP 地址")
+            bindings = {"{config}": str(config), "{gateway_url}": gateway_url}
     class DeployedRuntime(ProcessRuntime):
         def __init__(self):
             self.arguments = bindings
-            super().__init__(home, executable=deployment["python"], **options)
+            executable = external['python'] if mode == 'managed' and external is not None else deployment['python']
+            super().__init__(home, executable=executable, **options)
 
         def command(self, request):
             # 启动时再次检查停用/卸载，不把已创建 adapter 当作永久授权。
@@ -496,12 +508,18 @@ def runtime_for(name, home, **options):
                 raise PluginError("disabled", "插件已停用、权限已撤销或版本已切换")
             if mode == "native" and not 1 <= request.timeout <= 3600:
                 raise ValueError("原生任务超时须为 1–3600 秒；不会放宽或截断原生策略")
-            values = self.arguments | {"{cwd}": str(Path(request.cwd).resolve()), "{timeout}": str(request.timeout)}
-            if mode == "managed":
-                if "{gateway_url}" in selected["arguments"] and values["{gateway_url}"] is None:
-                    raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
-                values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
-            command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
+            if mode == 'managed' and current['source'].get('deployment', {}).get('external_orchestra') != external:
+                raise PluginError('deployment_conflict', '实例绑定已改变；不执行过期派工')
+            if mode == 'managed' and external is not None:
+                from .external_orchestra import managed_command
+                command = managed_command(external, request)
+            else:
+                values = self.arguments | {"{cwd}": str(Path(request.cwd).resolve()), "{timeout}": str(request.timeout)}
+                if mode == "managed":
+                    if "{gateway_url}" in selected["arguments"] and values["{gateway_url}"] is None:
+                        raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
+                    values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
+                command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
             if request.model:
                 if request.model.startswith("-") or any(ord(c) < 32 for c in request.model):
                     raise ValueError("model 不接受命令选项或控制字符")

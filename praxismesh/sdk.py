@@ -286,6 +286,21 @@ class Platform:
         return execute_proposal(self, task_id, features, bindings=bindings, profiles=profiles,
                                 discovery=discovery, transport=transport, allow_upgrade=allow_upgrade)
 
+    def run_orchestra(self, task_id, features, *, sub=None, super_target=None, execution_id=None, token=None,
+                      compute=None):
+        """按宿主指定的运行池成员派工。同步等待和进程清理期间由平台持有租约。"""
+        from .compute import ComputeRequest, process_budget
+        from .plugin_targets import orchestra_bindings
+        from .plugins import PluginManager
+        if features.deterministic:
+            raise ValueError("确定性操作使用 program，不读取 Orchestra 目录")
+        self.tasks.get(task_id)
+        request = compute if compute is not None else ComputeRequest(1, 1024, label='orchestra')
+        with process_budget(request) as budget:
+            bindings, profiles = orchestra_bindings(PluginManager(self.store.home), sub=sub, super_target=super_target,
+                                                    execution_id=execution_id, token=token, budget=budget)
+            return self.run_adaptive(task_id, features, bindings=bindings, profiles=profiles, transport="gateway")
+
     def cancel(self, run_id, *, idempotency_key=None):
         return self.execution.cancel(run_id, idempotency_key=idempotency_key)
 
@@ -413,7 +428,16 @@ class Platform:
                 self.commands.resolve_interrupted(row[0], owner_stopped=owner_stopped)
         return run
 
-    def program(self, task_id, operation, callback, *, touch_workspace=True, execution_id=None, token=None):
+    def compute(self, task_id, operation, callback, request, *, execution_id=None, token=None):
+        """先准入再走 program；等待资源时不启动 Run，执行前照常检查角色和代次。"""
+        from .compute import admit
+        self.tasks.get(task_id)
+        with admit(request) as allocation:
+            return self.program(task_id, operation, callback, execution_id=execution_id, token=token,
+                                _allocation=allocation)
+
+    def program(self, task_id, operation, callback, *, touch_workspace=True, execution_id=None, token=None,
+                _allocation=None):
         """可信宿主同步操作；角色任务须显式绑定有效 Execution，不创建替身 Agent。
 
         callback 不得遗留未登记的异步工作；返回仅证明同步调用结束，不证明外部副作用。
@@ -433,6 +457,8 @@ class Platform:
         lease_stop = threading.Event()
         lease_thread = None
         result = {"operation": operation, "execution_kind": "in_process", "process_exit_code": None}
+        if _allocation is not None:
+            result['compute'] = _allocation.to_dict()
 
         def record_cleanup():
             if execution_id is None:
