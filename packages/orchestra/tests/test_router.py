@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from orchestra.config import AliasSpec, GatewayConfig
-from orchestra.quota.collectors import AUTH
+from orchestra.quota.collectors import AUTH, CAPACITY_SHED
 from orchestra.quota.ledger import Ledger
 from orchestra.quota.manager import QuotaManager
 from orchestra.router.affinity import AffinityStore
@@ -536,6 +536,19 @@ def test_live_readout_overrides_the_upstream_quota_sentence(tmp_path):
         r.on_error(gem, "quota_exhausted", 7200.0, now=now)
     assert br._st["gem"]["opened_until"] == pytest.approx(now + CAPACITY_SHED_COOLDOWN_S)
     assert br.allow("gem", now + 2) is True, "削峰让路一秒后允许新探针"
+
+
+def test_explicit_capacity_shed_does_not_count_as_breaker_failure(tmp_path):
+    spec = provider("p", windows=[W5H])
+    cfg, r, led, qm, aff, br = build(tmp_path, [spec], [("p", "m")])
+    now = 1_000_000.0
+    r.select(req("s1"), now=now)
+    for _ in range(5):
+        r.on_error(spec, CAPACITY_SHED, now=now)
+    assert br._st["p"]["consecutive"] == 0
+    assert br._st["p"]["state"] == "open"
+    assert next(iter(aff._binds.values())).failed is False
+    assert br.allow("p", now + 2) is True
 
 
 def test_multi_account_cpa_quota_failure_stays_at_account_scope(tmp_path):

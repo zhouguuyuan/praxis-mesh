@@ -1,9 +1,12 @@
 """持久 Runtime/provider Schema；凭据只允许引用，不保存明文。"""
 import re
 from typing import Literal
+
 from pydantic import Field, field_validator
-from machinepilot.core.models import Model
+
 from machinepilot.config import ConfigError
+from machinepilot.core.models import Model
+
 from .providers import endpoint
 
 
@@ -51,10 +54,23 @@ class Runtime(Model):
 
 
 def validate(value):
-    if set(value) != {'runtimes', 'providers'}:
-        raise ConfigError('需要 runtimes/providers 两个映射')
+    if not isinstance(value, dict) or set(value) != {'runtimes', 'providers'} or not all(isinstance(v, dict) for v in value.values()):
+        raise ConfigError('Runtime 配置需要 runtimes/providers 两个映射')
+    # 读取和保存使用同一契约，手工编辑也不能绕过凭据引用边界。
+    def secrets(data):
+        if isinstance(data, dict):
+            for key, item in data.items():
+                if not isinstance(key, str):
+                    raise ConfigError('Runtime 配置字段必须为字符串')
+                if key.lower() in {'api_key', 'token', 'password', 'auth_token'}:
+                    raise ConfigError('只允许 api_key_env/password_env 等凭据引用')
+                secrets(item)
+        elif isinstance(data, list):
+            for item in data:
+                secrets(item)
+    secrets(value)
     for collection in value.values():
-        if not isinstance(collection, dict) or any(not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}', name) for name in collection):
+        if any(not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}', name) for name in collection):
             raise ConfigError('Runtime/provider 标识格式错误')
     providers = {name: Provider.model_validate(spec).model_dump(exclude_none=True) for name, spec in value['providers'].items()}
     runtimes = {}

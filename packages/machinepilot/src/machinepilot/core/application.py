@@ -1,20 +1,21 @@
 """CLI、HTTP 和调度消费同一应用服务；配置不复制成数据库策略。"""
 import json
-import shutil
 import secrets
+import shutil
 import threading
 import time
 
 from machinepilot import __version__
-from machinepilot.config import ConfigError, read_json
-from machinepilot.store import BusyError
+from machinepilot.config import ConfigError
 from machinepilot.process import ProcessCancelled
+from machinepilot.store import BusyError
+
 from .bridge import EngineBridge
 from .catalog import Catalog
 from .execution import Executor
-from .models import Resource
+from .models import Resource, Settings
 from .registry import Registry, atomic_yaml, read_yaml
-from .state import State, RunCancellation
+from .state import RunCancellation, State
 
 
 class Application:
@@ -107,7 +108,7 @@ class Application:
         if preview_id is not None:
             if plan is not None or source_run is not None:raise ConfigError('预览引用不能与自带计划或撤销混用')
             with State(self.layout.paths.state) as state:plan=state.get('preview:'+resource_id)
-            if not isinstance(preview_id,str) or not plan or not secrets.compare_digest(preview_id,plan.get('preview_id') or ''):
+            if not isinstance(preview_id,str) or not plan or not secrets.compare_digest(preview_id.encode('utf-8'),(plan.get('preview_id') or '').encode('utf-8')):
                 raise ConfigError('预览引用不存在或已被新预览替代，请重新预览')
         if ':' not in resource_id:
             return self.executor.submit(resource_id, action=action, plan=plan, source_run=source_run)
@@ -143,6 +144,7 @@ class Application:
             status = 'unknown' if isinstance(error, ProcessCancelled) else 'blocked' if isinstance(error, (ConfigError, BusyError)) else 'failed'
             with State(self.layout.paths.state) as state:
                 state.finish_run(run_id, status, {'error': str(error), 'boundary': '以领域引擎最终结果为准'})
+            raise
         finally:
             with self.executor.mutex:
                 self.executor.events.pop(run_id, None)
@@ -184,11 +186,12 @@ class Application:
         except BaseException as error:
             with State(self.layout.paths.state) as state:
                 state.finish_run(run_id,'unknown' if isinstance(error,ProcessCancelled) else 'failed',{'error':str(error),'boundary':'最终以 Clean 原生引擎状态为准'})
+            raise
         finally:
             with self.executor.mutex:self.executor.events.pop(run_id,None)
 
     def history(self, limit=100):
-        limit = min(500, max(1, limit))
+        limit = min(1000, max(1, limit))
         with State(self.layout.paths.state) as state:
             values = [dict(row, origin='platform') for row in state.history(limit)]
         values.extend(self.bridge.activity())
@@ -260,9 +263,10 @@ class Application:
         return result
 
     def plugin_action(self, plugin_id, action):
-        if action in {'disable', 'uninstall', 'rollback'}:
-            if any(r['plugin'] == plugin_id and r['enabled'] for r in self.bridge.resources()):
-                raise ConfigError('现役引擎仍有启用策略；先通过领域入口暂停，不能只关目录标志而放任 timer 继续执行')
+        if action in {'disable', 'uninstall', 'rollback'} and any(
+            r['plugin'] == plugin_id and r['enabled'] for r in self.bridge.resources()
+        ):
+            raise ConfigError('现役引擎仍有启用策略；先通过领域入口暂停，不能只关目录标志而放任 timer 继续执行')
         if action in {'enable', 'disable'}:
             result = self.catalog.activate(plugin_id, action == 'enable')
         elif action in {'rollback', 'uninstall', 'restore'}:
@@ -275,15 +279,15 @@ class Application:
 
     def settings(self):
         path = self.layout.paths.config / 'settings.yaml'
-        preferences = read_yaml(path) if path.exists() else {'theme': 'system', 'notifications': False, 'locale': 'zh-CN'}
+        preferences = Settings.model_validate(read_yaml(path) if path.exists() else
+                                              {'theme': 'system', 'notifications': False}).model_dump()
         return {'preferences': preferences, 'paths': {'config': str(self.layout.paths.config), 'state': str(self.layout.paths.state), 'data': str(self.layout.data)},
                 'version': __version__, 'recovered_unknown_runs': self.recovered,
                 'scheduler': self.scheduler.status() if self.scheduler else {'running': False},
                 'security': {'bind': 'loopback', 'third_party_sandbox': bool(shutil.which('bwrap')), 'new_resources_default': 'disabled'}}
 
     def save_settings(self, value):
-        if set(value) != {'theme', 'notifications', 'locale'} or value['theme'] not in {'system', 'light', 'dark'} or type(value['notifications']) is not bool or value['locale'] != 'zh-CN':
-            raise ConfigError('界面设置格式不合法')
+        value = Settings.model_validate(value).model_dump()
         atomic_yaml(self.layout.paths.config / 'settings.yaml', value)
         return self.settings()
 

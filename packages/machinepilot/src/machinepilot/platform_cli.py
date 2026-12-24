@@ -3,13 +3,12 @@ import argparse
 import importlib.util
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 from .config import ConfigError
 from .layout import Layout
-
 
 COMMANDS = {'serve', 'daemon', 'console', 'plugin', 'automation', 'market', 'task'}
 
@@ -33,11 +32,15 @@ def route(argv):
         selected = args[1].startswith(('clean:', 'git:')) or (layout.paths.config / 'resources' / (args[1] + '.yaml')).is_file()
     if not selected:
         return None
-    if importlib.util.find_spec('fastapi') is None or importlib.util.find_spec('pydantic') is None:
+    missing = [name for name in ('fastapi', 'uvicorn', 'pydantic', 'apscheduler', 'psutil',
+                                 'watchdog', 'yaml', 'jsonschema', 'httpx')
+               if importlib.util.find_spec(name) is None]
+    if missing:
         project = Path(__file__).resolve().parents[2]
         python = Path(os.environ.get('MACH_PLATFORM_PYTHON', project / '.venv/bin/python'))
         if not python.is_file() or Path(sys.prefix) == python.parent.parent:
-            raise ConfigError('平台依赖未安装；在专用 venv 安装 MachinePilot 的 platform 依赖')
+            raise ConfigError('平台依赖未安装或不完整（缺少：' + ', '.join(missing) +
+                              '）；请按原源码或 wheel 来源补齐 [platform]；源码目录执行 python -m pip install \'.[platform]\'')
         entry = project / 'mach.py'
         if not entry.is_file():
             entry = Path(__file__).with_name('bootstrap.py')
@@ -47,7 +50,8 @@ def route(argv):
 
 def live_read(layout, endpoint):
     """已安装控制台的状态从实际 daemon 读取，不把临时 CLI 对象当作后台状态。"""
-    from urllib.request import build_opener, ProxyHandler
+    from urllib.request import ProxyHandler, build_opener
+
     from .config import read_json
     configuration=layout.paths.config/'console.json'
     if not configuration.is_file():return None
@@ -115,13 +119,16 @@ def parser():
 
 def dispatch(arguments, layout):
     args = parser().parse_args(arguments)
+    if args.command == 'history' and not 1 <= args.limit <= 1000:
+        raise ConfigError('history limit 必须在1到1000之间')
+    from .config import read_json
     from .core.application import Application
     from .core.registry import read_yaml
-    from .config import read_json
     if args.command in {'serve', 'daemon'}:
         if not 1 <= args.port <= 65535:
             raise ConfigError('端口必须在 1–65535')
         import uvicorn
+
         from .api.server import create_app
         app = create_app(layout, start_scheduler=not args.no_scheduler)
         uvicorn.run(app, host=args.host, port=args.port, log_level='info', access_log=False, proxy_headers=False)
@@ -172,7 +179,8 @@ def dispatch(arguments, layout):
                         break
                     time.sleep(.1)
         elif args.command == 'history':
-            result = {'activity': service.history(args.limit)}
+            activity = service.history(args.limit)
+            result = {'activity': activity, 'runs': activity}
         elif args.command == 'task':
             if args.action == 'show':result = service.run(args.id)
             elif args.action == 'cancel':result = service.executor.cancel(args.id)

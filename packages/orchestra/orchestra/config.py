@@ -15,6 +15,7 @@ from pathlib import Path
 import yaml
 
 from .cpa_accounts import CpaAccountsError, load_manual
+from .embeddings import EmbeddingConfig, parse_embeddings
 from .external_sub import ExternalSub, parse_external_sub
 from .pool import ACTIVE, PoolAccount, build_variants, load_accounts
 from .targets import (
@@ -82,6 +83,8 @@ class GatewayConfig:
     # 由统一目录派生、不属于候选手写范围的 alias 名（管理视图不把它们当成
     # 候选缺失项）。
     derived_aliases: frozenset[str] = frozenset()
+    # 本地 embedding 不参与账号、聊天 alias 或付费模型池。
+    embeddings: EmbeddingConfig | None = None
 
     # ------------------------------------------------------------------ 构造
 
@@ -107,6 +110,7 @@ class GatewayConfig:
             middleware=_parse_middleware(raw.get("middleware")),
         )
         try:
+            cfg.embeddings = parse_embeddings(settings.get("embeddings"))
             cfg.external_sub = parse_external_sub(raw.get("external_sub"))
             from .backend_plugins import parse_backend_plugins
 
@@ -206,8 +210,11 @@ class GatewayConfig:
         native_only = bool(self.execution_targets) and all(
             target.provider is None for target in self.execution_targets.values()
         )
-        if not self.providers and not native_only:
-            raise ConfigError("至少需要一个 provider 或原生执行目标")
+        embedding_only = self.embeddings is not None and not any((
+            self.providers, self.execution_targets, self.aliases, self.groups, self.model_pools,
+        ))
+        if not self.providers and not native_only and not embedding_only:
+            raise ConfigError("至少需要一个 provider、原生执行目标或启用的纯 embedding 实例")
         for pid, spec in self.providers.items():
             if spec.tier < 1:
                 raise ConfigError(f"{pid}: tier 必须是正整数")
@@ -215,7 +222,7 @@ class GatewayConfig:
                 names = [w.name for w in spec.windows]
                 if len(set(names)) != len(names):
                     raise ConfigError(f"{pid}: 窗口名重复 {names}")
-        if not self.aliases and not self.groups and not native_only:
+        if not self.aliases and not self.groups and not native_only and not embedding_only:
             raise ConfigError("至少需要一个 model_aliases 条目、groups 条目或原生执行目标")
         for alias, a in self.aliases.items():
             if not a.targets:

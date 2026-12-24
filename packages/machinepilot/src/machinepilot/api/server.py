@@ -1,25 +1,32 @@
 """只接受回环 Host/同源操作；无任意 shell、文件读取或隐式授权接口。"""
 import asyncio
-from contextlib import asynccontextmanager
 import json
-from pathlib import Path
 import secrets
-from urllib.parse import urlsplit
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from machinepilot.config import ConfigError, read_json
 from machinepilot.core.application import Application
-from machinepilot.core.models import Model, Resource
+from machinepilot.core.models import Model, Resource, Settings, validation_details
 from machinepilot.core.state import State
 from machinepilot.layout import Layout
 from machinepilot.store import BusyError
+
+
+def _security_headers(path):
+    legacy = path in {'/legacy/clean', '/legacy/clean/'}
+    csp = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" if legacy else "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    return {'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer', 'content-security-policy': csp}
 
 
 class LocalBoundary:
@@ -38,7 +45,7 @@ class LocalBoundary:
         try:
             parsed = urlsplit('http://' + host)
             valid = parsed.hostname in {'127.0.0.1', 'localhost', '::1'} and not parsed.username and not parsed.password and not parsed.path and not parsed.query and not parsed.fragment
-            parsed.port
+            _ = parsed.port  # 校验端口范围；属性访问可能抛出 ValueError。
         except ValueError:
             valid = False
         if not valid:
@@ -55,7 +62,7 @@ class LocalBoundary:
             if legacy and headers.get(b'content-type','').split(';')[0]!='application/json':
                 await JSONResponse({'error':'Clean 兼容操作需要 JSON'},415)(scope,receive,send)
                 return
-            if origin != expected or not secrets.compare_digest(supplied, self.token):
+            if origin != expected or not secrets.compare_digest(supplied.encode('latin1'), self.token.encode('ascii')):
                 await JSONResponse({'error': '操作需要同源页面的 CSRF 凭据'}, 403)(scope, receive, send)
                 return
             chunks, size = [], 0
@@ -82,11 +89,9 @@ class LocalBoundary:
             receive = buffered_receive
         async def secured_send(message):
             if message['type'] == 'http.response.start':
-                csp = (b"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" if scope['path'] in {'/legacy/clean','/legacy/clean/'} else b"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
                 message['headers'] = list(message.get('headers', [])) + [
-                    (b'cache-control', b'no-store'), (b'x-content-type-options', b'nosniff'),
-                    (b'referrer-policy', b'no-referrer'),
-                    (b'content-security-policy', csp)]
+                    (key.encode('ascii'), value.encode('ascii'))
+                    for key, value in _security_headers(scope['path']).items()]
             await send(message)
         await self.app(scope, receive, secured_send)
 
@@ -126,7 +131,7 @@ class Propose(Model):
 class Install(Model):
     source: str
     ref: str | None = None
-    grant: list[str] = []
+    grant: list[str] = Field(default_factory=list)
 
 
 class Probe(Model):
@@ -135,12 +140,6 @@ class Probe(Model):
 
 class PluginAction(Model):
     action: str
-
-
-class Settings(Model):
-    theme: str
-    notifications: bool
-    locale: str = 'zh-CN'
 
 
 def create_app(layout=None, *, application=None, start_scheduler=False, static_dir=None):
@@ -162,6 +161,13 @@ def create_app(layout=None, *, application=None, start_scheduler=False, static_d
     app.state.service = service
     app.add_middleware(LocalBoundary, token=token)
 
+    @app.exception_handler(Exception)
+    async def internal_error(request, error):
+        # 最外层错误处理绕过 LocalBoundary 的发送包装，仍须附加同一安全头。
+        # Starlette 发送响应后会继续抛出异常，保留 ASGI 服务日志，不回显原始异常。
+        return JSONResponse({'error': '服务内部错误，请查看本机服务日志并核对操作结果'}, 500,
+                            headers=_security_headers(request.url.path))
+
     @app.exception_handler(BusyError)
     async def busy(request, error):
         return JSONResponse({'error': str(error)}, 409)
@@ -176,7 +182,9 @@ def create_app(layout=None, *, application=None, start_scheduler=False, static_d
     @app.exception_handler(ValidationError)
     @app.exception_handler(RequestValidationError)
     async def invalid(request, error):
-        return JSONResponse({'error': '参数不符合 Schema', 'details': str(error)}, 422)
+        # 只返回字段与原因，不把整个资源、配置或凭据输入回显给页面。
+        details = validation_details(error)
+        return JSONResponse({'error': '参数不符合 Schema', 'details': details}, 422)
 
     @app.get('/api/session')
     def session():

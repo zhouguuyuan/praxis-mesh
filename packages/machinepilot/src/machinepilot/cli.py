@@ -2,16 +2,28 @@
 import argparse
 import copy
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 
 from . import __version__
-from .config import (ConfigError, Paths, atomic_json, default_policy, empty_registry, fields,
-                     find_resource, identifier, load_registry, native_path, read_json,
-                     save_registry, validate_policy, validate_resource, validate_runtime)
-from .process import ProcessError
+from .config import (
+    ConfigError,
+    Paths,
+    atomic_json,
+    default_policy,
+    empty_registry,
+    fields,
+    find_resource,
+    identifier,
+    load_registry,
+    native_path,
+    read_json,
+    save_registry,
+    validate_policy,
+    validate_resource,
+    validate_runtime,
+)
 from .store import BusyError, Store, write_lock
 
 
@@ -20,6 +32,7 @@ def parser():
     root.add_argument("--home", help="隔离配置与状态根目录（演示/测试推荐）")
     root.add_argument("--version", action="version", version=__version__)
     sub = root.add_subparsers(dest="command", required=True)
+    sub.add_parser("compute", add_help=False, help="计算基准、线程预算与性能分析；mach compute --help")
     sub.add_parser("memory", add_help=False, help="内存/swap 优化（zswap、外置 USB swap）；mach memory --help")
     for family in ("clean", "git", "migrate"):
         sub.add_parser(family, add_help=False, help="完整插件入口；使用此子命令 --help 查看")
@@ -287,10 +300,20 @@ def main(argv=None):
         from .memory import main as memory_main
         return memory_main(argv[1:])
     try:
-        from .platform_cli import route, dispatch as platform_dispatch
+        if argv[:1] == ['compute']:
+            from .compute import main as compute_main
+            return compute_main(argv[1:])
+        from .platform_cli import dispatch as platform_dispatch
+        from .platform_cli import route
         platform_route = route(argv)
         if platform_route is not None:
-            return platform_dispatch(*platform_route)
+            from pydantic import ValidationError
+
+            from .core.models import validation_details
+            try:
+                return platform_dispatch(*platform_route)
+            except ValidationError as error:
+                raise ConfigError('参数不符合 Schema：\n' + validation_details(error)) from None
         from .plugin_cli import dispatch, early_route
         routed = early_route(argv)
         if routed is not None:

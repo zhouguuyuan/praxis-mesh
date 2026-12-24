@@ -29,6 +29,8 @@ mach console rollback
 
 ## 先跑一条只读路径
 
+统一平台 CLI 会在加载应用前检查完整的 `platform` 依赖；环境中仅有 FastAPI/Pydantic 不代表安装完整。缺少依赖时会列出模块名并返回失败，不创建配置或启动任务。请按原安装来源补齐 `[platform]`：源码目录使用 `python -m pip install '.[platform]'`，wheel 安装则在原 wheel 路径后加 `[platform]`。基础版本/帮助与旧 Clean 入口不要求安装平台 extras。
+
 在安装 `platform` extras 后，保存 `host.yaml`：
 
 ```yaml
@@ -58,6 +60,16 @@ mach task show RUN_ID
 也可在 Web 四步向导中登记同一资源。运行记录中 `sample.producer=host-psutil` 表示由宿主只读采样后送入隔离 worker；PID/network namespace 内视图不冒称宿主进程或端口。SMART 未授权时显示 unavailable，不以零值冒充可用。
 
 资源配置是 YAML 真源。保存现有资源使用 `mach resource save --file host.yaml --revision N`；Web 保存自动携带读取时的 revision。`runtimes` 是阶段到已配置 Runtime 名称的映射，不是模型名。
+
+配置目录内的 `resources/ID.yaml` 必须声明同一个 `id: ID`；不一致时读取和写回均明确阻断，不自动重命名或迁移资源。资源名称不能只包含空白字符，非空白名称原样保留。
+
+YAML 文件须为 UTF-8，文件本身和展开后的 JSON 数据均不超过 2 MiB；允许普通共享别名，不接受递归别名、重复字段或非有限数值。JSON 同样拒绝非有限数值，包括指数溢出的 `1e400`。浏览器在发送请求前拒绝这类数值，不会把溢出静默转换成 `null`；输入保留在原表单中供修正。JSON/YAML 配置写入明确使用 UTF-8，不依赖系统 locale；YAML 在原子替换前通过同一读取契约校验，不能把不可读取、超限或含非 JSON 类型的数据发布为配置。失败不替换原文件，并清理临时文件。格式错误会指出文件及可用的行列位置；修正该文件后重试即可，无需重启服务。
+
+界面设置 `settings.yaml` 的读取与 API/CLI 保存共用严格 Schema：`theme` 为 `system`/`light`/`dark`，`notifications` 必须为布尔值，`locale` 仅支持 `zh-CN`（省略时补默认值）。缺失文件使用默认值但不创建文件；坏文件不会被自动覆盖。可用正确的 JSON/YAML 执行 `mach console set-settings --file settings.json` 修复，再刷新页面。API 与平台 CLI 的 Schema 错误只显示字段和原因，不回显被拒绝的输入值。
+
+控制台按模块即时展示读取结果：慢接口不阻塞其他已就绪页面，等待中的页面显示“读取中”，不冒充失败。资源列表可先于插件列表展示，但添加资源须等插件列表读取成功。失败页面不保留旧操作表单，也不把读取失败显示成“没有资源”；修正后点击“重新读取”恢复。新刷新取消上一轮读取及过期总览采样，写请求不参与取消或自动重放；已确认的保存或启用操作不等待无关接口才关闭详情。总览轮询不重叠，连续刷新以最后发起的刷新为准，较慢的旧响应不能覆盖新结果。
+
+未分类的服务内部异常返回 HTTP 500 与通用 JSON 错误，不把原始异常或输入值回显到浏览器；完整异常仍由 ASGI 服务记录到本机日志。500 响应同样禁止缓存并保留安全响应头。浏览器收到非 JSON 错误响应时显示实际 HTTP 状态，不显示原始 HTML/纯文本正文；成功状态却不是 JSON 时明确报告响应格式错误。读取失败不会自动重放写请求，先核对操作结果再决定是否重试。原有配置错误 400、忙碌 409 和 Schema 错误 422 的语义不变。
 
 ## 八插件的权限与恢复边界
 
@@ -106,6 +118,8 @@ permissions:
 
 资源的 `schedule.owner` 是 manual / daemon / systemd。daemon 可用 interval、五字段 cron+timezone、file 去抖、anomaly（event_source 指向 Health 资源）。manual 不启动内部定时器；systemd owner 不加入 APScheduler。已有 Clean/Git 保留原周期和预算，统一页面只展示并请求原入口。
 
+保存前会校验五字段 Cron、`local` 或有效 IANA 时区、异常来源 id 格式及非空 systemd unit；异常触发不能省略 `event_source`。错误会在页面指出字段与原因，拒绝的保存不改变已有 revision。Cron 沿用 APScheduler 3 的语义：星期数字 `0` 为周一、`6` 为周日，与传统 crontab 不同，建议使用 `mon`、`sun`、`mon-fri` 等明确名称；不会自动重新解释既有表达式。
+
 `mach daemon` / `mach serve` 启动同一应用服务，默认带 Scheduler；`--no-scheduler` 适合只开临时 Web。状态库控制单实例、输入去重、路径租约和队列；pending 可恢复，执行者已死的 running 标 unknown、不重放。递交前的安全预检故障最多在后续触发中尝试 3 次；进入递交后结果未确认则阻断，不自动重放。错误原因、尝试次数和是否需显式修正保留在 Scheduler 状态。
 
 `mach task cancel RUN_ID` 可以由另一个进程递交，执行者读取同一队列取消位。transient worker 随所属 daemon 停止；独立进程组和 bwrap 清理子进程。取消并非撤销，已有移动用原运行的恢复接口，已提交的 systemd/远端动作以领域结果为准。
@@ -128,7 +142,7 @@ permissions:
 }
 ```
 
-`mach console set-runtimes --file runtimes.json` 或 Runtime 页保存；密钥仅 `api_key_env` / `env_refs` 引用。保存不调用模型。`mach console probe-provider NAME` / “读取模型列表”只请求官方 SDK 的列表接口（Ollama 为本机 tags），不请求模型生成；列表成功不证明推理/余额/模型访问正常，失败也不证明兼容服务的推理不可用。认证未知、费用未知保持未知。
+`mach console set-runtimes --file runtimes.json` 或 Runtime 页保存；密钥仅 `api_key_env` / `env_refs` 引用。保存不调用模型。读取手工编辑的 `runtimes.yaml` 与 API/CLI 保存共用同一套校验：缺失映射、不存在的 provider、不支持的组合及明文凭据均拒绝；读取不会自动重写文件。文件无效时可用正确配置执行上述命令修复，无需调用模型。`mach console probe-provider NAME` / “读取模型列表”只请求官方 SDK 的列表接口（Ollama 为本机 tags），不请求模型生成；列表成功不证明推理/余额/模型访问正常，失败也不证明兼容服务的推理不可用。认证未知、费用未知保持未知。
 
 MicroAgent 支持有界多轮，只开放 list_directory/stat_file/read_file/search_files/get_resource_state/get_policy 六个只读工具；路径、正文授权、符号链接、凭据、输入/输出字节与 token/轮数由宿主检查。无任意 shell。
 

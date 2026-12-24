@@ -47,7 +47,7 @@ def describe(home, *, cfg=None, active_native_sessions=None, runtime_version=Non
             if cfg is None:
                 cfg, setup = load_configuration(state["config"], setup_mode=True)
             else:
-                setup = not (cfg.providers or cfg.execution_targets or cfg.aliases)
+                setup = not (cfg.providers or cfg.execution_targets or cfg.aliases or cfg.embeddings)
             configuration["status"] = "setup" if setup else "configured"
             live = Path(state["config"])
             candidate = live.with_name("providers.candidate.yaml")

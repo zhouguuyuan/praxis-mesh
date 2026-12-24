@@ -57,6 +57,11 @@ def parse(text):
                       parse_constant=lambda value: (_ for _ in ()).throw(ValueError('非法数值：' + value)))
 
 
+def claude_output_roots():
+    """只接受两个精确宿主根；旧客户端全部退出并清除旧根后移除旧项。"""
+    return {HOME / '.claude/AgentOS/tmp', HOME / '.local/share/praxismesh/tmp'}
+
+
 def validate_policy(p):
     if not isinstance(p, dict) or set(p) - set(FIELDS) or set(REQUIRED) - set(p):
         raise ValueError('策略缺少必需字段或含未知字段；不允许 shell/代码字段')
@@ -95,7 +100,7 @@ def validate_policy(p):
             raise ValueError('目录含符号链接或越界')
         if p['kind'] == 'claude_sessions' and root != HOME / '.claude/projects':
             raise ValueError('会话 adapter 只接受正式 projects 目录')
-        if p['kind'] == 'claude_outputs' and root != HOME / '.claude/AgentOS/tmp':
+        if p['kind'] == 'claude_outputs' and root not in claude_output_roots():
             raise ValueError('输出 adapter 只接受正式临时目录')
         if p['kind'] == 'directory':
             protected = {'.ssh', '.gnupg', '.git', '.venv', 'venv', 'secret', 'secrets', 'memory',

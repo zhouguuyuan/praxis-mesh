@@ -29,8 +29,8 @@ MachinePilot brings cleanup, Git repositories, backups, host health, services, f
 Requires **Linux and Python 3.12+**. Executing new resources also requires working **bubblewrap (`bwrap`) and unprivileged namespaces**. Node.js is needed only for frontend development; production UI assets are included.
 
 ```bash
-git clone https://github.com/zhouguuyuan/MachinePilot.git
-cd MachinePilot
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
+cd praxis-mesh/packages/machinepilot
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[platform]'
 .venv/bin/mach --home "$PWD/.work/demo" serve --port 18787 --no-scheduler
@@ -73,7 +73,7 @@ Full live acceptance is still pending for OpenCode, rootless Docker, cloud resti
 
 Bring a reproducible maintenance problem, improve a resource example, or help make the first-run experience clearer. [Contributing](CONTRIBUTING.md) covers setup and targeted tests; the [community guide](docs/community.md) suggests small, verifiable starting points.
 
-[Report a bug or suggest a feature](https://github.com/zhouguuyuan/MachinePilot/issues/new/choose) with sanitized reproduction details. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
+[Report a bug or suggest a feature](https://github.com/zhouguuyuan/praxis-mesh/issues/new/choose) with sanitized reproduction details. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## License
 

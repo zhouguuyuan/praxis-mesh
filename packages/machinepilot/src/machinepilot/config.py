@@ -24,7 +24,13 @@ def _pairs(pairs):
 def parse_json(text):
     def invalid(value):
         raise ConfigError(f"非法 JSON 数值：{value}")
-    return json.loads(text, object_pairs_hook=_pairs, parse_constant=invalid)
+
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ConfigError("JSON 数值必须为有限数字")
+        return number
+    return json.loads(text, object_pairs_hook=_pairs, parse_constant=invalid, parse_float=finite_float)
 
 
 def read_json(path, limit=2 * 1024 * 1024):
@@ -40,7 +46,7 @@ def atomic_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name)
     try:
-        with os.fdopen(fd, "w") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2, allow_nan=False)
             stream.write("\n")
             stream.flush()

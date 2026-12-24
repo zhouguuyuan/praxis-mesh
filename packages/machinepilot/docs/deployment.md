@@ -56,6 +56,6 @@ ssh -N -L 18787:127.0.0.1:8787 user@server
 | console 已安装 | 使用已有服务；需要回退时显式 rollback，不覆盖回退点 |
 | unit/配置漂移 | 核对用户修改，不强制覆盖 |
 
-[Orchestra](https://github.com/zhouguuyuan/orchestra)、[SeatMux](https://github.com/zhouguuyuan/SeatMux) 和 [PraxisMesh](https://github.com/zhouguuyuan/praxis-mesh) 都是可选外部集成，不是维护宿主所必需的完整套件。
+同仓的 [Orchestra](../../orchestra/) 和 [PraxisMesh](../../../)，以及外部 [SeatMux](https://github.com/zhouguuyuan/SeatMux) 都是可选集成，不是维护宿主所必需的完整套件。
 
 参考 [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) 的 ExecStart 转义、[systemd/User](https://wiki.archlinux.org/title/Systemd/User) 的用户服务与 linger 语义；扩展现有 producer，没有引入并行部署框架。

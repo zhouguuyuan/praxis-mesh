@@ -1,15 +1,14 @@
-from pathlib import Path
 import threading
 import time
 
 import pytest
+from test_platform_execution import resource, wait
 
 from machinepilot.core.application import Application
 from machinepilot.core.scheduler import AutomationScheduler
 from machinepilot.core.state import State
 from machinepilot.layout import Layout
 from machinepilot.store import BusyError
-from test_platform_execution import resource,wait
 
 
 def until(predicate, seconds=8):
@@ -64,7 +63,7 @@ def test_watchdog_debounce_real_organize_and_persistent_dedup(tmp_path):
 def test_same_anomaly_does_not_starve_debounce_and_recovery_cancels(tmp_path):
     layout=Layout.resolve(tmp_path/'control');app=Application(layout)
     saved=resource(layout,'smart-health',tmp_path,{}, {})
-    saved.schedule.owner='daemon';saved.schedule.trigger='anomaly';saved.schedule.event_source='source';saved.schedule.debounce_seconds=.1
+    saved.schedule.owner='daemon';saved.schedule.event_source='source';saved.schedule.trigger='anomaly';saved.schedule.debounce_seconds=.1
     app.registry.save(saved.model_dump(),expected_revision=saved.revision)
     scheduler=AutomationScheduler(app);app.scheduler=scheduler
     fired=threading.Event();calls=[]

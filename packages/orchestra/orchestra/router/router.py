@@ -974,15 +974,21 @@ class Router:
         # 选择并不等于调用成功。错误必须撤销粘滞保护，即便尚未达到熔断阈值，
         # 或随后全腿不可用，也不能把最后失败的位置当作健康驻留点。
         # 请求本身错误/小输出预算造成的空文本不代表 provider 故障，不能连坐其它会话。
+        # 并发容量/削峰是临时让路，不是渠道故障：不撤销任何会话的粘滞绑定，也不记熔断失败。
+        if error_class == CAPACITY_SHED:
+            self.breaker.open_for_transient(spec.id, CAPACITY_SHED_COOLDOWN_S, now)
+            log.warning("%s 暂时削峰或并发容量不足：让路 %.1fs，不计 provider 熔断失败",
+                        spec.id, CAPACITY_SHED_COOLDOWN_S)
+            return
         # ⭐ 实时余量仍在、上游却说 quota exhausted ⇒ 它只是**削峰**，不是这条腿故障。
         # 只让路 1s，不记熔断失败、不指数退避、不触发 QUOTA_EXHAUSTED 的长封禁。
         # 否则两条 Gemini 腿同一波被削峰时，各自三次请求就能被 provider breaker
         # 一起封住；粘滞会话永远被赶走，用户只收到 503（2026-10-28 20:21 实测）。
-        if error_class in (RATE_LIMIT, CAPACITY_SHED, QUOTA_EXHAUSTED) and self.capacity_shed(spec, now):
+        if error_class in (RATE_LIMIT, QUOTA_EXHAUSTED) and self.capacity_shed(spec, now):
             # `open_for` 先归还半开探针票，再设置 1s 让路；不追加失败事件。
             self.breaker.open_for_transient(spec.id, CAPACITY_SHED_COOLDOWN_S, now)
-            log.warning("实时余量仍有剩余，%s 被上游削峰：让路 %.1fs，不计 provider 熔断失败",
-                        spec.id, CAPACITY_SHED_COOLDOWN_S)
+            log.warning("%s 暂时削峰或并发容量不足（class=%s）：让路 %.1fs，不计 provider 熔断失败",
+                        spec.id, error_class, CAPACITY_SHED_COOLDOWN_S)
             return
         # 只在排除临时削峰后撤销渠道绑定；保留真正渠道故障的全局失效语义。
         if error_class in RETRYABLE:

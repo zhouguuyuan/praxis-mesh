@@ -147,6 +147,8 @@ RUN_ID=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["run
 mach --home "$DEMO/control" restore "$RUN_ID"
 ```
 
+`mach history` 同时返回新字段 `activity` 与兼容字段 `runs`，二者来自同一历史视图，不复制运行事实。CLI 的 `--limit` 保留 `1–1000`，越界明确拒绝；Web API 仍限制为最多 500 条。
+
 不带 `--apply` 仅预览。普通文件原子移动到根内私有 `.machinepilot-trash/<run_id>/`，不跨盘复制再删、不递归删目录、不覆盖恢复目标。跳过 symlink/hardlink、常见凭据、数据库及特殊文件；只登记业务上明确允许隔离的临时目录，不能登记项目根、整个 HOME 或生产数据。
 
 **同盘隔离不释放空间，当前不自动永久清空回收区。** 中断后用原清理 run_id 恢复并核对对象身份；partial/incomplete 不冒充完成。SQLite 只保存历史、缓存和隔离事实，JSON 是策略真源。

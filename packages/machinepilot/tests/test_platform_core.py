@@ -1,6 +1,4 @@
 import json
-import os
-from pathlib import Path
 import threading
 import time
 
@@ -9,11 +7,11 @@ from pydantic import ValidationError
 
 from machinepilot.config import ConfigError
 from machinepilot.core.catalog import Catalog
-from machinepilot.core.models import Resource, Permissions
+from machinepilot.core.models import Permissions
 from machinepilot.core.registry import Registry, read_yaml
 from machinepilot.core.state import State
 from machinepilot.layout import Layout
-from machinepilot.process import run_process, ProcessCancelled
+from machinepilot.process import ProcessCancelled, run_process
 from machinepilot.store import BusyError
 
 
@@ -44,13 +42,16 @@ def test_yaml_single_source_and_revision(tmp_path):
 def test_overlap_write_locks_and_read_concurrency(tmp_path):
     root=tmp_path/'files';root.mkdir()
     with State(tmp_path/'state') as first,State(tmp_path/'state') as second:
-        with first.lease('reader',[root],write=False),second.lease('reader2',[root/'nested'],write=False):
-            with pytest.raises(BusyError):
-                with second.lease('writer',[root/'nested'],write=True):pass
+        with (
+            first.lease('reader',[root],write=False),
+            second.lease('reader2',[root/'nested'],write=False),
+            pytest.raises(BusyError),
+            second.lease('writer',[root/'nested'],write=True),
+        ):
+            pass
         with first.lease('writer',[root],write=True):
             with second.lease('unrelated',[tmp_path/'other'],write=True):pass
-            with pytest.raises(BusyError):
-                with second.lease('reader',[root/'nested']):pass
+            with pytest.raises(BusyError), second.lease('reader',[root/'nested']):pass
 
 
 def test_mixed_read_write_leases_and_atomic_dedup(tmp_path):
@@ -58,10 +59,8 @@ def test_mixed_read_write_leases_and_atomic_dedup(tmp_path):
     with State(tmp_path/'state') as first,State(tmp_path/'state') as second:
         with first.lease('backup',{root:False,target:True}):
             with second.lease('reader',{root:False}):pass
-            with pytest.raises(BusyError):
-                with second.lease('writer',{root/'file':True}):pass
-            with pytest.raises(BusyError):
-                with second.lease('destination-reader',{target:False}):pass
+            with pytest.raises(BusyError), second.lease('writer',{root/'file':True}):pass
+            with pytest.raises(BusyError), second.lease('destination-reader',{target:False}):pass
         run=first.queue('fixture','operate',{},unique=True)
         with pytest.raises(BusyError):second.queue('fixture','operate',{},unique=True)
         assert first.cancel(run)
@@ -110,8 +109,14 @@ def test_extension_install_upgrade_rollback_and_uninstall(tmp_path):
     catalog.rollback('smart-fixture');catalog.activate('smart-fixture')
     assert catalog.directory('smart-fixture').name=='1.0.0'
     catalog.uninstall('smart-fixture')
-    assert not any(p['id']=='smart-fixture' for p in catalog.list())
+    removed=next(p for p in catalog.list() if p['id']=='smart-fixture')
+    assert removed['removed'] and not removed['installed'] and not removed['enabled']
+    with pytest.raises(ConfigError):catalog.directory('smart-fixture')
     assert (catalog.root/'smart-fixture/1.0.0/plugin.py').exists()
+    assert catalog.restore('smart-fixture')['enabled'] is False
+    with pytest.raises(ConfigError):catalog.directory('smart-fixture')
+    catalog.activate('smart-fixture')
+    assert catalog.directory('smart-fixture').name=='1.0.0'
 
 
 def test_extension_requires_grant_and_rejects_symlinks(tmp_path):

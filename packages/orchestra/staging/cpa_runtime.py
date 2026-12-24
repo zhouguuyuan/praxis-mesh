@@ -471,17 +471,25 @@ def _codex_prefix_for_filename(filename: str) -> str:
 
 
 def _codex_identity(raw: dict):
-    """按 prepare 的同一优先级取 Codex 身份：account_id 优先于 email。"""
+    """Codex 身份：account_id 与 email 的组合身份键。
+
+    Team 工作区成员共享同一个 account_id，只有 email 不同；只按 account_id
+    去重会把同工作区的两个成员误判成重复凭据。两者都存在时组合成同一个
+    大小写不敏感的键；缺失字段时回退到现存字段，兼容旧 auth。
+    """
+    parts = []
     for key in ("account_id", "email"):
         if key not in raw:
             continue
         value = raw[key]
         if not isinstance(value, str):
             return None
-        if not value.strip():
-            continue
-        return value.strip()
-    return None
+        value = value.strip()
+        if value:
+            parts.append(value.casefold())
+    if not parts:
+        return None
+    return "\x1f".join(parts)
 
 
 def _validate_codex_full_auth(raw, *, now_ts: float = 0.0,
@@ -532,8 +540,7 @@ def _collect_codex(source_dir, auth_module, now_ts: float) -> dict[str, dict]:
             continue
         if any(key in snapshot for key in ("refresh_token", "refreshToken")):
             raise PrepareError("codex snapshot carried a renewal source")
-        identity = str(snapshot.get("account_id") or snapshot.get("email")
-                       or path.stem).casefold()
+        identity = (_codex_identity(snapshot) or path.stem).casefold()
         expiry = _expiry_sort_key(snapshot.get("expired"))
         if identity not in best or expiry > best[identity][0]:
             best[identity] = (expiry, snapshot)

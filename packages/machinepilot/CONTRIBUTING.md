@@ -37,6 +37,26 @@ MACH_TEST_HOME="$PWD/.work/e2e" MACH_TEST_URL=http://127.0.0.1:18787 \
 
 首次用例要求配置目录没有资源。测试会核对后端 `config` 路径；不要把测试指向现役控制台。完整旧浏览器用例另有专用 fixture 输入，不能把缺失 fixture 的失败隐藏为成功。
 
+控制台故障隔离、刷新竞态和计划安全的单批回归（同样要求全新隔离配置）：
+
+```bash
+MACH_TEST_HOME="$PWD/.work/e2e" MACH_TEST_URL=http://127.0.0.1:18787 \
+  npm --prefix frontend run test:e2e -- e2e/onboarding.spec.ts \
+  e2e/partial-failure.spec.ts e2e/resource-safety.spec.ts
+```
+
+向导 Schema 竞态、路径授权、会话手动重试及浏览器指数溢出拒绝使用 `e2e/interaction-reliability.spec.ts`；YAML 编码、大小、别名展开和错误恢复使用 `tests/test_platform_configuration.py`；Runtime/provider 读写校验、凭据引用边界及 API/CLI 修复使用 `tests/test_platform_runtime_configuration.py`；调度配置校验使用 `tests/test_platform_schedule_validation.py`，向导内纠错使用 `e2e/schedule-validation.spec.ts`；资源名称及配置文件 id 一致性使用 `tests/test_platform_resource_identity.py`。按改动范围选择，不必重复运行未受影响的用例。
+
+平台 extras 缺失与基础 CLI 兼容性使用 `tests/test_platform_optional_dependencies.py`；它在独立子进程中模拟缺少模块，不卸载开发环境的依赖。设置读写契约、API/CLI 修复及校验错误脱敏使用 `tests/test_platform_settings_configuration.py`；`e2e/partial-failure.spec.ts` 还覆盖真实设置文件损坏后的页面隔离与恢复，结束时还原测试配置。
+
+慢接口不阻断其他页面、插件列表前置条件、旧读取取消及总览轮询竞态使用 `e2e/refresh-progress.spec.ts`；用例通过受控延迟和浏览器时钟验证，不需要付费模型或人为等待轮询周期。
+
+严格 JSON、YAML 发布前校验、失败不覆盖及 ASCII locale 下的 UTF-8 写入使用 `tests/test_json_contract.py`；领域引擎异常的持久化状态、Future 传播及登记清理使用 `tests/test_platform_engine_errors.py`。这些故障由临时文件或替身引擎产生，不调用真实领域任务。
+
+历史 CLI 的 `runs` 兼容字段、混合历史及 CLI/API 各自条数边界使用 `tests/test_platform_history_cli.py`；普通清理的原始 CLI 链路使用 `tests/test_core_clean.py::test_cli_complete_clean_flow`。
+
+未分类 HTTP 异常的脱敏 JSON、安全响应头、故障隔离及现有状态码契约使用 `tests/test_platform_http_errors.py`；非 JSON / 空错误响应的浏览器展示与刷新恢复使用 `e2e/http-errors.spec.ts`。
+
 ## 改动约束
 
 - 使用临时目录与明确 `--home`；不要修改贡献者真实策略、业务目录、认证或 systemd 服务。

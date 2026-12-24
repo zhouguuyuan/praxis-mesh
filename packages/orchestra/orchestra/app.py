@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from .config import GatewayConfig
 from .control import order_states, run_loop
 from .dashboard import get_dashboard_html
+from .embeddings import MODEL_ID, EmbeddingError, LocalEmbeddings, read_embedding_body
 from .engine import Gateway, GatewayError
 from .events import notifier_report
 from .model_management import (
@@ -233,6 +234,7 @@ def create_app(
     app.state.official_auth = official_auth
     app.state.codex_auth = codex_auth
     app.state.execution_policy = execution_policy
+    app.state.embeddings = LocalEmbeddings(cfg.embeddings) if cfg.embeddings is not None else None
     from importlib.metadata import version as distribution_version
     deployment_runtime_version = distribution_version("orchestra-harness")
 
@@ -688,6 +690,19 @@ def create_app(
     async def chat_completions(request: Request):
         return await _dispatch(request, PROTOCOL_OPENAI)
 
+    @app.post("/v1/embeddings")
+    async def embeddings(request: Request):
+        request_id = uuid.uuid4().hex
+        try:
+            if app.state.embeddings is None:
+                raise EmbeddingError(503, "embedding_not_configured", "本实例未启用本地 embedding")
+            body = await read_embedding_body(request)
+            result = await app.state.embeddings.embed(body)
+            return JSONResponse(result, headers={"x-gateway-request-id": request_id})
+        except EmbeddingError as exc:
+            headers = {"Retry-After": "1"} if exc.status == 429 else None
+            return _request_error(PROTOCOL_OPENAI, exc.status, exc.code, str(exc), request_id, headers)
+
     @app.get("/v1/models")
     async def models():
         """OpenAI 形状的模型清单 —— **列别名**，⛔ 不列上游真名。
@@ -707,7 +722,8 @@ def create_app(
                     "created": 0,
                     "owned_by": "orchestra",
                 }
-                for name in sorted(set(cfg.aliases) | set(cfg.groups) | set(cfg.model_pools))
+                for name in sorted(set(cfg.aliases) | set(cfg.groups) | set(cfg.model_pools)
+                                   | ({MODEL_ID} if cfg.embeddings is not None else set()))
             ],
         }
 

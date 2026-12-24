@@ -9,6 +9,7 @@ import pytest
 
 from orchestra.quota.collectors import (
     AUTH,
+    CAPACITY_SHED,
     FATAL_CLIENT,
     INVALID_REQUEST,
     MODEL_UNAVAILABLE,
@@ -17,6 +18,7 @@ from orchestra.quota.collectors import (
     RATE_LIMIT,
     REGION_BLOCKED,
     RETRYABLE,
+    SERVER_ERROR,
     classify_error,
     header_usage,
     parse_duration,
@@ -251,6 +253,16 @@ def test_classify_splits_two_kinds_of_429():
     assert rpm == RATE_LIMIT
     assert quota == QUOTA_EXHAUSTED
     assert rpm != quota, "限流是暂时的，额度耗尽要等 reset —— 混为一谈会疯狂重试"
+
+
+def test_cliweave_session_capacity_is_transient_not_channel_failure():
+    limited = {"type": "error", "error": {"type": "session_capacity",
+                                          "message": "Active session limit reached; model not started"}}
+    busy = {"type": "error", "error": {"type": "native_session_busy",
+                                       "message": "This session already has a request in flight"}}
+    assert classify_error(503, limited, "") == CAPACITY_SHED
+    assert classify_error(409, busy, "") == CAPACITY_SHED
+    assert classify_error(503, {"error": {"message": "upstream unavailable"}}, "") == SERVER_ERROR
 
 
 def test_region_block_is_not_auth():

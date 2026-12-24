@@ -137,6 +137,29 @@ class CoreTests(unittest.TestCase):
             with self.assertRaises(engine.Blocked):
                 engine.collect(policy, context=EMPTY)
 
+    def test_praxismesh_output_root_migration_keeps_exact_scope_and_active_protection(self):
+        for relative in ('.claude/AgentOS/tmp', '.local/share/praxismesh/tmp'):
+            root = self.home / relative
+            root.mkdir(parents=True)
+            policy = dict(self.policy, kind='claude_outputs', root=str(root))
+            self.assertEqual(config.validate_policy(policy)['root'], str(root))
+            proposal = enroll.inspect(root)
+            self.assertEqual(proposal['proposal']['kind'], 'claude_outputs')
+            self.assertFalse(proposal['proposal']['enabled'])
+        root = self.home / '.local/share/praxismesh/tmp'
+        tasks = root / ('claude-' + str(os.getuid())) / '-project' / '00000000-0000-0000-0000-000000000001/tasks'
+        protected = self.old(tasks / 'active.output')
+        disposable = self.old(tasks / 'completed.output')
+        unrelated = self.old(root / 'business-result.output')
+        policy = dict(self.policy, kind='claude_outputs', root=str(root))
+        candidates, _ = engine.collect(policy, context=dict(EMPTY, refs={str(protected)}))
+        self.assertEqual({c.roots[0] for c in candidates}, {disposable})
+        self.assertTrue(protected.exists())
+        self.assertTrue(unrelated.exists())
+        for relative in ('.local/share/praxismesh', '.local/share/other/tmp', '.claude'):
+            with self.assertRaises(ValueError):
+                config.validate_policy(dict(policy, root=str(self.home / relative)))
+
     def test_system_status_never_claims_reclaim_from_marker(self):
         policy=dict(id='syslog',name='syslog',kind='system',enabled=False,action='syslog')
         with patch.object(runner,'system_install_state',side_effect=[False,True]):

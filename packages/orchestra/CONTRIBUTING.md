@@ -13,8 +13,8 @@ The [community guide](docs/community.md) contains suggested starting points, not
 Requires Python 3.10+ and [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/zhouguuyuan/orchestra.git
-cd orchestra
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
+cd praxis-mesh/packages/orchestra
 uv venv .venv
 uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/orchestra --help

@@ -2,7 +2,7 @@
 
 ## 私密报告漏洞
 
-请使用 GitHub 的 **[Report a vulnerability](https://github.com/zhouguuyuan/MachinePilot/security/advisories/new)** 私密报告路径逃逸、权限绕过、凭据泄漏、执行隔离或其他安全问题。不要先在公开 Issue/PR 中贴利用细节、真实策略或敏感日志。
+请使用 GitHub 的 **[Report a vulnerability](https://github.com/zhouguuyuan/praxis-mesh/security/advisories/new)** 私密报告路径逃逸、权限绕过、凭据泄漏、执行隔离或其他安全问题。不要先在公开 Issue/PR 中贴利用细节、真实策略或敏感日志。
 
 报告请包含版本/提交、受影响功能、最小隔离复现、预期与实际行为，以及可能的影响。用专用临时资源，不对真实用户数据做删除或发布演示。请移除 token、密钥、私有仓库名、私人路径和认证头。
 

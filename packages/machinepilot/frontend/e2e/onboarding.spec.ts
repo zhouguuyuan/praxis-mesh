@@ -52,7 +52,7 @@ test('空安装引导到真实只读执行，不自动授予权限或启用调�
   await page.getByRole('button', { name: '预览', exact: true }).click()
   await expect(page.getByRole('button', { name: '执行此计划', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '执行此计划', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('任务已入队')
+  await expect(page.getByRole('status').filter({ hasText: '任务已入队' })).toBeVisible()
   await page.getByRole('button', { name: '关闭', exact: true }).last().click()
   await page.getByRole('link', { name: /^活动\s*Activity$/ }).click()
   await expect(page.locator('tbody').getByText('成功', { exact: true })).toBeVisible({ timeout: 15000 })

@@ -737,11 +737,7 @@ class NativeMessages:
             results = []
             result_ids.clear()
         if results:
-            from .claude_bridge import (
-                bridges,
-                completed_tool_recovery,
-                importable_history,
-            )
+            from .claude_bridge import bridges, importable_history
 
             def reject(reason):
                 logging.getLogger(__name__).warning(
@@ -768,10 +764,6 @@ class NativeMessages:
                 # 完整外部历史仅在独占时允许按原契约带工具导入。无关并发任务
                 # 共享路由身份，但只阻止重新授予工具，不阻止读取已完成的结果。
                 recover_completed_tools = native_ids or any(k[:2] == scope for k in self.sessions)
-                if recover_completed_tools:
-                    if choice["type"] not in {"auto", "none"}:
-                        reject("required_tool_choice")
-                    body = completed_tool_recovery(body)
 
         # 匹配、占用之间无 await。覆盖原生进程替换、HTTP 顺流和无进程的 Plan 恢复。
         self._inflight_results.update(result_ids)
@@ -878,8 +870,6 @@ class NativeMessages:
                     if not eligible and (recover_completed_tools or target_id != pinned):
                         rejections[target_id] = reason
                         continue
-                    if recover_completed_tools:
-                        return await self.recover_on_plan(key, target, body, headers, query, request_id, request_context)
                     # 已绑定 HTTP 的继续准入由 Router 完整检查，不能用新会话门槛赶走。
                     session = NativeSession(self.gateway.cfg.external_sub, target)
                     # 原生首选之后连续的 HTTP 后继复用已有有序池、额度和付费门禁。
@@ -950,12 +940,18 @@ class NativeMessages:
                         raise GatewayError(502, "native_start_failed", f"SeatMux模型会话启动失败：{exc}") from exc
                     raise
             if session is None:
-                if recovery_limit is not None:
+                competing = {
+                    target_id: reason for target_id, reason in rejections.items()
+                    if not reason.startswith("native_cooldown ")
+                }
+                if recovery_limit is not None and not competing:
                     raise recovery_limit
                 logging.getLogger(__name__).warning(
                     "native_pool_unavailable request_id=%s alias=%s rejections=%r",
                     request_id, body["model"], rejections)
-                raise GatewayError(503, "no_target_available", "完整池没有可准入目标")
+                detail = "; ".join(f"{target_id}: {reason}" for target_id, reason in rejections.items())
+                raise GatewayError(503, "no_target_available",
+                                   "完整池没有可准入目标" + (f": {detail}" if detail else ""))
         else:
             if session.lock.locked():
                 raise GatewayError(409, "native_session_busy", "同一SeatMux会话已有在途请求；未重放任务")

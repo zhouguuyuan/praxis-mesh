@@ -21,6 +21,8 @@ MachinePilot 是面向 Linux 开发者与自托管用户的本地优先维护平
 
 ## 快速开始
 
+只想检查本机计算资源？运行 `mach compute status`；[本机计算指南](docs/compute.md)介绍基准、并发预算及 CPU/内存剖析，无需启动控制台。
+
 ### 准备环境
 
 - **Linux，Python 3.12+**。当前完整平台不承诺 Windows/macOS 支持。
@@ -28,8 +30,8 @@ MachinePilot 是面向 Linux 开发者与自托管用户的本地优先维护平
 - 只有开发前端时才需要 Node.js。已提交的生产静态资源开箱可用。
 
 ```bash
-git clone https://github.com/zhouguuyuan/MachinePilot.git
-cd MachinePilot
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
+cd praxis-mesh/packages/machinepilot
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[platform]'
 
@@ -59,7 +61,7 @@ DEMO="$PWD/.work/demo"
 
 CLI 与向导是二选一的登记方式；若已经登记同名 `host`，不要再次创建。`plan` 不执行，`run --apply` 才递交任务。新增资源前先阅读[权限与恢复边界](docs/platform.md#八插件的权限与恢复边界)。
 
-> 当前尚未发布 PyPI 包。请从源码安装，或下载 [GitHub Releases](https://github.com/zhouguuyuan/MachinePilot/releases) 的 wheel，并以 `python -m pip install './machinepilot-0.3.0-py3-none-any.whl[platform]'` 安装。需要模型 SDK 时再选择 `models` extras；安装 SDK 本身不配置凭据、不调用模型。
+> 当前尚未发布 PyPI 包。请从源码安装，或在本包目录用 `python -m build --wheel` 构建 wheel，并以 `python -m pip install './dist/machinepilot-0.3.0-py3-none-any.whl[platform]'` 安装。需要模型 SDK 时再选择 `models` extras；安装 SDK 本身不配置凭据、不调用模型。
 
 ## 八个管理插件
 
@@ -96,7 +98,7 @@ CLI 与向导是二选一的登记方式；若已经登记同名 `host`，不要
 
 ## 开发与反馈
 
-[贡献指南](CONTRIBUTING.md)包含开发安装、前端构建、针对性测试与改动约束。普通问题请提交 [Issue](https://github.com/zhouguuyuan/MachinePilot/issues/new/choose)，附版本和脱敏复现；安全问题请走[私密报告](SECURITY.md)，不要把凭据或私人策略贴到公开 Issue。
+[贡献指南](CONTRIBUTING.md)包含开发安装、前端构建、针对性测试与改动约束。普通问题请提交 [Issue](https://github.com/zhouguuyuan/praxis-mesh/issues/new/choose)，附版本和脱敏复现；安全问题请走[私密报告](SECURITY.md)，不要把凭据或私人策略贴到公开 Issue。
 
 ## 许可证
 

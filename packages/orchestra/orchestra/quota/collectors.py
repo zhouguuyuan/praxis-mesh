@@ -125,6 +125,12 @@ _REGION_HINTS = (
     "location is not supported for the api use",
 )
 
+_SESSION_CAPACITY_HINTS = (
+    "session_capacity",
+    "active session limit reached",
+    "native_session_busy",
+)
+
 
 def classify_error(status: int, body: Any = None, message: str = "") -> str:
     """把上游错误归成一类。
@@ -143,6 +149,10 @@ def classify_error(status: int, body: Any = None, message: str = "") -> str:
 
     if status == 200:
         return OK
+    # CliWeave 的会话上限/同一会话在途请求是本地并发容量，不是渠道故障。
+    # 短暂让路并切换即可，不能让整个渠道进入熔断冷却。
+    if status in (409, 503) and any(hint in text for hint in _SESSION_CAPACITY_HINTS):
+        return CAPACITY_SHED
     if status == 403 and any(h in text for h in _REGION_HINTS):
         # 排在 AUTH 前面：同为 403，但「换 key」救不了地区封锁
         return REGION_BLOCKED

@@ -13,8 +13,8 @@ Orchestra 为原生 AI 客户端提供统一的执行与协作调度入口：在
 需要 Python 3.10+、[uv](https://docs.astral.sh/uv/)，以及支持 systemd 用户服务的 Linux。原生执行所需的官方 CLI 请独立安装。
 
 ```bash
-git clone https://github.com/zhouguuyuan/orchestra.git
-cd orchestra
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
+cd praxis-mesh/packages/orchestra
 uv tool install .
 orchestra deploy --mode service-only
 orchestra doctor

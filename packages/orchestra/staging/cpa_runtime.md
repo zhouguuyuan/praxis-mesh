@@ -220,7 +220,9 @@ auth。`handover-codex` 成功后 vault `codex_mode` 变为 `full`：
 
 准入仍是 fail-closed：必须已经 `codex_mode=full`，新增文件必须是普通完整
 `type=codex` JSON，含非空 access/refresh、可解析 expired 和 account_id/email；
-身份不得与已有或同批新账户重复。未知 JSON、缺字段和链接均不写 vault。
+身份键由 `account_id` + `email` 组合（大小写不敏感），同一 Team 工作区共享
+`account_id`、不同 email 的成员视为不同账户，只有组合身份与已有或同批
+新账户重复时才拒绝。未知 JSON、缺字段和链接均不写 vault。
 不要求新账号的 expired 仍在未来：官方可能要刷新过期凭据，持久化不能因此丢账号。
 
 离线恢复或新增 Google（涉及资格映射）仍用一条命令，**先停受管单元**：
@@ -260,9 +262,10 @@ manifest 的 runtime、config 路径及端口必须匹配，不从当前配置�
 * 源目录中所有 `type=codex` 的 JSON 都必须含非空 `access_token`、
   `refresh_token`、可解析且未过期的 `expired`，并有 `account_id` 或
   `email`；任一无效即整体拒绝，不做部分交接。
-* 源身份（`account_id` 优先于 `email`，大小写不敏感）必须与 runtime 中
-  唯一一个 Codex 文件名/身份对应；同一身份出现多个源文件、或多个 runtime
-  文件匹配时拒绝，不猜测。
+* 源身份（`account_id` + `email` 组合，大小写不敏感；缺一字段时使用现存的
+  字段）必须与 runtime 中唯一一个 Codex 文件名/身份对应；同一身份出现多个
+  源文件、或多个 runtime 文件匹配时拒绝，不猜测。Team 成员共享 `account_id`
+  但 email 不同，按不同身份处理。
 * 非 JSON/无法解析类型的文件按 `prepare` 的同一口径跳过。
 
 成功时的写入：

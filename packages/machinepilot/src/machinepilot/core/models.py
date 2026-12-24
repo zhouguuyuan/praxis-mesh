@@ -1,15 +1,27 @@
 """跨插件共享的严格数据契约；权限不从自然语言推断。"""
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True, strict=True)
+
+
+def validation_details(error):
+    """API 与 CLI 只展示校验字段和原因，不回显被拒绝的输入值。"""
+    return '\n'.join(('.'.join(map(str, issue['loc'])) or 'request') + ': ' + issue['msg']
+                     for issue in error.errors())
+
+
+class Settings(Model):
+    theme: Literal['system', 'light', 'dark']
+    notifications: bool
+    locale: Literal['zh-CN'] = 'zh-CN'
 
 
 class Permissions(Model):
@@ -50,14 +62,32 @@ class Schedule(Model):
     coalesce: bool = True
     debounce_seconds: float = Field(default=3, ge=0.1, le=3600)
     timeout_seconds: int = Field(default=600, ge=1, le=86400)
-    event_source: str | None = None
+    event_source: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
     unit: str | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, value):
+        if value != "local":
+            try:
+                ZoneInfo(value)
+            except (ValueError, ZoneInfoNotFoundError) as error:
+                raise ValueError("timezone 需要 local 或有效的 IANA 时区名称") from error
+        return value
 
     @model_validator(mode="after")
     def valid_trigger(self):
-        if self.trigger == "cron" and not self.cron:
-            raise ValueError("cron 触发需要表达式")
-        if self.owner == "systemd" and not self.unit:
+        if self.trigger == "cron":
+            if not self.cron:
+                raise ValueError("cron 触发需要表达式")
+            from apscheduler.triggers.cron import CronTrigger
+            try:
+                CronTrigger.from_crontab(self.cron)
+            except ValueError as error:
+                raise ValueError("无效的五字段 Cron 表达式：" + str(error)) from error
+        if self.trigger == "anomaly" and not self.event_source:
+            raise ValueError("异常触发必须声明来源资源 id")
+        if self.owner == "systemd" and (not self.unit or not self.unit.strip()):
             raise ValueError("systemd owner 需要明确 unit")
         return self
 
@@ -74,6 +104,13 @@ class Resource(Model):
     schedule: Schedule = Field(default_factory=Schedule)
     runtimes: dict[Literal["bootstrap", "operate", "reconcile"], str] = Field(default_factory=dict)
     revision: int = Field(default=1, ge=1)
+
+    @field_validator("name")
+    @classmethod
+    def nonblank_name(cls, value):
+        if not value.strip():
+            raise ValueError("资源名称不能只包含空白字符")
+        return value
 
     @field_validator("path")
     @classmethod

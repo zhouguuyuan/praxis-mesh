@@ -7,9 +7,10 @@ from pathlib import Path
 
 import yaml
 
-from machinepilot.config import ConfigError, atomic_json, read_json
+from machinepilot.config import ConfigError
 from machinepilot.layout import Layout
 from machinepilot.store import write_lock
+
 from .models import Resource
 
 
@@ -31,14 +32,32 @@ StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _ma
 
 
 def read_yaml(path):
-    text = Path(path).read_text()
-    if len(text.encode()) > 2 * 1024 * 1024:
-        raise ConfigError("配置超过 2MiB")
-    value = yaml.load(text, Loader=StrictLoader)
+    limit = 2 * 1024 * 1024
+    with Path(path).open('rb') as stream:
+        content = stream.read(limit + 1)
+    if len(content) > limit:
+        raise ConfigError(f"配置超过 2MiB：{path}")
     try:
-        json.dumps(value, allow_nan=False)
+        text = content.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ConfigError(f"配置必须使用 UTF-8 编码：{path}") from error
+    try:
+        value = yaml.load(text, Loader=StrictLoader)
+    except (yaml.YAMLError, RecursionError) as error:
+        mark = getattr(error, 'problem_mark', None)
+        location = f"（第 {mark.line + 1} 行，第 {mark.column + 1} 列）" if mark else ''
+        raise ConfigError(f"YAML 配置格式错误{location}：{path}") from error
+    try:
+        size = 0
+        # 别名展开后仍有界，避免为验证先分配整个 JSON 字符串。
+        for chunk in json.JSONEncoder(allow_nan=False, ensure_ascii=False).iterencode(value):
+            size += len(chunk.encode('utf-8'))
+            if size > limit:
+                raise ConfigError(f"展开后的配置超过 2MiB：{path}")
+    except ConfigError:
+        raise
     except (TypeError, ValueError, RecursionError) as error:
-        raise ConfigError("配置必须是有限 JSON 兼容数据，不允许递归别名") from error
+        raise ConfigError(f"配置必须是有限 JSON 兼容数据，不允许递归别名：{path}") from error
     return value
 
 
@@ -47,10 +66,15 @@ def atomic_yaml(path, value):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name)
     try:
-        with os.fdopen(fd, 'w') as stream:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             yaml.safe_dump(value, stream, allow_unicode=True, sort_keys=False)
             stream.flush()
             os.fsync(stream.fileno())
+        # 用实际读取契约校验临时文件；失败时绝不替换已有配置。
+        try:
+            read_yaml(name)
+        except ConfigError as error:
+            raise ConfigError(f"配置未写入 {path}：{error}") from error
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -70,7 +94,10 @@ class Registry:
         path = self.filename(resource_id)
         if not path.is_file() or path.is_symlink():
             raise ConfigError('未找到平台资源；完整引擎资源请使用其命名空间入口')
-        return Resource.model_validate(read_yaml(path))
+        resource = Resource.model_validate(read_yaml(path))
+        if resource.id != resource_id:
+            raise ConfigError(f'资源配置 id 与文件名不一致：{path}（期望 {resource_id}，实际 {resource.id}）')
+        return resource
 
     def list(self):
         return [self.get(path.stem) for path in sorted(self.directory.glob('*.yaml'))]
@@ -103,23 +130,11 @@ class Registry:
         return resource
 
     def runtimes(self):
+        from machinepilot.runtime_providers.configuration import validate
         path = self.layout.paths.config / 'runtimes.yaml'
-        return read_yaml(path) if path.exists() else {'runtimes': {}, 'providers': {}}
+        return validate(read_yaml(path)) if path.exists() else {'runtimes': {}, 'providers': {}}
 
     def save_runtimes(self, value):
-        if not isinstance(value, dict) or set(value) != {'runtimes', 'providers'} or not all(isinstance(v, dict) for v in value.values()):
-            raise ConfigError('Runtime 配置需要 runtimes/providers 两个映射')
-        # 只能存凭据引用；不将明文认证写入 API 可返回的配置。
-        def secrets(data):
-            if isinstance(data, dict):
-                for key, item in data.items():
-                    if key.lower() in {'api_key', 'token', 'password', 'auth_token'}:
-                        raise ConfigError('只允许 api_key_env/password_env 等凭据引用')
-                    secrets(item)
-            elif isinstance(data, list):
-                for item in data:
-                    secrets(item)
-        secrets(value)
         from machinepilot.runtime_providers.configuration import validate
         value = validate(value)
         with write_lock(self.layout.paths.state / 'configuration'):

@@ -15,12 +15,17 @@ keywords = ["local-first", "automation", "maintenance", "plugins"]
 classifiers = ["Development Status :: 3 - Alpha", "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
 
 [project.urls]
-Homepage = "https://github.com/zhouguuyuan/MachinePilot"
-Documentation = "https://github.com/zhouguuyuan/MachinePilot/blob/main/docs/platform.md"
-Issues = "https://github.com/zhouguuyuan/MachinePilot/issues"
-Source = "https://github.com/zhouguuyuan/MachinePilot"
+Homepage = "https://github.com/zhouguuyuan/praxis-mesh/tree/perf/local-cost-20261215/packages/machinepilot"
+Documentation = "https://github.com/zhouguuyuan/praxis-mesh/blob/perf/local-cost-20261215/packages/machinepilot/docs/platform.md"
+Issues = "https://github.com/zhouguuyuan/praxis-mesh/issues"
+Source = "https://github.com/zhouguuyuan/praxis-mesh/tree/perf/local-cost-20261215/packages/machinepilot"
 
 [project.optional-dependencies]
+compute = [
+  "numpy==2.4.6", "numba==0.65.1", "joblib==1.5.3", "threadpoolctl==3.6.0",
+  "pyarrow==24.0.0", "duckdb==1.5.3", "polars==2.2.0", "psutil==7.2.2",
+  "memray==1.21.0", "scalene==2.4.0", "hyperqueue==0.27.0",
+]
 platform = [
   "fastapi==0.165.2", "uvicorn==0.55.0", "pydantic==2.14.4",
   "APScheduler==3.11.3", "psutil==7.2.2", "watchdog==6.0.0",

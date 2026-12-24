@@ -4,7 +4,7 @@
 
 An execution and routing workspace for native AI clients, with configurable Super/Sub pools and an optional local API gateway.
 
-[![CI](https://github.com/zhouguuyuan/orchestra/actions/workflows/ci.yml/badge.svg)](https://github.com/zhouguuyuan/orchestra/actions/workflows/ci.yml)
+[![CI](https://github.com/zhouguuyuan/praxis-mesh/actions/workflows/orchestra.yml/badge.svg)](https://github.com/zhouguuyuan/praxis-mesh/actions/workflows/orchestra.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [Quick start](#quick-start) · [Delegate a task](#delegate-a-task) · [Deployment](docs/local-entry.md) · [Contributing](CONTRIBUTING.md) · [简体中文](README.zh-CN.md)
@@ -24,8 +24,8 @@ Orchestra helps developers run a primary agent session and delegate bounded work
 Requires **Python 3.10+ and [uv](https://docs.astral.sh/uv/)**. The managed local service currently requires **Linux with user-level systemd**. Install official CLIs separately for native execution.
 
 ```bash
-git clone https://github.com/zhouguuyuan/orchestra.git
-cd orchestra
+git clone --branch perf/local-cost-20261215 https://github.com/zhouguuyuan/praxis-mesh.git
+cd praxis-mesh/packages/orchestra
 uv tool install .
 orchestra deploy --mode service-only
 orchestra doctor
@@ -103,7 +103,7 @@ The [Chinese operations reference](README.zh-CN.md) includes configuration publi
 
 ## Contribute
 
-Help with a reproducible execution case, a clearer configuration example, or a synthetic native-event fixture. [Contributing](CONTRIBUTING.md) gives a local setup and targeted checks; the [community guide](docs/community.md) lists small starting points. [Open an issue](https://github.com/zhouguuyuan/orchestra/issues) with sanitized versions, steps, and actual errors. Never include provider configuration secrets or private ledgers.
+Help with a reproducible execution case, a clearer configuration example, or a synthetic native-event fixture. [Contributing](CONTRIBUTING.md) gives a local setup and targeted checks; the [community guide](docs/community.md) lists small starting points. [Open an issue](https://github.com/zhouguuyuan/praxis-mesh/issues) with sanitized versions, steps, and actual errors. Never include provider configuration secrets or private ledgers.
 
 ## License
 

@@ -1,7 +1,12 @@
 name: Orchestra
 on:
   push:
+    paths: ['packages/orchestra/**', '.github/workflows/orchestra.yml']
   pull_request:
+    paths: ['packages/orchestra/**', '.github/workflows/orchestra.yml']
+defaults:
+  run:
+    working-directory: packages/orchestra
 permissions:
   contents: read
 jobs:
@@ -61,6 +66,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: orchestra-python
-          path: dist/*
+          path: packages/orchestra/dist/*
       - if: always()
         run: free -h && uptime

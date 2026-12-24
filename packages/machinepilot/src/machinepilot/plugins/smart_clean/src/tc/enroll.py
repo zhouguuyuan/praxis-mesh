@@ -53,7 +53,7 @@ def inspect(root):
     if root == config.HOME / '.claude/projects':
         p.update(id='claude-sessions', name='Claude 过期会话', kind='claude_sessions', min_keep=3)
         decision = 'recognized'
-    elif root == config.HOME / '.claude/AgentOS/tmp':
+    elif root in config.claude_output_roots():
         p.update(id='claude-outputs', name='Claude 临时任务输出', kind='claude_outputs', retention_days=7)
         decision = 'recognized'
     elif root in {config.HOME / '.cache/uv', config.HOME / '.cache/pip', config.HOME / '.npm/_cacache'}:

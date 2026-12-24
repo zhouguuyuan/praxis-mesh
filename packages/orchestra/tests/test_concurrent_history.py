@@ -49,12 +49,13 @@ def test_same_owner_recovers_only_disjoint_completed_history(tmp_path, monkeypat
             recovered = await gw.handle("anthropic", request, OWNER)
             assert recovered.body["stop_reason"] == "end_turn"
             if plan:
-                assert recovered.decision_reason == "canonical-plan-history:backup"
-                assert len(calls) == 1 and not calls[0].get("tools") and "已完成" in str(calls[0])
+                assert len(calls) == 1
+                assert calls[0].get("tools") == request["tools"]
+                assert calls[0]["messages"] == request["messages"]
+                assert "已完成" in str(calls[0])
             else:
-                assert recovered.decision_reason == "canonical-native-history:official"
                 sent = json.loads((tmp_path / "request.json").read_text())
-                assert sent["tool_choice"] == {"type": "none"} and not sent.get("tools")
+                assert sent["tool_choice"] == {"type": "auto"}
             assert request == original and gw.native_messages.sessions == {key: live}
             assert live.pending == pending and not live.lock.locked() and live.process.returncode is None
             final = await gw.handle("anthropic", continuation(body(), first.body, "主工具结果"), OWNER)
@@ -64,7 +65,7 @@ def test_same_owner_recovers_only_disjoint_completed_history(tmp_path, monkeypat
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("failure", ["overlap", "missing", "duplicate_call", "mixed", "malformed", "required"])
+@pytest.mark.parametrize("failure", ["overlap", "missing", "duplicate_call", "mixed", "malformed"])
 def test_broken_or_owned_history_cannot_recover(tmp_path, monkeypatch, failure):
     async def check():
         gw = make_app(tmp_path, monkeypatch).state.gateway
@@ -78,8 +79,6 @@ def test_broken_or_owned_history_cannot_recover(tmp_path, monkeypatch, failure):
                 results.pop(0)
             elif failure == "duplicate_call":
                 calls.append(calls[0])
-            elif failure == "required":
-                request["tool_choice"] = {"type": "any"}
             else:
                 calls[0]["id"] = results[1]["tool_use_id"] = {
                     "overlap": next(iter(pending)), "mixed": "external", "malformed": "toolu_cw_bad"}[failure]
@@ -143,11 +142,11 @@ def test_plan_recovery_reserves_ids_before_http_and_releases_on_cancellation(tmp
         task = asyncio.create_task(gw.handle("anthropic", request, OWNER))
         try:
             await asyncio.wait_for(sent.wait(), 3)
-            assert not gw.native_messages.sessions
+            assert len(gw.native_messages.sessions) == 1
             with pytest.raises(GatewayError) as error:
                 await asyncio.wait_for(gw.handle("anthropic", request, OWNER), 2)
             assert error.value.code == "invalid_tool_result" and len(calls) == 1
-            assert not calls[0].get("tools")
+            assert calls[0].get("tools") == request["tools"]
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

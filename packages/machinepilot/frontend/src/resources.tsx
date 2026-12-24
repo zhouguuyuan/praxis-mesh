@@ -15,17 +15,26 @@ export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugin
   const [runtimes, setRuntimes] = useState<Json>({ runtimes: {} })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [schemaReady, setSchemaReady] = useState(false)
   const plugin = plugins.find(p => p.id === draft.plugin)
   useEffect(() => { api('/runtimes').then(setRuntimes).catch(e => setError(e.message)) }, [])
-  async function choose(id: string) {
+  useEffect(() => {
+    let ignore = false
+    setSchemaReady(false)
     setError('')
-    try {
-      const schema = await api('/plugins/' + id + '/schema')
+    api('/plugins/' + draft.plugin + '/schema').then(schema => {
+      if (ignore) return
       const defaults = Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([, v]) => (v as Json).default !== undefined).map(([k, v]) => [k, (v as Json).default]))
-      setPolicy(pretty(defaults)); setDraft({ ...draft, plugin: id, policy: defaults, permissions: { read_paths: [], write_paths: [] } })
-    } catch (e) { setError((e as Error).message) }
+      setPolicy(pretty(defaults)); setSchemaReady(true)
+    }).catch(e => { if (!ignore) setError(e.message) })
+    return () => { ignore = true }
+  }, [draft.plugin])
+  function choose(id: string) {
+    setSchemaReady(false)
+    setPolicy('{}')
+    setPaths('{"read_paths": [], "write_paths": []}')
+    setDraft(old => ({ ...old, plugin: id, policy: {}, permissions: { read_paths: [], write_paths: [] } }))
   }
-  useEffect(() => { void choose('smart-health') }, [])
   function next() {
     try {
       if (!/^[a-z][a-z0-9_-]{0,63}$/.test(draft.id)) throw new Error('资源标识须以小写字母开头，仅含小写字母、数字、下划线或连字符，最多 64 字符')
@@ -34,6 +43,7 @@ export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugin
       const parsedPolicy = JSON.parse(policy), parsedPaths = JSON.parse(paths)
       if (!parsedPolicy || typeof parsedPolicy !== 'object' || Array.isArray(parsedPolicy)) throw new Error('持久策略须为 JSON 对象，不能是数组或 null')
       if (!parsedPaths || typeof parsedPaths !== 'object' || Array.isArray(parsedPaths)) throw new Error('附加授权路径须为 JSON 对象')
+      if (Object.entries(parsedPaths).some(([key, value]) => !['read_paths', 'write_paths'].includes(key) || !Array.isArray(value) || value.some(path => typeof path !== 'string'))) throw new Error('附加授权路径仅接受 read_paths / write_paths 字符串数组；操作权限请使用复选框')
       setDraft({ ...draft, policy: parsedPolicy, permissions: { ...draft.permissions, ...parsedPaths } })
       setError(''); setStep(step + 1)
     } catch (e) { setError((e as Error).message) }
@@ -65,11 +75,11 @@ export function ResourceWizard({ plugins, onClose, onSaved, defaults }: { plugin
         <label className="field">执行超时（秒）<input type="number" min="1" value={draft.schedule.timeout_seconds} onChange={e => setDraft({ ...draft, schedule: { ...draft.schedule, timeout_seconds: Number(e.target.value) } })} /></label>
       </div><h3>AI 生命周期（可选）</h3><div className="form-grid">{['bootstrap', 'operate', 'reconcile'].map(phase => <label className="field" key={phase}>{phase}<select value={draft.runtimes[phase] ?? ''} onChange={e => { const v = { ...draft.runtimes }; if (e.target.value) v[phase] = e.target.value; else delete v[phase]; setDraft({ ...draft, runtimes: v }) }}><option value="">不使用 AI Runtime</option>{Object.keys(runtimes.runtimes ?? {}).map(id => <option key={id}>{id}</option>)}</select></label>)}</div></>}
     {step === 3 && <><div className="notice">登记后始终为“未启用”。请在资源详情中探测、核对计划，再明确启用。配置包含的权限将持续适用于该资源，不替其他资源授权。</div><JsonView value={{ ...draft, policy: JSON.parse(policy), enabled: false }} /></>}
-    <div className="modal-foot"><button onClick={step ? () => setStep(step - 1) : onClose}>{step ? '上一步' : '取消'}</button>{step < 3 ? <button className="primary" onClick={next}>下一步</button> : <button className="primary" onClick={() => void save()} disabled={busy}>{busy ? '登记中…' : '登记禁用资源'}</button>}</div>
+    <div className="modal-foot"><button onClick={step ? () => setStep(step - 1) : onClose}>{step ? '上一步' : '取消'}</button>{step < 3 ? <button className="primary" onClick={next} disabled={!schemaReady}>下一步</button> : <button className="primary" onClick={() => void save()} disabled={busy}>{busy ? '登记中…' : '登记禁用资源'}</button>}</div>
   </Modal>
 }
 
-export function ResourceDetail({ resource, onClose, refresh, notify }: { resource: Json, onClose: () => void, refresh: () => Promise<void>, notify: (s: string) => void }) {
+export function ResourceDetail({ resource, onClose, refresh, notify }: { resource: Json, onClose: () => void, refresh: () => void, notify: (s: string) => void }) {
   const [tab, setTab] = useState('strategy')
   const [plan, setPlan] = useState<Json | null>(null)
   const [output, setOutput] = useState<unknown>(resource.latest ?? null)
@@ -90,7 +100,7 @@ export function ResourceDetail({ resource, onClose, refresh, notify }: { resourc
         const value = JSON.parse(configuration)
         for (const key of ['origin', 'editable', 'isolation', 'latest']) delete value[key]
         result = await api(resourceUrl(resource.id, 'save'), { resource: value, revision: resource.revision })
-        setPlan(null); notify('配置已保存；旧计划已失效'); await refresh(); onClose()
+        setPlan(null); notify('配置已保存；旧计划已失效'); refresh(); onClose()
       } else if (kind === 'register-proposal') {
         if (proposalTarget === null || !proposalId) throw new Error('选择提案并填写新资源标识')
         result = await api(resourceUrl(resource.id, 'proposal/' + proposalTarget), { id: proposalId, name: proposalId, policy: JSON.parse(proposalPolicy) })
@@ -107,7 +117,7 @@ export function ResourceDetail({ resource, onClose, refresh, notify }: { resourc
       } else if (kind === 'enabled') {
         result = await api(resourceUrl(resource.id, 'enabled'), { enabled: !resource.enabled, revision: resource.revision })
         if (result.status === 'blocked' || result.status === 'failed') throw new Error(pretty(result))
-        notify(resource.enabled ? '资源已暂停' : '资源已启用'); await refresh(); onClose()
+        notify(resource.enabled ? '资源已暂停' : '资源已启用'); refresh(); onClose()
       } else {
         if (kind === 'run' && (!plan || !['ready', 'unchanged'].includes(plan.status))) throw new Error('先预览并核对当前动作')
         result = await api(resourceUrl(resource.id, kind), kind === 'run' ? { action, preview_id: plan?.preview_id } : { action })
@@ -135,12 +145,12 @@ export function ResourceDetail({ resource, onClose, refresh, notify }: { resourc
   </Modal>
 }
 
-export function ResourceList({ resources, filter, open, add }: { resources: Json[], filter: string, open: (r: Json) => void, add: () => void }) {
+export function ResourceList({ resources, filter, open, add, addReady }: { resources: Json[], filter: string, open: (r: Json) => void, add: () => void, addReady: boolean }) {
   const [query, setQuery] = useState('')
   const [plugin, setPlugin] = useState(filter)
   useEffect(() => setPlugin(filter), [filter])
   const values = resources.filter(r => (!plugin || r.plugin === plugin) && (r.name + r.id + r.path).toLowerCase().includes(query.toLowerCase()))
-  return <><div className="toolbar"><label className="search"><Search size={17} /><input aria-label="搜索资源" placeholder="搜索名称、路径或仓库" value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="插件筛选" value={plugin} onChange={e => setPlugin(e.target.value)}><option value="">全部插件</option>{Object.entries(names).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><button className="primary push" onClick={add}><FolderPlus size={16} />添加资源</button></div>
-    {!values.length ? <Empty><h3>没有匹配的维护资源</h3><p>添加资源时先声明策略与权限，默认禁用。现役 Clean/Git 会直接读取原登记表。</p><button onClick={add}>添加资源</button></Empty> : <div className="resource-list">{values.map(r => <button className="resource-row" key={r.id} onClick={() => open(r)}><span className="resource-icon">{r.plugin === 'smart-git' ? 'Git' : '目录'}</span><span className="resource-title"><strong>{r.name ?? r.id}</strong><span className="path">{r.path ?? '主机级资源'}</span></span><span>{names[r.plugin] ?? r.plugin}</span><span className="owner">{r.schedule.owner === 'systemd' ? 'systemd' : r.schedule.owner === 'daemon' ? '平台调度' : '手动'}</span><Status value={r.enabled ? 'enabled' : 'disabled'} /></button>)}</div>}
+  return <><div className="toolbar"><label className="search"><Search size={17} /><input aria-label="搜索资源" placeholder="搜索名称、路径或仓库" value={query} onChange={e => setQuery(e.target.value)} /></label><select aria-label="插件筛选" value={plugin} onChange={e => setPlugin(e.target.value)}><option value="">全部插件</option>{Object.entries(names).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><button className="primary push" onClick={add} disabled={!addReady} title={!addReady ? '插件列表读取成功后才能添加资源' : undefined}><FolderPlus size={16} />添加资源</button></div>
+    {!values.length ? <Empty><h3>没有匹配的维护资源</h3><p>添加资源时先声明策略与权限，默认禁用。现役 Clean/Git 会直接读取原登记表。</p><button onClick={add} disabled={!addReady} title={!addReady ? '插件列表读取成功后才能添加资源' : undefined}>添加资源</button></Empty> : <div className="resource-list">{values.map(r => <button className="resource-row" key={r.id} onClick={() => open(r)}><span className="resource-icon">{r.plugin === 'smart-git' ? 'Git' : '目录'}</span><span className="resource-title"><strong>{r.name ?? r.id}</strong><span className="path">{r.path ?? '主机级资源'}</span></span><span>{names[r.plugin] ?? r.plugin}</span><span className="owner">{r.schedule.owner === 'systemd' ? 'systemd' : r.schedule.owner === 'daemon' ? '平台调度' : '手动'}</span><Status value={r.enabled ? 'enabled' : 'disabled'} /></button>)}</div>}
   </>
 }

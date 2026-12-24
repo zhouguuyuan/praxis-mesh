@@ -1,13 +1,13 @@
 import asyncio
+import time
 
 from test_claude_bridge import body, client_for, install_backup, make_app
 
 
-def test_expired_claude_tool_round_recovers_from_results_without_tools(tmp_path, monkeypatch):
+def test_expired_claude_tool_round_recovers_with_tools(tmp_path, monkeypatch):
     async def scenario():
         app = make_app(tmp_path, monkeypatch)
         gateway = app.state.gateway
-        backup_calls = install_backup(app)
         owner = {"x-session-id": "owner"}
         try:
             async with client_for(app) as client:
@@ -27,48 +27,75 @@ def test_expired_claude_tool_round_recovers_from_results_without_tools(tmp_path,
                 assert gateway.native_messages.sessions.get(key) is session
 
                 await gateway.native_messages.remove(key, session)
-                request["messages"][-1]["content"].append({"type": "text", "text": "Use the completed result."})
-                result["tool_use_id"] = call["id"][:-1] + ("0" if call["id"][-1] != "0" else "1")
-                mismatched = await client.post("/v1/messages", json=request, headers=owner)
-                assert mismatched.status_code == 400
-                result["tool_use_id"] = call["id"]
-
-                # Explicit quota rejection allows only a text completion on a Plan target.
-                monkeypatch.setenv("BRIDGE_TEST_MODE", "quota")
-                limited = await client.post("/v1/messages", json={**request, "stream": True}, headers=owner)
-                assert limited.status_code == 200, limited.text
-                assert limited.headers["x-gateway-reason"] == "canonical-plan-history:backup"
-                assert "后继保留上下文" in limited.text and "event: message_stop" in limited.text
-                assert len(backup_calls) == 1
-                sent = backup_calls[0]
-                assert not sent.get("tools") and not sent.get("tool_choice")
-                assert len(sent["messages"]) == 1 and sent["messages"][0]["role"] == "user"
-                assert "Completed result" in sent["messages"][0]["content"]
-                gateway.native_messages.cooldowns.clear()
-
-                monkeypatch.setenv("BRIDGE_TEST_MODE", "text")
-                (tmp_path / "request.json").unlink()
+                # The replacement native turn keeps the client tool catalog and can call tools again.
+                monkeypatch.setenv("BRIDGE_TEST_MODE", "tool")
+                (tmp_path / "request.json").unlink(missing_ok=True)
                 recovered = await client.post("/v1/messages", json=request, headers=owner)
                 assert recovered.status_code == 200, recovered.text
-                # 一档恢复也不抢回已成功落到 Plan 的同一会话。
-                assert recovered.headers["x-gateway-reason"] == "canonical-plan-history:backup"
-                assert recovered.json()["stop_reason"] == "end_turn"
-                assert all(block["type"] == "text" for block in recovered.json()["content"])
-                assert not (tmp_path / "request.json").exists()
-                assert len(backup_calls) == 2 and not gateway.native_messages.sessions
+                assert recovered.json()["stop_reason"] == "tool_use"
+                assert (tmp_path / "request.json").exists()
+                assert gateway.native_messages.sessions
+        finally:
+            await gateway.aclose()
 
+    asyncio.run(scenario())
+
+
+def test_expired_tool_round_recovers_on_plan_with_tools(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch)
+        gateway = app.state.gateway
+        backup_calls = install_backup(app)
+        owner = {"x-session-id": "owner"}
+        try:
+            async with client_for(app) as client:
+                request = body()
+                first = await client.post("/v1/messages", json=request, headers=owner)
+                assert first.status_code == 200
+                call = next(block for block in first.json()["content"] if block["type"] == "tool_use")
                 request["messages"] += [
-                    {"role": "assistant", "content": recovered.json()["content"]},
-                    {"role": "user", "content": "Start a separate read."},
+                    {"role": "assistant", "content": first.json()["content"]},
+                    {"role": "user", "content": [
+                        {"type": "tool_result", "tool_use_id": call["id"], "content": "Completed result"}]},
                 ]
-                monkeypatch.setenv("BRIDGE_TEST_MODE", "tool")
-                following = await client.post("/v1/messages", json=request, headers=owner)
-                assert following.status_code == 200
-                assert following.headers["x-gateway-provider"] == "api"
-                assert backup_calls[-1]["tools"] == request["tools"]
-                assert backup_calls[-1].get("tool_choice") != {"type": "none"}
-                assert len(backup_calls) == 3
-                assert not (tmp_path / "request.json").exists()
+                key, session = next(iter(gateway.native_messages.sessions.items()))
+                await gateway.native_messages.remove(key, session)
+                monkeypatch.setenv("BRIDGE_TEST_MODE", "quota")
+                recovered = await client.post("/v1/messages", json=request, headers=owner)
+                assert recovered.status_code == 200, recovered.text
+                assert recovered.headers["x-gateway-provider"] == "api"
+                assert len(backup_calls) == 1
+                sent = backup_calls[0]
+                assert sent.get("tools") == request["tools"]
+                assert sent["messages"] == request["messages"]
+        finally:
+            await gateway.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_tool_recovery_reports_all_blocked_successors(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch)
+        gateway = app.state.gateway
+        gateway.native_messages.cooldowns["official"] = time.time() + 3600
+        monkeypatch.setattr(gateway.router, "message_admission",
+                            lambda *args: (False, "model lacks long_context"))
+        call_id = "toolu_cw_0123456789ab4abc80123456789abcde"
+        request = body()
+        request["messages"] += [
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": call_id, "name": "Read", "input": {"file_path": "input.txt"}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": call_id, "content": "Completed result"}]},
+        ]
+        try:
+            async with client_for(app) as client:
+                response = await client.post("/v1/messages", json=request)
+            assert response.status_code == 503, response.text
+            assert response.json()["error"]["type"] == "no_target_available"
+            assert "official: native_cooldown" in response.text
+            assert "backup: model lacks long_context" in response.text
         finally:
             await gateway.aclose()
 

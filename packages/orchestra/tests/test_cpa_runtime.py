@@ -194,7 +194,7 @@ def _prepare_codex_runtime(tmp_path, now=1_000_000.0):
     write_google_source(google_source)
     access_dir = _write_source(tmp_path / "codex-access", {
         "one.json": {
-            "type": "codex", "account_id": ACCOUNT_ID,
+            "type": "codex", "account_id": ACCOUNT_ID, "email": EMAIL,
             "access_token": SECRET_CODEX, "expired": now + 7200,
         },
     })
@@ -1398,7 +1398,7 @@ def _two_codex_handover(tmp_path):
     second_id = "acct-handover-second"
     second_name = cpa_runtime._codex_filename_for_identity(second_id)
     payload["auth_files"][second_name] = {
-        "type": "codex", "account_id": second_id,
+        "type": "codex", "account_id": second_id, "email": EMAIL,
         "access_token": "SECOND_ACCESS_SYNTHETIC", "expired": now + 7200,
     }
     vault.encrypt(payload)
@@ -1731,6 +1731,7 @@ def test_managed_admission_rejects_invalid_new_auth_atomically(tmp_path, invalid
         new_auth["type"] = "unknown"
     elif invalid == "duplicate":
         new_auth["account_id"] = ACCOUNT_ID
+        new_auth["email"] = EMAIL
     elif invalid == "incomplete":
         del new_auth["refresh_token"]
     elif invalid in {"symlink", "directory"}:
@@ -1751,6 +1752,51 @@ def test_managed_admission_rejects_duplicate_new_identities(tmp_path):
     with pytest.raises(cpa_runtime.CheckpointError, match="already owned"):
         cpa_runtime.checkpoint(vault=vault, runtime_root=runtime, adopt_new=True)
     assert vault.vault_path.read_bytes() == before
+
+
+def test_managed_admission_keeps_team_members_sharing_account_id(tmp_path):
+    vault, runtime, _existing, login_name, _auth = _login_ready_runtime(tmp_path)
+    team_account_id = "acct-team-workspace"
+    first = "codex-team-first@example.invalid-team.json"
+    second = "codex-team-second@example.invalid-team.json"
+    for name, email in ((first, "first@example.invalid"),
+                        (second, "second@example.invalid")):
+        (runtime / "auth" / name).write_text(json.dumps({
+            **_full_codex_payload(account_id=team_account_id),
+            "email": email,
+        }))
+
+    summary = cpa_runtime.checkpoint(
+        vault=vault, runtime_root=runtime,
+        manifest=tmp_path / "runtime-manifest.json", adopt_new=True,
+    )
+
+    saved = vault.decrypt()["auth_files"]
+    assert {first, second, login_name} <= set(saved)
+    assert summary["adopted_codex"] == 3
+    manifest = materialize(vault, tmp_path, name="team-runtime")
+    accounts = manifest["codex"]["accounts"]
+    assert first in accounts.values() and second in accounts.values()
+    assert len({prefix for prefix, name in accounts.items()
+                if name in {first, second}}) == 2
+
+
+def test_prepare_keeps_team_members_sharing_account_id(tmp_path):
+    vault, _fake, _ = make_vault(tmp_path)
+    codex_dir = tmp_path / "codex-team"
+    codex_dir.mkdir()
+    now = 1_000_000.0
+    for index, email in enumerate(("one@example.invalid", "two@example.invalid")):
+        (codex_dir / f"{index}.json").write_text(json.dumps({
+            "type": "codex", "account_id": "acct-team", "email": email,
+            "access_token": f"ACCESS_{index}", "expired": now + 7200,
+        }))
+
+    result = cpa_runtime.prepare(
+        vault=vault, google_source=None, codex_source_dir=codex_dir, now=now,
+    )
+
+    assert result["codex_accounts"] == 2
 
 
 def test_adopt_refuses_live_runtime_lock_without_vault_write(tmp_path):

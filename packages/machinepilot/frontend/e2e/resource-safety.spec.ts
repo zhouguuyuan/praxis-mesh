@@ -61,7 +61,7 @@ test('错误输入就地纠正，过期或已提交计划必须重新预览', as
   await page.getByRole('button', { name: '预览', exact: true }).click()
   await expect(page.getByRole('button', { name: '执行此计划', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '执行此计划', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('任务已入队')
+  await expect(page.getByRole('status').filter({ hasText: '任务已入队' })).toBeVisible()
   await expect(page.getByRole('button', { name: '执行此计划', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: '关闭', exact: true }).last().click()
   await page.getByRole('link', { name: /^活动\s*Activity$/ }).click()

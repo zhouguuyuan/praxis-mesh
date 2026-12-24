@@ -16,12 +16,13 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "build>=1.2"]
+embeddings = ["fastembed==0.9.1"]
 praxismesh = ["praxismesh[plugins]>=2.0.0a1,<3"]
 native = ["cliweave @ git+https://github.com/zhouguuyuan/cliweave.git@v0.3.3"]
 
 [project.urls]
-Source = "https://github.com/zhouguuyuan/orchestra"
-Issues = "https://github.com/zhouguuyuan/orchestra/issues"
+Source = "https://github.com/zhouguuyuan/praxis-mesh/tree/perf/local-cost-20261215/packages/orchestra"
+Issues = "https://github.com/zhouguuyuan/praxis-mesh/issues"
 PraxisMesh = "https://github.com/zhouguuyuan/praxis-mesh"
 
 [project.scripts]
