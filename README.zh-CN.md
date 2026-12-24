@@ -42,7 +42,7 @@ PraxisMesh/
 └── pyproject.toml
 ```
 
-常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[模型调度执行器](https://github.com/zhouguuyuan/orchestra) 是独立 MIT 仓库的可选市场插件，不在本仓捆绑；保留自己的接口和部署边界；删除旧架构源码不等于卸载旧服务或删除旧数据。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
+常规入口是 `python -m praxismesh` 和安装后的 `praxismesh`，不是执行同名目录。[Orchestra 网关](packages/orchestra/)与 [MachinePilot 主机维护](packages/machinepilot/)在本仓维护。进入各自子目录按说明安装 `orchestra` 和 `mach`，平台 wheel 不包含这两个包。三者的配置、权限、运行数据和服务生命周期保持独立。客户端技能、可选 Hook 的安装、升级、冲突处理和卸载见 [客户端接入](docs/CLIENT_INTEGRATION.md)。
 
 ## Agent 一条命令部署
 

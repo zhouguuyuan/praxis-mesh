@@ -237,7 +237,7 @@ result = await manager.invoke(
 
 ## Orchestra 可选插件
 
-[Orchestra](https://github.com/zhouguuyuan/orchestra) 是独立的 MIT 项目，负责原生 Harness 执行策略、协作派工与资源调度；Gateway 是其中一项能力，不是平台内置组件。独立项目自身携带 `praxismesh-plugin.toml`、有界 `praxismesh-deployment.toml` 与可选 SDK 适配，平台只维护固定源码索引和通用部署协议。
+[Orchestra](../packages/orchestra/) 在本仓维护，负责原生 Harness 执行策略、协作派工与资源调度。市场按本仓的固定提交和 `packages/orchestra` 子目录安装，不导入工作树代码。更新时先提交包源码，核对 `pyproject.toml`、`praxismesh-plugin.toml`、`praxismesh-deployment.toml` 版本一致，再另行提交索引。旧仓库安装与新来源不同，不能原位自动换源；保留原实例，另用新的 data-home 验证，回退时切回原实例。
 
 工作台“扩展”中选择 Orchestra，检查来源与权限后点击“部署并启用”。它建立插件专有 venv、安装所选固定源码及依赖、生成独立空白配置，登记同一 Task/Run/Events 的 Runtime，并启动自己的本机用户级服务。既有生产配置、账号、服务和客户端 settings 都不接管。软件/服务就绪但尚无认证时明确显示 `installed_unconfigured`；HTTP 健康不证明模型任务成功。
 

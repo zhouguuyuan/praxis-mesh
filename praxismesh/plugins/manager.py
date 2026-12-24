@@ -83,7 +83,8 @@ class PluginManager:
         self.root = Path(base).expanduser().absolute() / "plugins"
         self.packages = self.root / "packages"
         self.staging = self.root / "staging"
-        for path in (self.root, self.packages, self.staging):
+        # 首次从插件入口创建数据根时也要满足 Store 的私有权限约束；mkdir 的 parents 不继承 mode。
+        for path in (self.root.parent, self.root, self.packages, self.staging):
             _safe_directory(path)
         self.database = self.root / "registry.sqlite3"
         if self.database.is_symlink():

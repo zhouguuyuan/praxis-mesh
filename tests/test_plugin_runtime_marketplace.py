@@ -69,10 +69,29 @@ def test_core_discovery_does_not_require_plugin_extra(tmp_path, monkeypatch):
     assert runtime_names(tmp_path) == runtime_names()
 
 
-def test_marketplace_index_is_pinned_external_source():
+def test_marketplace_installs_only_pinned_gateway_package(tmp_path):
+    import subprocess
+    import tomllib
     from praxismesh.plugins import Registry
-    index = Registry.read(Path(__file__).resolve().parents[1] / "praxismesh/plugins/index.json")
+
+    root = Path(__file__).resolve().parents[1]
+    index = Registry.read(root / "praxismesh/plugins/index.json")
     entry = index.get("orchestra")
-    assert entry["repository"] == "zhouguuyuan/orchestra"
+    assert entry["repository"] == "zhouguuyuan/praxis-mesh"
+    assert entry["subdirectory"] == "packages/orchestra"
     assert len(entry["revision"]) == 40
-    assert "subdirectory" not in entry
+
+    # 使用固定版本的完整仓库归档，覆盖解包预算、子目录选择与安装后的版本核验。
+    archive = subprocess.check_output([
+        "git", "archive", "--format=tar.gz", "--prefix=source/", entry["revision"]
+    ], cwd=root)
+    manager = PluginManager(tmp_path)
+    manager.install_from_registry(index, "orchestra", downloader=lambda url, limit: archive)
+    package = manager._slot("orchestra", entry["version"])
+    assert (package / "orchestra/native_messages.py").is_file()
+    assert not (package / "packages").exists()
+    assert not (package / "praxismesh").exists()
+    project = tomllib.loads((package / "pyproject.toml").read_text())["project"]
+    deployment = tomllib.loads((package / "praxismesh-deployment.toml").read_text())
+    assert project["version"] == deployment["version"] == entry["version"]
+    assert project["name"] == deployment["distribution"]

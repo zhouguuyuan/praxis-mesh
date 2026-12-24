@@ -55,7 +55,7 @@ python -m pip install -e '.[api,dev]'
 python -m pytest tests/test_gateway_management.py tests/test_gateway_view.py -q
 ```
 
-跨仓真实候选存储测试已迁入[独立插件仓库](https://github.com/zhouguuyuan/orchestra)的 `tests/test_platform_pool_store.py`，由插件自己的 CI 安装可信平台依赖后执行，不让平台 CI 隐式捆绑插件。
+[候选存储集成测试](../packages/orchestra/tests/test_platform_pool_store.py) 验证平台 HTTP → 网关 HTTP → 唯一候选存储。安装两包测试依赖后，在仓库根目录执行 `python -m pytest packages/orchestra/tests/test_platform_pool_store.py`。
 
 浏览器 `apps/web/tests/usability.spec.ts` 验证增删排序、冲突恢复、原生目标过滤和窄屏布局。以上使用临时配置/合成目标，不证明真实 Provider 认证、账号额度或模型任务成功。
 

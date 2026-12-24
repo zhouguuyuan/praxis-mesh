@@ -3,10 +3,11 @@
   "plugins": [
     {
       "id": "orchestra",
-      "repository": "zhouguuyuan/orchestra",
-      "revision": "0d1ada25720035ebfab8b4ff6513b6809e07220d",
-      "version": "0.1.5",
-      "description": "Orchestra 独立 Harness 执行策略与资源调度项目的可选 PraxisMesh 集成；MIT 开源，按需隔离部署。"
+      "repository": "zhouguuyuan/praxis-mesh",
+      "revision": "5bbf51b76e8da32f246a8ae0ed03fa7dbb088c01",
+      "version": "0.1.27",
+      "description": "PraxisMesh 可选 Orchestra 网关：原生执行、协作派工与资源调度，按需隔离部署。",
+      "subdirectory": "packages/orchestra"
     }
   ]
 }

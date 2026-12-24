@@ -103,7 +103,7 @@ Human direction → Role → Task → Explicit runtime execution
                     CLI · Python SDK · Local API · MCP
 ```
 
-Core owns the shared state and contracts. Runtimes execute work; optional plugins extend capabilities. The [model scheduling adapter](https://github.com/zhouguuyuan/orchestra) and [SeatMux](https://github.com/zhouguuyuan/SeatMux) are separately maintained integrations with their own configuration, authentication, and deployment boundaries.
+Core owns the shared state and contracts. This repository also contains the [Orchestra gateway](packages/orchestra/) and [MachinePilot maintenance tools](packages/machinepilot/). Install each separately from its package directory. Neither is included in the platform wheel. [SeatMux](https://github.com/zhouguuyuan/SeatMux) remains external. Each service retains its own configuration, permissions and deployment lifecycle.
 
 | Explore | Start here |
 | --- | --- |
