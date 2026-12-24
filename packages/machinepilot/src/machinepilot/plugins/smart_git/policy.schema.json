@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "代码与仓库",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "mode": {
+      "enum": [
+        "disabled",
+        "review",
+        "maintain"
+      ],
+      "default": "review"
+    },
+    "github": {
+      "type": "string"
+    },
+    "base_branch": {
+      "type": "string",
+      "default": "main"
+    },
+    "scan_areas": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "."
+      ]
+    },
+    "allowed_paths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "**"
+      ]
+    },
+    "test_command": {
+      "type": "string",
+      "default": ""
+    },
+    "validation": {
+      "type": "object"
+    },
+    "auto_merge": {
+      "type": "boolean",
+      "default": false
+    },
+    "publisher": {
+      "type": "string"
+    },
+    "native_sandbox": {
+      "type": "boolean",
+      "default": true
+    },
+    "deploy": {
+      "type": "object"
+    }
+  },
+  "required": []
+}

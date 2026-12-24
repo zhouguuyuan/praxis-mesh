@@ -1,0 +1,511 @@
+"""Read-only issue eligibility shared by the serve supervisor and the tick child (#291, ADR 0012).
+
+The supervisor lists candidates and in-flight work; the child re-checks before it starts anything
+and alone runs the writes, vendor probes and work locks.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import time
+from typing import NamedTuple
+
+from . import checkpoint, handoff, names
+
+CALL_LIMIT = 20          # seconds per GitHub call
+PASS_BUDGET = 60         # seconds for one listing pass
+HOUR = 3600
+
+SPEC_PENDING = (
+    "spec_comments_read_failed", "spec_pending_adr_read_failed",
+    *handoff.SPEC_WRITE_POSTS, *handoff.ISSUE_PUSHES, handoff.SPEC_ADR_MERGE,
+)
+# Held PR writes: a PR with one of these is never preempted.
+HELD_PR = (*handoff.COMMENT_POSTS, handoff.FIX_PUSH, *handoff.FIX_META_WRITES)
+NEVER = -1               # the rank of in-flight work that is never preempted; ahead of P0
+
+
+@dataclass
+class Candidate:
+    number: int
+    priority: int
+
+
+class InFlight(NamedTuple):
+    """One item of work already in progress (ADR 0012, "Waiting steps yield to higher priority")."""
+    kind: str            # "pr", "spec" (an issue number) or "opening" (an issue number)
+    number: str
+    issue: str           # the linked issue of a preemptible item, else ""
+    rank: int | None     # NEVER, 0 to 4, or None when the issue's labels cannot be read
+
+
+@dataclass
+class RepoListing:
+    name: str
+    in_flight: bool = False
+    candidates: list[Candidate] = field(default_factory=list)
+    failed: bool = False
+    rank: int = NEVER    # the best rank of the items
+    waiting: str = ""    # the issue behind that rank
+    items: list[InFlight] = field(default_factory=list)
+
+
+def open_blockers(item):
+    """The open issues that block ITEM, from GitHub's issue dependencies (`blockedBy`, #70)."""
+    blocked = item.get("blockedBy") or {}
+    nodes = blocked.get("nodes") or []
+    found = [n.get("number") for n in nodes if (n.get("state") or "").upper() != "CLOSED"]
+    if (blocked.get("totalCount") or 0) > len(nodes):
+        found.append("?")
+    return found
+
+
+def priority_of(labels):
+    """The rank of an issue with these label names (ADR 0010): 0 for P0 to 3 for P3, the highest of
+    several, and 4 (after P3) without one."""
+    return min((int(name[1]) for name in labels if re.fullmatch(r"[Pp][0-3]", name)), default=4)
+
+
+def owner_ready(gh_json, repo, issue, owner, *, cache=None, updated_at=None):
+    """Whether the owner's latest ready-for-agent label event authorizes ISSUE. CACHE keeps only
+    answers read from a whole history: an unreadable one is asked again."""
+    key = (repo, str(issue), updated_at)
+    if cache is not None and key in cache:
+        return cache[key]
+    pages = gh_json("api", f"repos/{repo}/issues/{issue}/events?per_page=100", "--paginate", "--slurp")
+    ready = False
+    if isinstance(pages, list) and all(isinstance(page, list) for page in pages):
+        latest = None
+        valid = True
+        for page in pages:
+            for event in page:
+                if not isinstance(event, dict):
+                    valid = False
+                    break
+                if event.get("event") not in ("labeled", "unlabeled") or (event.get("label") or {}).get("name") != "ready-for-agent":
+                    continue
+                if type(event.get("id")) is not int:
+                    valid = False
+                    break
+                if latest is None or event["id"] > latest["id"]:
+                    latest = event
+            if not valid:
+                break
+        if valid:
+            ready = bool(latest and latest["event"] == "labeled"
+                         and ((latest.get("actor") or {}).get("login") or "").casefold() == owner.casefold())
+            if cache is not None:
+                cache[key] = ready
+    return ready
+
+
+def pending_specs(state: Path):
+    """{issue: reason} of the saved spec reads, comment posts and issue-scoped pushes."""
+    found = {}
+    for reason in SPEC_PENDING:
+        for prefix in ("waiting", "retry"):
+            for path in state.glob(f"handoff-{prefix}-*-{reason}.json"):
+                issue = path.name.removeprefix(f"handoff-{prefix}-").removesuffix(f"-{reason}.json")
+                if issue.isdecimal():
+                    found[issue] = reason
+    return found
+
+
+def slot_markers(state: Path, unreadable=None):
+    """{PR number: "vendor reason"} of the PRs that lend their slots. UNREADABLE gets each marker
+    that cannot be read: only the child, which writes the state, removes it."""
+    found = {}
+    for path in state.glob("slot-deferred-*"):
+        try:
+            data = json.loads(path.read_text())
+            found[path.name.removeprefix("slot-deferred-")] = f"{data['vendor']} {data['reason']}"
+        except (OSError, ValueError, KeyError, TypeError):
+            if unreadable:
+                unreadable(path)
+    return found
+
+
+def with_owner_issues(prs):
+    """Issues whose PR waits for the owner (ready-for-human)."""
+    return {names.issue_of(p["headRefName"]) for p in prs
+            if any(label.get("name") == "ready-for-human" for label in p.get("labels") or [])}
+
+
+class Slots(NamedTuple):
+    pending: list    # agent-wip issues that hold a max_pending_prs slot
+    deferred: set    # of those, the ones whose PR lends its slot
+    held: dict       # pending issue -> its PR number
+    markers: dict    # slot_markers()
+
+
+def counted_wip(prs, wip_numbers, markers, with_owner=None):
+    """The max_pending_prs count: agent-wip issues with an open PR that does not wait for the owner."""
+    with_owner = with_owner_issues(prs) if with_owner is None else with_owner
+    branches = {p["headRefName"] for p in prs}
+    pending = [n for n in wip_numbers if n not in with_owner and branches.intersection(names.branches(n))]
+    pr_of = {names.issue_of(p["headRefName"]): str(p.get("number", "")) for p in prs
+             if names.issue_of(p["headRefName"]) not in with_owner}
+    held = {n: pr_of.get(n) for n in pending}
+    deferred = {n for n, pr in held.items() if pr and pr in markers}
+    return Slots(pending, deferred, held, markers)
+
+
+def cap_allows(priority, pending, deferred, cap):
+    """Whether a new issue of PRIORITY may start under the pending-PR cap (P0 always)."""
+    if priority == 0:
+        return True
+    return len(pending) - len(deferred) < cap and len(pending) < cap + 1
+
+
+def ready_candidates(gh_json, repo, *, owner, only=None, cache=None, log=None):
+    """Ready-for-agent issues the child would accept, ordered by (priority, number)."""
+    listed = gh_json("issue", "list", "-R", repo, "--state", "open", "--label", "ready-for-agent",
+                     "--limit", "1000", "--json", "number,author,labels,blockedBy,updatedAt")
+    if not isinstance(listed, list):
+        return None
+    found = {}
+    for item in listed:
+        number = item["number"]
+        if only is not None and str(number) not in only:
+            continue
+        label_names = [label["name"] for label in item["labels"]]
+        if any(x in label_names for x in ("ready-for-human", "needs-info", "agent-wip", "needs-verify")):
+            continue
+        if blockers := open_blockers(item):
+            if log:
+                log(f"#{number}: skipped; blocked by {' '.join(f'#{n}' for n in blockers)}")
+            continue
+        if not owner_ready(gh_json, repo, number, owner, cache=cache,
+                           updated_at=item.get("updatedAt")):
+            if log:
+                log(f"#{number}: skipped; cannot verify ready-for-agent was applied by {owner}")
+            continue
+        found[number] = priority_of(label_names)
+    return [Candidate(n, found[n]) for n in sorted(found, key=lambda n: (found[n], n))]
+
+
+def every_page(gh_json, repo, query):
+    """Every item of a REST list, for an admission list that reached its limit; None on failure."""
+    pages = gh_json("api", f"repos/{repo}/{query}&per_page=100", "--paginate", "--slurp")
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        return None
+    return [item for page in pages for item in page]
+
+
+def list_open_prs(gh_json, repo):
+    """Every open PR (number, headRefName, labels), or None when they cannot be listed."""
+    prs = gh_json("pr", "list", "-R", repo, "--state", "open", "--limit", "100",
+                  "--json", "number,headRefName,labels")
+    if isinstance(prs, list) and len(prs) == 100:
+        pulls = every_page(gh_json, repo, "pulls?state=open")
+        prs = None if pulls is None else [
+            {"number": pr["number"], "headRefName": pr["head"]["ref"], "labels": pr["labels"]} for pr in pulls]
+    return prs if isinstance(prs, list) else None
+
+
+class VerifyIssue(NamedTuple):
+    number: int
+    title: str
+    created: float   # epoch seconds
+    url: str
+
+
+def list_verify_queue(gh_json, repo):
+    """Every open needs-verify issue of REPO (ADR 0032), oldest first, or None when the read fails
+    or any page or item is malformed: the queue is then unavailable, never taken as empty."""
+    try:
+        items = every_page(gh_json, repo, "issues?state=open&labels=needs-verify")
+    except Exception:   # a read that raises (its failure log needs a missing directory) is unavailable too
+        return None
+    if items is None:
+        return None
+    found = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        if "pull_request" in item:
+            continue
+        number, title, url = item.get("number"), item.get("title"), item.get("html_url")
+        if type(number) is not int or type(title) is not str or type(url) is not str:
+            return None
+        try:
+            stamp = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, ValueError):
+            return None
+        if stamp.tzinfo is None or not re.search(r"T.*(Z|[+-]\d\d:?\d\d)$", item["created_at"]):
+            return None   # a date alone, or a time without an offset, would read as local time
+        created = stamp.timestamp()
+        found.append(VerifyIssue(number, title, created, url))
+    return sorted(found, key=lambda row: (row.created, row.number))
+
+
+def verify_gate(gh_json, repo, limit):
+    """(count, open): the needs-verify queue size (None when unreadable) and whether it leaves room
+    for a new issue. An unreadable queue leaves none."""
+    rows = list_verify_queue(gh_json, repo)
+    if rows is None:
+        return None, False
+    return len(rows), len(rows) < limit
+
+
+def list_wip_numbers(gh_json, repo):
+    """Every open agent-wip issue number, as strings, or None when they cannot be listed."""
+    listed = gh_json("issue", "list", "-R", repo, "--state", "open", "--label", "agent-wip",
+                     "--limit", "100", "--json", "number")
+    if isinstance(listed, list) and len(listed) == 100:
+        issues = every_page(gh_json, repo, "issues?state=open&labels=agent-wip")
+        listed = None if issues is None else [item for item in issues if "pull_request" not in item]
+    if not isinstance(listed, list):
+        return None
+    return [str(item["number"]) for item in listed]
+
+
+def list_open_issue_labels(gh_json, repo):
+    """{number: label names} of every open issue, or None when they cannot be listed."""
+    listed = gh_json("issue", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", "number,labels")
+    if isinstance(listed, list) and len(listed) == 100:
+        issues = every_page(gh_json, repo, "issues?state=open")
+        listed = None if issues is None else [item for item in issues if "pull_request" not in item]
+    if not isinstance(listed, list):
+        return None
+    return {str(item["number"]): [label["name"] for label in item.get("labels") or []] for item in listed}
+
+
+def in_flight_items(gh_json, repo, state: Path, prs):
+    """The in-flight work of one repository, for the supervisor and the child. PRS is
+    list_open_prs(); without it, what needs it has rank None, as has what needs unreadable labels."""
+    found = [InFlight("opening", p.name.removeprefix("pr-opening-").removesuffix(".json"), "", NEVER)
+             for p in state.glob("pr-opening-*.json")]
+    held = set(handoff.episodes_in(state, HELD_PR))
+    held.update(p.name.removeprefix("fix-push-waiting-") for p in state.glob("fix-push-waiting-*"))
+    open_prs = {str(pr.get("number")): pr for pr in prs or []}
+    linked = []          # (kind, number, issue): preemptible while that issue is open
+
+    def link(number):
+        issue = names.issue_of(open_prs[number].get("headRefName") or "")
+        if issue:
+            linked.append(("pr", number, issue))
+        else:
+            found.append(InFlight("pr", number, "", NEVER))
+
+    for path in state.glob("review-pending-*"):
+        number = path.name.removeprefix("review-pending-")
+        if not number.isdecimal():
+            continue
+        try:
+            saved = checkpoint.read(path) or {}
+        except (OSError, ValueError):
+            held.add(number)
+            continue
+        if saved.get("post_waiting") or saved.get("post_outcome"):
+            held.add(number)
+        elif prs is None:
+            found.append(InFlight("pr", number, "", None))
+        elif number in open_prs:
+            link(number)
+        else:
+            found.append(InFlight("pr", number, "", NEVER))
+    for number, pr in open_prs.items():
+        labels = {label.get("name") for label in pr.get("labels") or []}
+        if "agent-review" in labels or "agent-fix" in labels and names.issue_of(pr.get("headRefName") or ""):
+            link(number)
+    found += [InFlight("pr", number, "", NEVER) for number in held]
+    linked += [("spec", issue, issue) for issue in pending_specs(state)]
+    if linked:
+        labels = list_open_issue_labels(gh_json, repo)
+        for kind, number, issue in linked:
+            if labels is None:
+                found.append(InFlight(kind, number, issue, None))
+            elif issue in labels:
+                found.append(InFlight(kind, number, issue, priority_of(labels[issue])))
+            else:
+                found.append(InFlight(kind, number, "", NEVER))
+    return found
+
+
+def eligible_candidates(gh_json, repo, state: Path, *, owner, cap, only=None, cache=None, log=None):
+    """Candidates that may start now (no open agent PR, no pending spec, under the cap; P0 uncapped)."""
+    ready = ready_candidates(gh_json, repo, owner=owner, only=only, cache=cache, log=log)
+    if ready is None:
+        return None
+    prs = list_open_prs(gh_json, repo)
+    if prs is None:
+        return None
+    wip = list_wip_numbers(gh_json, repo)
+    if wip is None:
+        return None
+    branches = {p["headRefName"] for p in prs}
+    waiting = pending_specs(state)
+    slots = counted_wip(prs, wip, slot_markers(state))
+    out = []
+    for candidate in ready:
+        issue = str(candidate.number)
+        if issue in waiting or any(names.issue_of(b) == issue for b in branches):
+            continue
+        if not cap_allows(candidate.priority, slots.pending, slots.deferred, cap):
+            continue
+        out.append(candidate)
+    return out, prs
+
+
+def list_repository(gh_json, repo, state: Path, *, owner, cap, cache=None, log=None, verify_limit=None):
+    """One repository's read-only listing for the supervisor."""
+    try:
+        result = eligible_candidates(gh_json, repo, state, owner=owner, cap=cap, cache=cache, log=log)
+        items = None if result is None else in_flight_items(gh_json, repo, state, result[1])
+    except Exception:
+        return RepoListing(name=repo, failed=True)
+    if items is None or any(item.rank is None for item in items):
+        return RepoListing(name=repo, failed=True)
+    best = min(items, key=lambda item: (item.rank, int(item.issue or 0)), default=None)
+    candidates = result[0]
+    if candidates and verify_limit is not None:
+        # After the in-flight read, so a queue read that runs out of time cannot fail that listing (ADR 0032):
+        # none at or above the limit, or when the queue cannot be counted; the in-flight work still counts.
+        count, room = verify_gate(gh_json, repo, verify_limit)
+        if not room:
+            if log:
+                log(f"{repo}: needs-verify queue " + ("unreadable" if count is None else f"at {count} of {verify_limit}")
+                    + "; offering no new issue")
+            candidates = []
+    return RepoListing(name=repo, in_flight=bool(items), candidates=candidates, items=items,
+                       rank=best.rank if best else NEVER, waiting=best.issue if best else "")
+
+
+def turn_key(name, issue=None, no_new=False, bar=None):
+    """The suppression key of one assignment under resume bar BAR."""
+    kind = ("issue", str(issue)) if issue else ("no-new" if no_new else "plain", "")
+    return (name, *kind) if bar is None else (name, *kind, bar)
+
+
+def assignable(listing, candidate):
+    """Whether CANDIDATE may be assigned: in-flight work lets only a new P0 through (ADR 0010)."""
+    return not listing.failed and (not listing.in_flight or candidate.priority == 0)
+
+
+def resume_bar(chosen, due, listings, *, suppress=(), free=None):
+    """(priority, repository, issue) of the best new issue that gets none of the FREE slots CHOSEN
+    fills, or None. Its priority is the resume bar of this pass's children."""
+    served = {turn[0] for turn in chosen[:free]}
+    refused = {key[:3] for key in suppress}
+    waiting = [(candidate.priority, i, candidate.number, name)
+               for i, name in enumerate(due) if name not in served
+               for candidate in listings[name].candidates
+               if assignable(listings[name], candidate) and turn_key(name, candidate.number) not in refused]
+    if not waiting:
+        return None
+    priority, _, number, name = min(waiting)
+    return priority, name, str(number)
+
+
+def rank(due, listings, *, order, last_child, born, now, suppress=(), hour=HOUR, weight=None, free=None):
+    """Assignments that fill free slots: (repo, issue|None, no_new_issue). ORDER is rotation order.
+
+    WEIGHT(name) -> int (≥ 1) breaks ties among new issues of one priority; default 1. FREE is the
+    number of slots they fill (default: all), which decides the resume bar.
+    """
+    suppress, dropped = set(suppress), set()
+    while True:
+        chosen = _turns(due, listings, order=order, last_child=last_child, born=born, now=now,
+                        dropped=dropped, hour=hour, weight=weight or (lambda name: 1))
+        waiting = resume_bar(chosen, due, listings, suppress=suppress, free=free)
+        bar = waiting[0] if waiting else None
+        if bar is not None:      # yielded work gets no plain turn either
+            chosen = [turn for turn in chosen
+                      if turn[1] or turn[2] or not listings[turn[0]].in_flight or listings[turn[0]].rank <= bar]
+        # Only the exact assignment is suppressed: a plain turn is its own, and so is each bar.
+        refused = next((turn for turn in chosen
+                        if turn_key(*turn, None if listings[turn[0]].failed else bar) in suppress), None)
+        if refused is None:
+            return chosen
+        dropped.add(turn_key(*refused))
+
+
+def _turns(due, listings, *, order, last_child, born, now, dropped, hour, weight):
+    """rank() without the assignments in DROPPED."""
+    used, chosen = set(), []
+    index = {name: i for i, name in enumerate(order)}
+
+    def take(name, issue=None, no_new=False):
+        if name in used or turn_key(name, issue, no_new) in dropped:
+            return
+        chosen.append((name, str(issue) if issue else None, no_new))
+        used.add(name)
+
+    listed = [name for name in order if name in due and not listings[name].failed]
+    for name in listed:                  # work that is never preempted
+        if listings[name].in_flight and listings[name].rank == NEVER:
+            take(name, no_new=True)
+    for name in listed:                  # the hourly housekeeping turn
+        if now - last_child.get(name, born) >= hour:
+            take(name, no_new=True)
+    pool = []
+    for name in due:
+        listing = listings[name]
+        # (rank, in-flight before new, −weight of a new issue, rotation, issue number, repository)
+        if not listing.failed and listing.in_flight and listing.rank != NEVER:
+            pool.append((listing.rank, 0, 0, index.get(name, 0), 0, name, None))
+        for candidate in listing.candidates:
+            if assignable(listing, candidate):
+                pool.append((candidate.priority, 1, -weight(name), index.get(name, 0), candidate.number,
+                             name, candidate.number))
+    for *_, name, number in sorted(pool, key=lambda entry: entry[:6]):
+        take(name, issue=number, no_new=number is None)
+    for name in order:
+        if name in due:
+            take(name)
+    return chosen
+
+
+def default_gh_json(*args, limit=CALL_LIMIT, until=None, quiet=False):
+    """GitHub JSON via baton.pr.gh; None on failure. The call and its retries end by UNTIL
+    (`time.time()`)."""
+    from . import pr as pr_helpers
+    result = pr_helpers.gh(*args, limit=limit, until=until, quiet=quiet)
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout) if result.stdout is not None else None
+    except ValueError:
+        return None
+
+
+def list_due(config, names, *, gh_json=None, clock=None, stop=None, cache=None, log=None,
+             call_limit=CALL_LIMIT, budget=PASS_BUDGET):
+    """List each due repository. Stop between calls; bound each call and the pass; never write.
+    A repository not listed in time, or after a stop, comes back failed."""
+    clock = clock or time.monotonic
+    cache = {} if cache is None else cache
+    deadline = clock() + budget
+    found = {}
+    if gh_json is None:
+        def gh_json(*args):   # one call and its retries get what is left of both bounds
+            until = time.time() + min(call_limit, deadline - clock())
+            return default_gh_json(*args, limit=call_limit, until=until)
+
+    def bounded(*args):
+        if clock() >= deadline or stop and stop():
+            return None
+        return gh_json(*args)
+
+    cap = int(config.scheduling.max_pending_prs or 1)
+    for name in names:
+        if stop and stop():
+            break
+        if clock() >= deadline:
+            found[name] = RepoListing(name=name, failed=True)
+            continue
+        from .config import repo_dirs
+        repo = config.repo(name)
+        state = repo_dirs(config.paths, repo).state
+        listing = list_repository(bounded, name, state, owner=repo.owner, cap=cap, cache=cache, log=log,
+                                  verify_limit=repo.needs_verify_limit)
+        found[name] = listing
+        if listing.failed and log:
+            log(f'{name}: listing failed')
+    for name in names:
+        found.setdefault(name, RepoListing(name=name, failed=True))
+    return found

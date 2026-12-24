@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-health"
+name = "计算机健康"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "系统指标、持续异常检测与按需解释"
+resource_types = ["computer"]
+permissions = ["ai"]
+dependencies = []
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

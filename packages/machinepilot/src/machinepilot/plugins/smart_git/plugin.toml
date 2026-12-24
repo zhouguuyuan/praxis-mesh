@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-git"
+name = "代码与仓库"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "隔离审查、修复、严格合并和独立部署授权"
+resource_types = ["git_repository"]
+permissions = ["ai", "git_commit", "git_merge", "git_push", "deploy", "network"]
+dependencies = ["git"]
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

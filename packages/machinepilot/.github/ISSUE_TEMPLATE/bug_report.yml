@@ -1,0 +1,38 @@
+name: 问题反馈
+description: 提交可复现、已脱敏的问题
+body:
+  - type: markdown
+    attributes:
+      value: "安全漏洞请使用私密报告，不要在此贴 token、密钥、私人路径或原始业务日志。"
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      placeholder: "例如 0.3.0；附 mach --version 输出"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: Linux 发行版、Python 版本、相关命令依赖；无需提供用户名或机器标识。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 最小复现步骤
+      description: 使用临时资源和隔离 --home，说明执行了什么。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 已脱敏的错误或截图
+      description: 删除凭据、私有仓库名和私人路径；失败和未知状态不要改写为成功。

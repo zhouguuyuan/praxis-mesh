@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-openai-json-runtime"
+name = "OpenAI-compatible JSON Runtime 示例"
+version = "1.0.0"
+api_version = 1
+type = "runtime-provider"
+entrypoint = "plugin.py"
+description = "独立 Runtime-provider 协议示例：单轮 JSON，不提供工具或 Shell。"
+permissions = ["network"]
+dependencies = []
+license = "MIT"

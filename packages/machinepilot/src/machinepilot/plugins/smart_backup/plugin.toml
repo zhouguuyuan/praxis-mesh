@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-backup"
+name = "版本化备份"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "restic 快照、完整性检查、保留策略与独立恢复"
+resource_types = ["directory"]
+permissions = ["backup", "restore", "permanent_delete", "network"]
+dependencies = ["restic"]
+triggers = ["manual", "interval", "cron", "file", "anomaly"]

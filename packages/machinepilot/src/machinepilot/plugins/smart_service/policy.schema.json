@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "长期服务",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "backend": {
+      "enum": [
+        "systemd-user",
+        "compose"
+      ],
+      "default": "systemd-user"
+    },
+    "unit": {
+      "type": "string"
+    },
+    "compose_file": {
+      "type": "string"
+    },
+    "compose_project": {
+      "type": "string",
+      "description": "现有容器的 com.docker.compose.project 标签"
+    },
+    "docker_host": {
+      "type": "string",
+      "description": "显式 rootless Unix socket，仅接受当前用户 /run/user/UID 内路径"
+    },
+    "service": {
+      "type": "string"
+    },
+    "desired_state": {
+      "enum": [
+        "active",
+        "stopped"
+      ],
+      "default": "active"
+    },
+    "health_url": {
+      "type": "string"
+    },
+    "tcp_host": {
+      "type": "string",
+      "default": "127.0.0.1"
+    },
+    "tcp_port": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+    },
+    "cooldown_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 300
+    },
+    "max_recoveries_per_hour": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 2
+    },
+    "log_lines": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 50
+    }
+  },
+  "required": []
+}

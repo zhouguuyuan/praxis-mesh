@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全漏洞
+    url: https://github.com/zhouguuyuan/MachinePilot/security/advisories/new
+    about: 权限绕过、路径逃逸、凭据泄漏等问题不要公开提交。

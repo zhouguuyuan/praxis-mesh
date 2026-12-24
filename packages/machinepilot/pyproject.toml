@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "machinepilot"
+version = "0.3.0"
+description = "本地优先、插件化的 AI-native 电脑维护平台"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+license = "MIT AND Apache-2.0 AND ISC AND 0BSD"
+license-files = ["LICENSE", "THIRD_PARTY.md", "licenses/*.txt", "src/machinepilot/plugins/smart_git/vendor/baton/LICENSE", "src/machinepilot/plugins/smart_git/vendor/baton/NOTICE"]
+keywords = ["local-first", "automation", "maintenance", "plugins"]
+classifiers = ["Development Status :: 3 - Alpha", "Operating System :: POSIX :: Linux", "Programming Language :: Python :: 3"]
+
+[project.urls]
+Homepage = "https://github.com/zhouguuyuan/MachinePilot"
+Documentation = "https://github.com/zhouguuyuan/MachinePilot/blob/main/docs/platform.md"
+Issues = "https://github.com/zhouguuyuan/MachinePilot/issues"
+Source = "https://github.com/zhouguuyuan/MachinePilot"
+
+[project.optional-dependencies]
+platform = [
+  "fastapi==0.165.2", "uvicorn==0.55.0", "pydantic==2.14.4",
+  "APScheduler==3.11.3", "psutil==7.2.2", "watchdog==6.0.0",
+  "PyYAML==6.0.4", "jsonschema==4.26.0", "httpx==0.29.0",
+]
+models = ["anthropic==2.17.0", "openai==3.65.0"]
+dev = ["pytest==9.2.0", "build>=1.2,<2"]
+
+[project.scripts]
+mach = "machinepilot.cli:main"
+machinepilot = "machinepilot.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+exclude = ["*.__pycache__", "*.tests", "*.tests.*"]
+
+[tool.setuptools.data-files]
+"share/machinepilot/examples" = ["examples/resources/host-health.yaml"]
+
+[tool.setuptools.package-data]
+"machinepilot" = ["static/index.html", "static/assets/*", "marketplace/index.json", "marketplace/examples/**/*"]
+"*" = ["*.html", "*.md", "*.json", "*.toml", "*.sh", "*.patch", "LICENSE", "NOTICE", "*.txt", "baton"]
+
+[tool.pyright]
+# 只索引源码，不重复分析 build/lib、临时工作树和前端依赖。
+include = ["src", "tests", "examples", "frontend/*.py", "*.py"]
+# 与 pytest 的 src 布局一致，避免根目录启动器 machinepilot.py 遮蔽包。
+executionEnvironments = [
+  { root = "src" },
+  { root = "tests", extraPaths = ["src"] },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"

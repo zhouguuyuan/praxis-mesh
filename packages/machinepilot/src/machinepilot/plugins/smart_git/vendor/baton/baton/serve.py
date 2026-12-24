@@ -1,0 +1,325 @@
+"""`python -m baton serve`: the resident supervisor that runs one tick child per repository
+(ADR 0011, ADR 0012, #271, #291).
+
+It schedules and, under contention, lists GitHub read-only to order work by priority across
+repositories. It never writes to GitHub or a repository's state and never calls an agent CLI. A
+child is `python -m baton --repo OWNER/NAME --serve-child` with optional `--issue N` or
+`--no-new-issue`, and `--resume-rank R` while a higher-priority new issue waits. The rotation and every timer are in memory; after a restart the locks and GitHub
+say what there is to do. <state>/serve.json is for telemetry, never read back. SIGTERM drains:
+nothing new starts, no child is signalled, and it exits after them.
+"""
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+from . import eligibility, maintenance, notify, statefile
+from .config import load as load_config
+from .tick import rotation
+
+POLL = 0.5   # how often a wait looks for an exited child or a stop
+MAX_BACKOFF = 900   # ADR 0034
+ALERT_AFTER = 3   # consecutive failures that send one alert per streak
+NOTIFY_DRAIN = 60   # seconds a shutdown waits for queued notifications
+CHAIN = 80   # a child's exit code after a partial slice merged: start it again at once
+IDLE = 81    # an assigned child that ran no item: due at once, that assignment suppressed
+STATUS = 'serve.json'
+
+
+def command(config_path, name, *, issue=None, no_new_issue=False, resume_rank=None):
+    argv = [sys.executable, '-m', 'baton', '--config', str(config_path), '--repo', name, '--serve-child']
+    if issue:
+        argv.extend(['--issue', str(issue)])
+    elif no_new_issue:
+        argv.append('--no-new-issue')
+    if resume_rank is not None:
+        argv.extend(['--resume-rank', str(resume_rank)])
+    return argv
+
+
+def spawn_child(config_path, name, *, issue=None, no_new_issue=False, resume_rank=None):
+    return subprocess.Popen(command(config_path, name, issue=issue, no_new_issue=no_new_issue,
+                                    resume_rank=resume_rank), stdin=subprocess.DEVNULL)
+
+
+def priority_label(rank):
+    return f'P{rank}' if rank < 4 else 'no priority'
+
+
+class Supervisor:
+    """SPAWN(config path, repository, issue=/no_new_issue=/resume_rank=) starts a child with a
+    Popen's poll(); CLOCK and SLEEP time the waits; LOAD reads the config, again on every loop; LIST
+    lists due repositories under contention (injected in tests)."""
+    def __init__(self, config_path, *, spawn=spawn_child, load=load_config, clock=time.monotonic,
+                 sleep=time.sleep, list_repos=None, notifier=None):
+        self.config_path, self.spawn, self.load = config_path, spawn, load
+        self.clock, self.sleep = clock, sleep
+        self.list_repos = list_repos or eligibility.list_due
+        self.notifier = notifier or self.send   # (repository, title, text); runs on the worker thread
+        self.outbox = queue.Queue()   # FIFO: a repository's alert goes before its notice
+        self.worker = None
+        self.alerted = set()   # repositories whose current failure streak got its alert
+        self.config = None   # the last valid one
+        self.children = {}   # repository -> its running child
+        self.eligible = {}   # repository -> the clock time it may start again
+        self.chains, self.failures = {}, {}   # consecutive exits 80 and failures
+        self.last = ''       # the last repository started: the rotation goes on after it
+        self.born = None     # clock at first schedule: hour-idle is counted from here
+        self.last_child = {}  # repository -> clock when a child last started
+        self.assignment = {}  # repository -> the running child's eligibility.turn_key() after its name
+        self.suppress = {}    # turn_key() -> clock until which it is left out of ranking
+        self.yields = {}      # repository -> (waiting issue, repository ahead, issue ahead), as logged
+        self.owner_cache = {}   # (repo, issue, updatedAt) -> the owner check, across listing passes
+        self.stopping = self.drain_logged = False
+        self.problem = ''
+
+    def stop(self):
+        """Drain. Only sets a flag: it runs in a signal handler."""
+        self.stopping = True
+
+    def run(self):
+        while True:
+            stopping = self.stopping
+            delay = self.step()
+            if self.stopping and not self.children:
+                self.drain_outbox()
+                return 0
+            self.wait(delay, stopping)
+
+    def send(self, name, title, text):
+        notify.send(self.config, name, title, text)
+
+    def notify(self, name, title, text):
+        """Queue a message; the worker thread sends it, so a slow Telegram never delays scheduling."""
+        if self.worker is None:
+            self.worker = threading.Thread(target=self.work, daemon=True)
+            self.worker.start()
+        self.outbox.put((name, title, text))
+
+    def work(self):
+        while True:
+            message = self.outbox.get()
+            try:
+                self.notifier(*message)
+            except Exception as error:   # a full disk or Telegram must not end the worker
+                print(f'serve: notify failed: {type(error).__name__}', flush=True)
+            finally:
+                self.outbox.task_done()
+
+    def drain_outbox(self):
+        """Wait at most NOTIFY_DRAIN seconds until nothing is queued or in flight."""
+        deadline = self.clock() + NOTIFY_DRAIN
+        while self.outbox.unfinished_tasks:
+            remaining = deadline - self.clock()
+            if remaining <= 0:
+                return
+            self.sleep(min(POLL, remaining))
+
+    def wait(self, seconds, stopping):
+        """Up to SECONDS; less when a child exits or a stop arrives (STOPPING: as it was before)."""
+        deadline = self.clock() + seconds
+        while self.stopping == stopping and all(child.poll() is None for child in self.children.values()):
+            remaining = deadline - self.clock()
+            if remaining <= 0:
+                return
+            self.sleep(min(POLL, remaining))
+
+    def step(self):
+        """One loop: reap, read the config, start what is due. Returns how long to wait."""
+        self.reap()
+        valid = self.read_config()
+        if self.stopping and not self.drain_logged:
+            self.drain_logged = True
+            self.log(f'draining, {len(self.children)} running')
+        if valid and not self.stopping:
+            self.schedule()
+        self.write_status()
+        delay = self.config.serve.poll_seconds if self.config else 60
+        now = self.clock()
+        return min([delay, *(at - now for name, at in self.eligible.items()
+                             if at > now and name not in self.children)])
+
+    def reap(self):
+        for name, child in list(self.children.items()):
+            code = child.poll()
+            if code is None:
+                continue
+            del self.children[name]
+            self.log(f'{name} exited {code}')
+            self.settle(name, code)
+
+    def settle(self, name, code):
+        """When NAME is eligible again after a child exited CODE (None: it could not be started)."""
+        poll = self.config.serve.poll_seconds
+        wait = poll
+        assigned = self.assignment.pop(name, None)
+        messages = []
+        if code is not None and code in (0, CHAIN, IDLE) and name in self.alerted:
+            self.alerted.discard(name)
+            messages.append((name, 'no longer failing',
+                             f'its tick exited {code} after {self.failures.get(name, 0)} consecutive failures; '
+                             'that is the end of the failures, not proof that it did work'))
+        if code == CHAIN:
+            self.failures.pop(name, None)
+            self.chains[name] = self.chains.get(name, 0) + 1
+            if self.chains[name] <= self.config.scheduling.chain_max:
+                wait = 0
+            else:
+                del self.chains[name]
+        elif code == IDLE:
+            self.failures.pop(name, None)
+            self.chains.pop(name, None)
+            wait = 0
+            if assigned:
+                self.suppress[(name,) + assigned] = self.clock() + poll
+        elif code == 0:
+            self.failures.pop(name, None)
+            self.chains.pop(name, None)
+        else:
+            self.chains.pop(name, None)
+            self.failures[name] = self.failures.get(name, 0) + 1
+            wait = min(poll * 2 ** (self.failures[name] - 1), MAX_BACKOFF)
+            if self.failures[name] == ALERT_AFTER:
+                self.alerted.add(name)
+                cause = 'its tick could not start' if code is None else f'its tick exited {code}'
+                messages.append((name, 'failing', f'{cause}; {ALERT_AFTER} failures in a row, retrying in '
+                                 f'{wait:g}s; see {self.config.paths.logs}/runner-YYYY-MM-DD.log'))
+        self.eligible[name] = self.clock() + wait
+        for message in messages:   # after the state is committed; never sends here
+            self.notify(*message)
+
+    def read_config(self):
+        """Whether the config on disk is valid; self.config keeps the last one that was."""
+        try:
+            self.config = self.load(self.config_path)
+        except Exception as error:   # whatever a half-written file raises, the supervisor stays up
+            # ConfigError messages name fields, never values.
+            problem = str(error) if isinstance(error, ValueError) else type(error).__name__
+            if problem != self.problem:
+                self.problem = problem
+                self.log(f'invalid configuration, starting nothing: {problem}')
+            return False
+        self.problem = ''
+        return True
+
+    def weight(self, name):
+        """Per-repository scheduling weight from the current config (#300). One accessor so a
+        runtime override (#293) can land here without touching ranking."""
+        return self.config.repo(name).weight
+
+    def schedule(self):
+        config = self.config
+        if config.scheduling.paused:
+            return
+        # An expired flag is left for a tick to remove and log.
+        if maintenance.admit(config.paths.state, None, acquire=False).reason is not None:
+            return
+        if self.born is None:
+            self.born = self.clock()
+        now = self.clock()
+        self.suppress = {key: until for key, until in self.suppress.items() if until > now}
+        names = [repo.gh_repo for repo in config.repos]
+        order = rotation(names, self.last)
+        due = [name for name in order
+               if name not in self.children and self.eligible.get(name, now) <= now]
+        free = config.scheduling.max_parallel - len(self.children)
+        if free <= 0 or not due or self.stopping:
+            return
+        listings, bar = {}, None
+        if len(due) <= free:
+            starts = [(name, None, False) for name in due]
+        else:
+            listings = self.list_repos(config, due, clock=self.clock, stop=lambda: self.stopping,
+                                       cache=self.owner_cache, log=self.log)
+            # Children that finished while we listed are reaped so slots stay accurate.
+            self.reap()
+            free = config.scheduling.max_parallel - len(self.children)
+            due = [name for name in due if name not in self.children]
+            if free <= 0 or not due:
+                return
+            starts = eligibility.rank(
+                due, listings, order=order, last_child=self.last_child, born=self.born, now=now,
+                suppress=self.suppress, weight=self.weight, free=free)
+            waiting = eligibility.resume_bar(starts, due, listings, suppress=self.suppress, free=free)
+            bar = waiting[0] if waiting else None
+            self.log_yields(due, listings, starts[:free], waiting)
+        for name, issue, no_new in starts:
+            if self.stopping or len(self.children) >= config.scheduling.max_parallel:
+                return
+            if name in self.children or self.eligible.get(name, self.clock()) > self.clock():
+                continue
+            resume = bar if name in listings and not listings[name].failed else None
+            try:
+                self.children[name] = self.spawn(self.config_path, name, issue=issue,
+                                                 no_new_issue=no_new, resume_rank=resume)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                self.log(f'{name} could not start: {type(error).__name__}')
+                self.settle(name, None)
+                continue
+            self.last = name
+            self.last_child[name] = self.clock()
+            if name not in listings:
+                self.yields.pop(name, None)
+            if issue or no_new or resume is not None:
+                self.assignment[name] = eligibility.turn_key(name, issue, no_new, resume)[1:]
+            else:
+                self.assignment.pop(name, None)
+
+    def log_yields(self, due, listings, served, waiting):
+        """Log in-flight work that waits for higher-priority work: when it starts to, or when the
+        waiting item or the item ahead changes. SERVED fill the free slots; WAITING is resume_bar()."""
+        turns = {turn[0]: turn for turn in served}
+        ahead = [waiting] if waiting else []
+        for name, issue, _ in served:
+            listing = listings[name]
+            if issue:
+                ahead += [(c.priority, name, issue) for c in listing.candidates if str(c.number) == issue]
+            elif listing.in_flight and listing.rank > eligibility.NEVER:
+                ahead.append((listing.rank, name, listing.waiting))
+        for name in due:
+            listing = listings[name]
+            if listing.failed:
+                continue
+            better = [item for item in ahead if item[1] != name and item[0] < listing.rank]
+            turn = turns.get(name)
+            resumes = turn and (turn[1] or not waiting or listing.rank <= waiting[0])
+            if not listing.in_flight or listing.rank == eligibility.NEVER or resumes or not better:
+                self.yields.pop(name, None)
+                continue
+            rank, other, number = min(better, key=lambda item: item[0])
+            state = (listing.waiting, other, number)
+            if self.yields.get(name) != state:
+                self.yields[name] = state
+                self.log(f'{name} #{listing.waiting} waits for {other} #{number}, '
+                         f'{priority_label(listing.rank)} behind {priority_label(rank)}')
+
+    def write_status(self):
+        if self.config is None:
+            return
+        status = {'pid': os.getpid(), 'heartbeat': time.time(), 'running': sorted(self.children)}
+        try:
+            statefile.replace(self.config.paths.state / STATUS, json.dumps(status) + '\n')
+        except OSError as error:
+            self.log(f'{STATUS} not written: {type(error).__name__}')
+
+    def log(self, message):
+        """To the journal and, once a config was read, runner.log."""
+        line = f'serve: {message}'
+        print(line, flush=True)
+        if self.config is None:
+            return
+        try:
+            self.config.paths.logs.mkdir(parents=True, exist_ok=True)
+            notify.append(self.config.paths.logs, line)
+        except OSError:
+            pass
+
+
+def main(config):
+    supervisor = Supervisor(config.source)
+    signal.signal(signal.SIGTERM, lambda *_: supervisor.stop())
+    return supervisor.run()

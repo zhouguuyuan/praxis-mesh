@@ -1,0 +1,11 @@
+[plugin]
+id = "smart-clean"
+name = "文件生命周期"
+version = "0.3.0"
+api_version = 1
+entrypoint = "plugin.py"
+description = "预览、活动保护、可恢复隔离、归档与恢复"
+resource_types = ["directory"]
+permissions = ["trash", "archive", "permanent_delete"]
+dependencies = []
+triggers = ["manual", "interval", "cron", "file", "anomaly"]
