@@ -82,11 +82,11 @@ python3 scripts/bootstrap.py --client claude-code --client-home "$HOME"
 
 配置保护、幂等升级、冲突与卸载统一见 [客户端接入](CLIENT_INTEGRATION.md)。已有无关 hooks、权限、模型和环境配置会保留；同名资源漂移或绑定其他实例时明确拒绝，不自动抹掉旧接入。
 
-## Orchestra：独立项目与市场可选集成
+## 同仓组件：按需安装
 
-平台不包含 Orchestra 源码、依赖或内置 Runtime；bootstrap 不再接受 `--with-gateway`。从工作台“扩展”的市场中选择 Orchestra，检查权限后“部署并启用”，可完成隔离安装、常驻服务与 Runtime 接线。CLI 入口与边界见[插件说明](PLUGINS.md#orchestra-可选插件)，固定来源见[市场索引](../praxismesh/plugins/index.json)。
+平台 wheel 不包含 Orchestra 依赖或内置 Runtime；bootstrap 不再接受 `--with-gateway`。从工作台“扩展”的市场中选择 Orchestra，检查权限后“部署并启用”，可完成隔离安装、常驻服务与 Runtime 接线。CLI 入口与边界见[插件说明](PLUGINS.md#orchestra-可选插件)，固定来源见[市场索引](../praxismesh/plugins/index.json)。
 
-独立源码与 MIT 许可位于 [Orchestra](https://github.com/zhouguuyuan/orchestra)。常用服务命令为 `praxismesh orchestra on / off / status`；Provider 认证和模型任务验收仍单独处理，不自动接管生产配置或既有服务。
+源码与许可位于 [orchestra](../packages/orchestra/)；[machinepilot](../packages/machinepilot/) 从自己的子目录安装，不自动开启主机维护。常用服务命令为 `praxismesh orchestra on / off / status`；Provider 认证和模型任务验收仍单独处理，不自动接管生产配置或既有服务。
 
 ## Agent 如何判定成功
 
