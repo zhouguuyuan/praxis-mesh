@@ -10,7 +10,7 @@ from praxismesh.server import create_app
 
 @pytest.mark.parametrize('legacy_super', [False, True])
 def test_platform_pool_edit_persists_only_real_gateway_candidate(tmp_path, monkeypatch, legacy_super):
-    # Orchestra 的跨仓测试显式安装平台；不从用户运行根导入配置。
+    # 跨包测试显式安装平台；不从用户运行根导入配置。
     yaml = pytest.importorskip('yaml')
     import uvicorn
     from orchestra.app import create_app as gateway_app
