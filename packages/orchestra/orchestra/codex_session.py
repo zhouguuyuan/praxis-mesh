@@ -1,0 +1,77 @@
+"""Codex 原生连接绑定；不读取认证文件，不修改权限、规则或共享配置。"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+@dataclass(frozen=True)
+class CodexSession:
+    channel: str
+    cwd: str
+    model: str | None
+    executable: str
+    environment: dict[str, str] = field(repr=False)
+    overrides: tuple[str, ...] = ()
+    target_id: str | None = None
+
+    def command(self, *arguments: str) -> list[str]:
+        options = [part for value in self.overrides for part in ("-c", value)]
+        return [self.executable, *options, *arguments]
+
+
+def gateway_provider(url):
+    """临时会话和持久接入共用同一个无凭据的 Responses 定义。"""
+    return {"name": "Orchestra", "base_url": url.rstrip("/") + "/v1", "wire_api": "responses",
+            "requires_openai_auth": False, "supports_websockets": False}
+
+
+def prepare_codex_session(channel: str, cwd: str, model: str | None = None,
+                          gateway_url: str | None = None) -> CodexSession:
+    if channel != "codex-gateway":
+        from .native_plugin import module
+
+        return module("codex_session").prepare_codex_session(channel, cwd, model)
+    workspace = Path(cwd).expanduser().resolve()
+    if not workspace.is_dir():
+        raise ValueError("--cwd 必须是存在的项目目录")
+    executable = shutil.which("codex")
+    if executable is None:
+        raise ValueError("未找到官方 Codex CLI；请先安装并确保 codex 在 PATH 中")
+    if model is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}", model):
+        raise ValueError("Codex 模型须为安全标识，不接受空白或命令参数")
+    environment = dict(os.environ)
+    overrides = ()
+    if channel == "codex-gateway":
+        from .service import gateway_url as resolve_gateway_url
+
+        gateway_url = resolve_gateway_url(gateway_url)
+        parsed = urlsplit(gateway_url)
+        if (parsed.scheme not in {"http", "https"}
+                or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or parsed.path not in {"", "/"}):
+            raise ValueError("Codex 网关地址须为无凭据、无路径的本机 HTTP(S) 地址")
+        # 整张子表替换，避免继承同名 provider 的认证头；不加载或转发原生 token。
+        provider = "{" + ",".join(f"{key}={json.dumps(value)}" for key, value in gateway_provider(gateway_url).items()) + "}"
+        overrides = ('model_provider="orchestra"', "model_providers.orchestra=" + provider)
+        for key in ("NO_PROXY", "no_proxy"):
+            environment[key] = ",".join(dict.fromkeys(
+                ["127.0.0.1", "localhost", "::1"]
+                + [value.strip() for value in environment.get(key, "").split(",") if value.strip()]
+            ))
+        model = model or "agentos-superior"
+    return CodexSession(channel, str(workspace), model, executable, environment, overrides)
+
+
+def codex_arguments(session: CodexSession, *, login: bool = False, print_mode: bool = False,
+                    prompt: str | None = None, resume: str | None = None) -> list[str]:
+    from .native_plugin import module
+
+    return module("codex_session").codex_arguments(session, login=login, print_mode=print_mode,
+                                                  prompt=prompt, resume=resume)
