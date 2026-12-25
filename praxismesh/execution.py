@@ -126,9 +126,6 @@ class ExecutionCoordinator:
 
 
     def run(self, task_id, runtime, *, idempotency_key=None, **options):
-        task = self.platform.tasks.get(task_id)
-        if task.owner_role_id is not None and runtime == 'orchestra' and options.get('execution_id') is None:
-            raise PermissionError('角色任务的 Orchestra 运行必须由已认领的 Super Execution 启动')
         fields = {"model", "timeout", "session_id", "access", "terminal", "execution_id",
                   "owner_protection", "execution_mode", "channel", "include_retrieval", "resume_from_run_id",
                   "subtask", "subtask_key", "subtask_prompt", "sub_only"}
@@ -314,6 +311,9 @@ class ExecutionCoordinator:
                 raise ValueError("原生任务超时须为 1–3600 秒；请明确选择较短超时，不自动截断配置")
         if runtime is None:
             raise ValueError("请显式选择 Runtime，或在用户/项目 config.toml 中配置 runtime")
+        if (task.owner_role_id is not None and execution_id is None and runtime == 'orchestra'
+                and not subtask and execution_mode != 'native'):
+            raise PermissionError('Orchestra 角色任务不能整任务自动任职运行；请由 Super 认领后用 dispatch_sub 派发叶子')
         resume_from_attempt_id = self._resume_source(task.id, runtime, session_id, resume_from_attempt_id,
                                                      resume_from_run_id)
         if on_started is not None and not callable(on_started):
