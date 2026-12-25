@@ -62,6 +62,10 @@ class OrganizationLifecycle:
             human_task_id = text(human_task_id, "human_task_id")
         if human_role_id is not None:
             human_role_id = text(human_role_id, "human_role_id")
+        if runtime == 'orchestra':
+            from .plugin_targets import validate_orchestra_super
+            from .plugins import PluginManager
+            validate_orchestra_super(PluginManager(self.platform.store.home), model)
         workspace = self.platform.workspaces.attach(cwd)
         organization = self._organization_for(workspace, org_id)
         # 选择候选前先按实际租约清理过期任职，使过期 running 任务可被新启动接管。

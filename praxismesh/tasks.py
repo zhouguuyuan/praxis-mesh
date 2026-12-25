@@ -103,9 +103,9 @@ class TaskManager:
         return [self.get_run(row[0]) for row in self.store.connection.execute("SELECT id FROM runs WHERE task_id=? ORDER BY created_at,id", (task_id,))]
 
     def create_run(self, task_id: str, runtime: str, *, resume: bool = False, touch_workspace: bool = True,
-                   execution_id=None, token=None) -> Run:
-        if type(touch_workspace) is not bool:
-            raise ValueError("touch_workspace 必须是明确 bool，仅表示本次操作是否属于项目使用")
+                   execution_id=None, token=None, subtask: bool = False) -> Run:
+        if type(touch_workspace) is not bool or type(subtask) is not bool:
+            raise ValueError("touch_workspace/subtask 必须是明确 bool")
         runtime, now = text(runtime, "runtime"), time.time()
         run_id = new_id("run")
         with self.store.atomic() as db:
@@ -115,8 +115,10 @@ class TaskManager:
                 if execution_id is None:
                     raise PermissionError("角色任务必须通过有效 Execution 执行，不能绕过任职")
                 execution = OrganizationService(self.store)._execution(execution_id, token)
-                if execution.task_id != task_id or execution.run_id is not None:
+                if execution.task_id != task_id or (execution.run_id is not None and not subtask):
                     raise PermissionError("Execution 不属于此任务或已绑定 Runtime")
+                if subtask and execution.run_id is not None:
+                    raise PermissionError("父 Execution 已绑定顶层 Runtime，不能再挂接子 Run")
             if task.status in {"succeeded", "done"} or (task.status in TERMINAL_TASK and not resume):
                 raise ValueError("任务已终结；失败或取消只能显式恢复，已验收成功须创建新任务")
             if db.execute("SELECT 1 FROM runs WHERE task_id=? AND status IN ('pending','running')", (task_id,)).fetchone():
@@ -125,7 +127,7 @@ class TaskManager:
             if unmet:
                 raise ValueError("显式任务依赖尚未交付：" + ", ".join(row[0] for row in unmet))
             db.execute("INSERT INTO runs(id,task_id,runtime,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)", (run_id, task_id, runtime, now, now))
-            if task.owner_role_id is not None:
+            if task.owner_role_id is not None and not subtask:
                 db.execute("UPDATE executions SET run_id=?,cleanup='active',updated_at=? WHERE id=?", (run_id, now, execution_id))
             db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=?", (now, task_id))
             if touch_workspace:

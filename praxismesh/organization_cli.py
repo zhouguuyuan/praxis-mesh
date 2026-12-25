@@ -152,6 +152,22 @@ def configure(commands):
     execution_list = execution.add_parser("list")
     execution_list.add_argument("--task-id")
     execution_list.add_argument("--agent-id")
+    dispatch_sub = execution.add_parser("dispatch", help="显式派发一个叶子 Sub；必须明确 --execute")
+    _execution(dispatch_sub)
+    dispatch_sub.add_argument("--key", required=True, help="稳定的叶子 key；失败重试不得改名")
+    dispatch_sub.add_argument("--goal", required=True)
+    dispatch_sub.add_argument("--accept", action="append", required=True, help="可重复的明确验收条件")
+    dispatch_sub.add_argument("--context", default="")
+    dispatch_sub.add_argument("--constraint", action="append", default=[])
+    dispatch_sub.add_argument("--sub", help="目标 Sub；省略时使用 canonical 目标")
+    dispatch_sub.add_argument("--replaces", help="被替代的失败叶子 key")
+    dispatch_sub.add_argument("--execute", action="store_true", help="明确允许本次 Sub 执行")
+    subtasks = execution.add_parser("subtasks", help="列出父 Execution 的叶子 Sub")
+    _execution(subtasks)
+    accept_sub = execution.add_parser("accept-sub", help="提交单个叶子 Sub 的实际验收证据")
+    _execution(accept_sub)
+    accept_sub.add_argument("--key", required=True)
+    accept_sub.add_argument("--evidence", type=Path, required=True, help="验收条件到实际证据的 JSON 对象")
     cleanup = execution.add_parser("confirm-cleanup", help="宿主核实原执行者已停止后提交证据，不以旧 PID 猜测")
     cleanup.add_argument("execution_id")
     cleanup.add_argument("--owner-stopped", action="store_true", required=True)
@@ -485,6 +501,18 @@ def dispatch(args, platform):
                                        priority=args.priority, human=args.human, dependencies=args.dependency)
         return service.claim(args.appointment_id, args.token, task_id=args.task_id)
     if action == "execution":
+        if operation == "dispatch":
+            if not args.execute:
+                raise PermissionError("execution dispatch 需要明确 --execute")
+            return platform.dispatch_sub(
+                args.execution_id, args.token, key=args.key, goal=args.goal,
+                acceptance=args.accept, context=args.context, constraints=args.constraint,
+                sub=args.sub, replaces=args.replaces,
+            )
+        if operation == "subtasks":
+            return platform.subtasks(args.execution_id, args.token)
+        if operation == "accept-sub":
+            return platform.accept_sub(args.execution_id, args.token, args.key, _object(args.evidence))
         if operation in {"request", "request-result"}:
             from .organization_collaboration import OrganizationCollaboration
             collaboration = OrganizationCollaboration(service)

@@ -126,8 +126,12 @@ class ExecutionCoordinator:
 
 
     def run(self, task_id, runtime, *, idempotency_key=None, **options):
+        task = self.platform.tasks.get(task_id)
+        if task.owner_role_id is not None and runtime == 'orchestra' and options.get('execution_id') is None:
+            raise PermissionError('角色任务的 Orchestra 运行必须由已认领的 Super Execution 启动')
         fields = {"model", "timeout", "session_id", "access", "terminal", "execution_id",
-                  "owner_protection", "execution_mode", "channel", "include_retrieval", "resume_from_run_id"}
+                  "owner_protection", "execution_mode", "channel", "include_retrieval", "resume_from_run_id",
+                  "subtask", "subtask_key", "subtask_prompt", "sub_only"}
         if 'resume_from_attempt_id' in options:
             raise ValueError('显式 Attempt 恢复须使用 resume_attempt 和新的 ExecutionGrant')
         if idempotency_key is not None and (options.keys() - fields - {"token", "on_started"}
@@ -250,10 +254,17 @@ class ExecutionCoordinator:
             access: Literal["read-only", "read-write"] = "read-write", terminal=False, on_started=None,
             execution_id=None, token=None,
             owner_protection=False, execution_mode=None, channel=None, include_retrieval=True,
-            process_budget=None, **runtime_options):
-        """显式执行一次；include_retrieval 仅控制补充地图和记忆，不改变任务约束或组织指令。"""
-        if type(include_retrieval) is not bool:
-            raise ValueError('include_retrieval 须为布尔值')
+            process_budget=None, subtask=False, subtask_key=None, subtask_prompt=None, sub_only=False,
+            **runtime_options):
+        """显式执行一次；子 Run 复用父 Execution 的任职和 Runtime 生命周期，不覆盖父收据。"""
+        if type(include_retrieval) is not bool or type(subtask) is not bool or type(sub_only) is not bool:
+            raise ValueError('include_retrieval/subtask/sub_only 须为布尔值')
+        if subtask and (not isinstance(subtask_key, str) or not subtask_key.strip()
+                        or not isinstance(subtask_prompt, str) or not subtask_prompt.strip()
+                        or execution_id is None or token is None or runtime != 'orchestra' or sub_only is not True):
+            raise PermissionError('叶子执行必须绑定 Orchestra 父 Execution、明确 key/prompt 并启用 sub_only')
+        if not subtask and (subtask_key is not None or subtask_prompt is not None or sub_only):
+            raise ValueError('子执行参数只能用于 dispatch_sub')
         from .sdk import _ACTIVE, _ACTIVE_LOCK, _runtime_cleanup_confirmed
         from .runtime import RuntimeRequest, runtime_for
         from .runtime.receipts import classify_receipt
@@ -272,9 +283,15 @@ class ExecutionCoordinator:
                 token = int(grant.fencing_token)
             except ValueError as exc:
                 raise PermissionError("组织授权的 fencing token 无效") from exc
+        if not subtask and execution_id is not None:
+            bound = self.platform.organization.get_agent(
+                self.platform.organization.get_execution(execution_id).agent_id
+            )
+            if bound.runtime == 'orchestra':
+                raise PermissionError('Orchestra 父 Execution 禁止整任务运行；请改用 dispatch_sub')
         if execution_id is not None:
             runtime, default_model = self.platform.organization.runtime_binding(execution_id, token, task_id, runtime)
-            if model is None:
+            if model is None and not subtask:
                 model = default_model
         elif token is not None:
             raise ValueError("没有 execution_id 时不能提供 fencing token")
@@ -283,6 +300,13 @@ class ExecutionCoordinator:
         settings = resolve(self.store.home, workspace.root, runtime=runtime, model=model, timeout=timeout,
                            available_runtimes=self.platform._runtime_registry.names() if self.platform._runtime_registry is not None else None)
         runtime, model, timeout = settings["runtime"], settings["model"], settings["timeout"]
+        if subtask:
+            # 子目标不继承项目 config 或父 Super 的模型；显式 sub 才有目标 ID。
+            model = requested_model
+            runtime_options['sub_only'] = True
+            if self.platform._runtime_factory is not None:
+                # 可信测试/宿主 factory 可观察本次选择；部署插件仍从 RuntimeRequest 取 model。
+                runtime_options['model'] = model
         if execution_mode == "native":
             # 原生模型名不继承托管目标 ID；仅本次显式模型可以覆盖原生默认。
             model = requested_model
@@ -334,7 +358,7 @@ class ExecutionCoordinator:
                     adapter.close()
                 except Exception as close_error:
                     exc.add_note(f"Runtime 关闭失败：{close_error}")
-            if execution_id is not None:
+            if execution_id is not None and not subtask:
                 try:
                     current = self.platform.organization.get_execution(execution_id)
                     if current.status == 'running' and current.run_id is None:
@@ -356,7 +380,9 @@ class ExecutionCoordinator:
                 if db.execute("SELECT 1 FROM run_attempts WHERE grant_id=?", (grant.grant_id,)).fetchone():
                     raise CommandConflict("授权已消费")
                 run = self.platform.tasks.create_run(task_id, runtime, resume=session_id is not None,
-                                                     execution_id=execution_id, token=token)
+                                                     execution_id=execution_id, token=token, subtask=subtask)
+                if subtask:
+                    self.platform.organization.mark_subtask_running(execution_id, token, subtask_key, run.id)
                 attempt = RunAttempt(task_id, grant.grant_id, runtime, run_id=run.id,
                                      resumed_from_attempt_id=resume_from_attempt_id)
                 db.execute("INSERT INTO run_attempts(id,task_id,grant_id,run_id,runtime,status,created_at,"
@@ -391,9 +417,15 @@ class ExecutionCoordinator:
             if len(encode(context)) > 16_000:
                 raise ValueError("依赖摘要加入后超出上下文字符预算；请缩短显式转交的摘要，不静默截断目标")
             organization_context = (self.platform.organization.build_context(execution_id, token)
-                                    if execution_id is not None else None)
+                                    if execution_id is not None and not subtask else None)
             request = RuntimeRequest.from_context(run.id, workspace.root, context, grant, organization_context,
                                                   model=model, timeout=timeout)
+            if subtask:
+                # from_context 仅复用 RuntimeRequest 的校验；替换掉父任务 spec，
+                # 使适配器收到的 prompt 和结构化请求都只包含叶子公开边界。
+                from dataclasses import replace
+                request = replace(request, prompt=subtask_prompt, task_spec=None,
+                                  context_ref=None, grant_ref=grant.grant_id)
             if grant.expires_at is not None and time.time() >= grant.expires_at:
                 raise PermissionError("启动前授权已过期")
             if execution_id is not None:
@@ -415,7 +447,8 @@ class ExecutionCoordinator:
                 if execution_id is not None:
                     with self.store.transaction():
                         self.platform.organization._execution(execution_id, token)
-                    self.platform.organization_lifecycle.observe(run.id, event)
+                    if not subtask:
+                        self.platform.organization_lifecycle.observe(run.id, event)
                 with self.store.transaction() as db:
                     Store.emit(db, event.kind, workspace_id=workspace.id, task_id=task_id, run_id=run.id,
                                payload=event.payload)
@@ -451,9 +484,13 @@ class ExecutionCoordinator:
             result.update(classification=decision, receipt=receipt, native_started=True, terminal=terminal)
             with self.store.transaction() as db:
                 if execution_id is not None:
-                    result['organization_cleanup'] = 'confirmed' if _runtime_cleanup_confirmed(process) else 'unknown'
-                    result['organization_auto_agent'] = auto_agent is not None
-                    self.platform.organization.record_runtime_result(execution_id, token, run, result)
+                    if subtask:
+                        self.platform.organization.record_subtask_result(
+                            execution_id, token, subtask_key, run, decision['status'], result)
+                    else:
+                        result['organization_cleanup'] = 'confirmed' if _runtime_cleanup_confirmed(process) else 'unknown'
+                        result['organization_auto_agent'] = auto_agent is not None
+                        self.platform.organization.record_runtime_result(execution_id, token, run, result)
                 return self.platform.tasks.finish_run(run.id, decision["status"], result,
                                              process.process_exit_code, process.session_id)
         except (Exception, KeyboardInterrupt) as exc:
@@ -472,11 +509,17 @@ class ExecutionCoordinator:
                         failure['process'] = observed.to_dict()
                         if _runtime_cleanup_confirmed(observed):
                             cleanup = 'confirmed'
-                failure['organization_cleanup'] = cleanup
-                try:
-                    self.platform.organization.interrupt_runtime(execution_id, token, cleanup)
-                except PermissionError:
-                    self.platform.organization.reap()
+                if subtask:
+                    child_status = 'unknown' if start_attempted else 'blocked'
+                    failure['classification'] = {'status': child_status, 'reason': failure['error']['message']}
+                    self.platform.organization.record_subtask_result(
+                        execution_id, token, subtask_key, run, child_status, failure)
+                else:
+                    failure['organization_cleanup'] = cleanup
+                    try:
+                        self.platform.organization.interrupt_runtime(execution_id, token, cleanup)
+                    except PermissionError:
+                        self.platform.organization.reap()
             if self.platform.tasks.get_run(run.id).status in ("pending", "running"):
                 self.platform.tasks.finish_run(run.id, "unknown" if start_attempted else "blocked", failure)
             raise

@@ -880,8 +880,22 @@ def cmd_sub(args) -> int:
     from .backend_plugins import seatmux_enabled
     from .dispatch import dispatch_plan, ordered_targets
 
+    sub_only = bool(getattr(args, "sub_only", False))
     harness, host_channel = getattr(args, "harness", None), getattr(args, "host_channel", None)
-    order = ordered_targets(cfg, harness=harness, host_channel=host_channel)
+    canonical_pool = tuple(cfg.model_pools.get("agentos-subordinate", ()))
+    if sub_only:
+        if not canonical_pool:
+            print("--sub-only 要求当前配置的 agentos-subordinate canonical 池非空；未启动任务", file=sys.stderr)
+            return 2
+        if any(target_id not in cfg.execution_targets for target_id in canonical_pool):
+            print("--sub-only 的 canonical 池引用了未知执行目标；未启动任务", file=sys.stderr)
+            return 2
+        if args.model is not None and args.model not in canonical_pool:
+            print(f"--sub-only 的 --model 必须属于 agentos-subordinate canonical 池：{args.model}", file=sys.stderr)
+            return 2
+        order = list(canonical_pool)
+    else:
+        order = ordered_targets(cfg, harness=harness, host_channel=host_channel)
     from .execution_policy import load_policy
 
     try:
@@ -954,6 +968,10 @@ def cmd_sub(args) -> int:
         if getattr(args, "policy", None):
             options["policy"] = policy
         prompt = sys.stdin.read()
+        if sub_only:
+            prompt += ("\n\n严格执行契约：你是 PraxisMesh Super 派发的叶子 Sub。只完成本任务和明确的独占文件范围；"
+                       "不得再派发、委派或启动任何嵌套 Agent/Sub，不得扩大范围。若无法完成，立即如实向主 Agent 上报阻塞与已做工作；"
+                       "不得声称未验证的成功。保持当前执行通道、原生权限和准入规则，不得绕过权限或重放已启动任务。")
         result, code, diagnostic = run_admitted(policy, lambda: run_pool(
             cfg, prompt, args.cwd, args.timeout, args.gateway_url, **options,
         ))
@@ -977,6 +995,10 @@ def cmd_sub(args) -> int:
             print(str(exc), file=sys.stderr)
             return 2
         prompt = sys.stdin.read()
+        if sub_only:
+            prompt += ("\n\n严格执行契约：你是 PraxisMesh Super 派发的叶子 Sub。只完成本任务和明确的独占文件范围；"
+                       "不得再派发、委派或启动任何嵌套 Agent/Sub，不得扩大范围。若无法完成，立即如实向主 Agent 上报阻塞与已做工作；"
+                       "不得声称未验证的成功。保持当前执行通道、原生权限和准入规则，不得绕过权限或重放已启动任务。")
         result, code, diagnostic = run_admitted(policy, lambda: run_target(
             target, cfg.external_sub, prompt, args.cwd, args.timeout, args.gateway_url,
         ))
@@ -1198,6 +1220,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gateway-url",
                    help="默认使用所选 Orchestra 实例；隔离验证可显式指定本机端点")
     p.add_argument("--status", action="store_true", help="只读入口状态，不提交任务")
+    p.add_argument("--sub-only", action="store_true",
+                   help="严格叶子 Sub 契约：只从非空 canonical Sub 池执行，禁止嵌套派发（非 OS 沙箱）")
     p.add_argument("--allow-tool", action="append", default=[], metavar="NAME",
                    help="仅本次 SeatMux/agy 任务的工具授权，可重复；'*' 允许全部原生工具，显式传入会替换配置策略")
     p.set_defaults(func=cmd_sub)

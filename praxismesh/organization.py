@@ -192,6 +192,187 @@ class OrganizationService:
             raise ValueError('Runtime 与 Agent 登记不匹配，须显式更新 Agent 能力')
         return agent.runtime, agent.model
 
+    @staticmethod
+    def _subtask_status(status):
+        return 'running' if status == 'active' else status
+
+    def _subtask_record(self, row):
+        payload = json.loads(row['result_json'])
+        return {
+            'key': row['native_id'],
+            'goal': payload['goal'],
+            'acceptance': list(payload['acceptance']),
+            'context': payload.get('context', ''),
+            'constraints': list(payload.get('constraints', ())),
+            'status': self._subtask_status(row['status']),
+            'run_id': payload.get('run_id'),
+            'evidence': payload.get('evidence'),
+            'error': payload.get('error'),
+            'model': payload.get('model'),
+            'replaces': payload.get('replaces'),
+        }
+
+    def _subtask_row(self, execution_id, key):
+        return self.store.connection.execute(
+            "SELECT * FROM internal_executors WHERE execution_id=? AND kind='subtask' AND native_id=?",
+            (execution_id, key),
+        ).fetchone()
+
+    def create_subtask(self, execution_id, token, *, key, goal, acceptance, context='', constraints=(), sub=None, replaces=None):
+        """登记一个稳定 key 的叶子；登记本身不启动 Runtime，也不重放历史失败。"""
+        key, goal = text(key, 'subtask key'), text(goal, 'subtask goal')
+        acceptance, constraints = texts(acceptance, 'subtask acceptance', required=True), texts(constraints, 'subtask constraints')
+        if not isinstance(context, str) or len(context) > 64000:
+            raise ValueError('subtask context 必须是长度不超过 64000 的文本')
+        if sub is not None:
+            sub = text(sub, 'sub')
+        if replaces is not None:
+            replaces = text(replaces, 'replaces')
+            if replaces == key:
+                raise ValueError('replaces 不能指向自身')
+        payload = {'key': key, 'goal': goal, 'acceptance': list(acceptance), 'context': context,
+                   'constraints': list(constraints), 'model': sub, 'replaces': replaces}
+        with self.store.atomic() as db:
+            execution = self._execution(execution_id, token)
+            existing = self._subtask_row(execution_id, key)
+            if existing is not None:
+                current = self._subtask_record(existing)
+                comparable = {field: current.get(field) for field in ('key', 'goal', 'acceptance', 'context', 'constraints', 'model', 'replaces')}
+                if comparable != {field: payload[field] for field in comparable}:
+                    raise ValueError('相同 subtask key 的契约冲突；不能覆盖原叶子或重放失败')
+                return current
+            if replaces is not None:
+                previous = self._subtask_row(execution_id, replaces)
+                if previous is None:
+                    raise ValueError('replaces 必须指向同一父 Execution 的已登记叶子')
+                if self._subtask_status(previous['status']) not in {'failed', 'blocked', 'unknown', 'cancelled'}:
+                    raise ValueError('仅能用新 key 纠偏失败叶子；不自动重放成功或运行中的叶子')
+            identity = new_id('internal')
+            db.execute('INSERT INTO internal_executors VALUES(?,?,?,?,?,?)',
+                       (identity, execution_id, key, 'subtask', 'pending', encode(payload)))
+            Store.emit(db, 'subtask.created', task_id=execution.task_id,
+                       payload={'execution_id': execution_id, 'key': key, 'replaces': replaces,
+                                'automatic_replay': False})
+            return self._subtask_record(self._row('internal_executors', identity))
+
+    def subtasks(self, execution_id, token):
+        execution = self._execution(execution_id, token)
+        rows = self.store.connection.execute(
+            "SELECT * FROM internal_executors WHERE execution_id=? AND kind='subtask' ORDER BY rowid",
+            (execution.id,),
+        )
+        return [self._subtask_record(row) for row in rows]
+
+    def mark_subtask_running(self, execution_id, token, key, run_id):
+        with self.store.atomic() as db:
+            execution = self._execution(execution_id, token)
+            row = self._subtask_row(execution.id, key)
+            if row is None or row['status'] != 'pending':
+                raise ValueError('叶子未处于 pending，拒绝重复启动')
+            payload = json.loads(row['result_json']) | {'run_id': run_id}
+            db.execute("UPDATE internal_executors SET status='active',result_json=? WHERE id=?",
+                       (encode(payload), row['id']))
+        return self._subtask_record(self._row('internal_executors', row['id']))
+
+    def fail_subtask(self, execution_id, token, key, error):
+        if not isinstance(error, dict):
+            error = {'type': type(error).__name__, 'message': str(error)}
+        with self.store.atomic() as db:
+            execution = self._execution(execution_id, token)
+            row = self._subtask_row(execution.id, text(key, 'subtask key'))
+            if row is None:
+                raise ValueError('叶子不存在')
+            if row['status'] not in {'pending', 'active'}:
+                return self._subtask_record(row)
+            payload = json.loads(row['result_json']) | {'error': error, 'automatic_replay': False}
+            db.execute("UPDATE internal_executors SET status='failed',result_json=? WHERE id=?", (encode(payload), row['id']))
+            Store.emit(db, 'subtask.failed', task_id=execution.task_id,
+                       payload={'execution_id': execution.id, 'key': row['native_id'], 'automatic_replay': False})
+        return self._subtask_record(self._row('internal_executors', row['id']))
+
+    def record_subtask_result(self, execution_id, token, key, run, status, result):
+        if status not in {'succeeded', 'failed', 'blocked', 'cancelled', 'unknown'} or not isinstance(result, dict):
+            raise ValueError('叶子必须保存明确终态和结构化收据')
+        with self.store.atomic() as db:
+            execution = self._execution(execution_id, token)
+            row = self._subtask_row(execution.id, key)
+            if row is None:
+                raise ValueError('叶子不存在')
+            if row['status'] not in {'pending', 'active'}:
+                raise ValueError('叶子收据已终结，不得覆盖')
+            payload = json.loads(row['result_json']) | {'run_id': run.id, 'receipt': result}
+            if status != 'succeeded':
+                payload['error'] = (result.get('error') or result.get('classification') or
+                                    {'type': 'runtime_failure', 'message': status})
+            db.execute('UPDATE internal_executors SET status=?,result_json=? WHERE id=?',
+                       (status, encode(payload), row['id']))
+            Store.emit(db, 'subtask.' + status, task_id=execution.task_id, run_id=run.id,
+                       payload={'execution_id': execution.id, 'key': key, 'automatic_replay': False})
+        return self._subtask_record(self._row('internal_executors', row['id']))
+
+    def accept_subtask(self, execution_id, token, key, evidence):
+        with self.store.atomic() as db:
+            execution = self._execution(execution_id, token)
+            row = self._subtask_row(execution.id, text(key, 'subtask key'))
+            if row is None:
+                raise ValueError('叶子不存在')
+            current = self._subtask_record(row)
+            expected = set(current['acceptance'])
+            if (not isinstance(evidence, dict) or set(evidence) != expected
+                    or any(not isinstance(value, str) or not value.strip() for value in evidence.values())):
+                raise ValueError('叶子验收证据必须是恰好覆盖全部验收条件的非空文本对象')
+            if current['status'] == 'accepted':
+                if current.get('evidence') == evidence:
+                    return current
+                raise ValueError('叶子已验收，不能覆盖历史证据')
+            if current['status'] != 'succeeded':
+                raise ValueError('只有可信 Runtime 成功的叶子可逐项验收')
+            payload = json.loads(row['result_json']) | {'evidence': evidence, 'accepted_at': self.clock()}
+            db.execute("UPDATE internal_executors SET status='accepted',result_json=? WHERE id=?", (encode(payload), row['id']))
+            Store.emit(db, 'subtask.accepted', task_id=execution.task_id, run_id=payload.get('run_id'),
+                       payload={'execution_id': execution.id, 'key': row['native_id'], 'evidence': evidence})
+        return self._subtask_record(self._row('internal_executors', row['id']))
+
+    def subtask_context(self, execution_id, token):
+        """只返回可继承的有效指令，不泄露父目标、收件箱、恢复状态或任职代次。"""
+        with self.store.transaction(immediate=False):
+            execution = self._execution(execution_id, token)
+            appointment = self.get_appointment(execution.appointment_id)
+            role = self.get_role(appointment.role_id)
+            task = self.tasks.get(execution.task_id)
+            instructions = []
+            for scope, owner in [('organization', role.organization_id), ('workspace', task.workspace_id), ('role', role.id)]:
+                rows = self.store.connection.execute(
+                    "SELECT content,kind,source FROM organization_memories "
+                    "WHERE organization_id=? AND scope=? AND owner_id=? AND valid=1 "
+                    "AND kind IN ('instruction','constraint') ORDER BY created_at,id",
+                    (role.organization_id, scope, owner),
+                )
+                instructions.extend(dict(row) for row in rows)
+            directives = []
+            for row in self.store.connection.execute(
+                "SELECT content,source,intent FROM directives WHERE organization_id=? AND status='active' "
+                "AND intent='directive' AND task_id IS NULL AND (role_id IS NULL OR role_id=?) ORDER BY created_at,id",
+                (role.organization_id, role.id),
+            ):
+                directives.append(dict(row))
+            return {'instructions': instructions, 'directives': directives}
+
+    def _subtasks_ready_for_parent(self, db, execution_id):
+        parent = db.execute(
+            'SELECT g.runtime FROM executions e JOIN agents g ON g.id=e.agent_id WHERE e.id=?',
+            (execution_id,),
+        ).fetchone()
+        rows = db.execute(
+            "SELECT native_id,status,result_json FROM internal_executors WHERE execution_id=? AND kind='subtask' ORDER BY rowid",
+            (execution_id,),
+        ).fetchall()
+        if not rows:
+            return parent is None or parent['runtime'] != 'orchestra'
+        replaced = {json.loads(row['result_json']).get('replaces') for row in rows}
+        current = [row for row in rows if row['native_id'] not in replaced]
+        return bool(current) and all(row['status'] == 'accepted' for row in current)
+
     def claim_runtime(self, task, runtime, model):
         """顶层宿主显式执行角色任务；任职及失败清理由组织层负责。"""
         role = self.get_role(task.owner_role_id)
@@ -598,6 +779,8 @@ class OrganizationService:
             if status == 'done':
                 if not isinstance(evidence, dict) or set(evidence) != set(task.acceptance) or any(not isinstance(v, str) or not v.strip() for v in evidence.values()):
                     raise ValueError('Done 必须提交恰好覆盖全部验收条件的真实证据')
+                if not self._subtasks_ready_for_parent(db, execution_id):
+                    raise ValueError('父 Execution 须等待所有当前叶子逐项验收，且至少有一项已成功派工')
                 if db.execute("SELECT 1 FROM execution_effects WHERE task_id=? AND status='unknown'", (task.id,)).fetchone():
                     raise ValueError('外部不可逆操作状态未知，不能宣告完成')
             now = self.clock()
@@ -1172,6 +1355,8 @@ class OrganizationService:
         resource = text(path, 'path')
         with self.store.transaction() as db:
             execution = self._execution(execution_id, token)
+            if self.get_agent(execution.agent_id).runtime == 'orchestra':
+                raise PermissionError('Orchestra Super 只能通过 dispatch_sub 交付叶子，不能直接写入父任务文件')
             task = self.tasks.get(execution.task_id)
             root = Path(db.execute('SELECT root FROM workspaces WHERE id=?', (task.workspace_id,)).fetchone()[0]).resolve()
             target = (root / resource).resolve()

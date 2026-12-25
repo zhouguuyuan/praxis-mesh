@@ -267,6 +267,8 @@ class Platform:
     def run_execution(self, execution_id, token, *, timeout=None, session_id=None, **options):
         execution = self.organization.get_execution(execution_id)
         agent = self.organization.get_agent(execution.agent_id)
+        if agent.runtime == 'orchestra':
+            raise PermissionError('Orchestra 父 Execution 禁止整任务运行；请改用 dispatch_sub')
         model = options.pop("model", None if options.get("execution_mode") == "native" else agent.model)
         return self.run(execution.task_id, agent.runtime, model=model, timeout=timeout,
                         session_id=session_id, execution_id=execution_id, token=token, **options)
@@ -279,6 +281,19 @@ class Platform:
                                   token=token, owner_protection=owner_protection, execution_mode=execution_mode,
                                   channel=channel, include_retrieval=include_retrieval,
                                   idempotency_key=idempotency_key, **runtime_options)
+
+    def dispatch_sub(self, execution_id, token, *, key, goal, acceptance, context='', constraints=(),
+                     sub=None, compute=None, replaces=None):
+        from .delegation import dispatch_sub
+        return dispatch_sub(self, execution_id, token, key=key, goal=goal, acceptance=acceptance,
+                            context=context, constraints=constraints, sub=sub, compute=compute,
+                            replaces=replaces)
+
+    def subtasks(self, execution_id, token):
+        return self.organization.subtasks(execution_id, token)
+
+    def accept_sub(self, execution_id, token, key, evidence):
+        return self.organization.accept_subtask(execution_id, token, key, evidence)
 
     def run_adaptive(self, task_id, features, *, bindings, profiles=(), discovery=None,
                      transport="native", allow_upgrade=False):
@@ -450,6 +465,10 @@ class Platform:
             raise ValueError("Execution 参数只用于已有角色归属的任务")
         if task.owner_role_id is not None and (execution_id is None or token is None):
             raise PermissionError("角色确定性操作须提供有效 execution_id 与 token；先通过任职认领任务")
+        if execution_id is not None:
+            current = self.organization._execution(execution_id, token)
+            if self.organization.get_agent(current.agent_id).runtime == 'orchestra':
+                raise PermissionError('Orchestra Super 只能通过 dispatch_sub 交付叶子，不能直接调用确定性父操作')
         run = self.tasks.create_run(task_id, "deterministic:" + operation, touch_workspace=touch_workspace,
                                     execution_id=execution_id, token=token)
         started_at = time.monotonic()

@@ -451,7 +451,7 @@ def deployed(home):
             and row["source"].get("deployment")]
 
 
-def runtime_for(name, home, **options):
+def runtime_for(name, home, *, sub_only=False, **options):
     from .manager import PluginManager
     from ..runtime.process import ProcessRuntime, RuntimeEvent
     from urllib.parse import urlsplit
@@ -469,6 +469,8 @@ def runtime_for(name, home, **options):
     channel = options.pop("channel", None)
     if mode not in {"managed", "native"}:
         raise ValueError("插件执行模式只支持 managed/native")
+    if sub_only and (name != "orchestra" or mode != "managed"):
+        raise PluginError("unsupported_deployment", "sub_only 仅适用于 Orchestra managed Runtime")
     if mode == "native":
         _check_deployment(manager, plugin, require_config=False)
         selected = spec.get("native")
@@ -520,6 +522,8 @@ def runtime_for(name, home, **options):
                         raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
                     values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
                 command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
+            if sub_only:
+                command.append("--sub-only")
             if request.model:
                 if request.model.startswith("-") or any(ord(c) < 32 for c in request.model):
                     raise ValueError("model 不接受命令选项或控制字符")

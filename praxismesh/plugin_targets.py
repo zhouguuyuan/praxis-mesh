@@ -112,6 +112,30 @@ def describe(manager, plugin_id):
         raise TargetCatalogError(502, '插件目录地址或响应无效；未读取其他服务或本机配置。') from exc
 
 
+def validate_orchestra_sub(manager, target_id):
+    """校验 Sub 只能来自运行目录声明的 default_pool；不按 alias 或角色猜模型。"""
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise ValueError('Orchestra Sub target ID 必须是非空字符串')
+    catalog = describe(manager, 'orchestra')
+    pool = catalog.get('default_pool') or {}
+    members = pool.get('targets', [])
+    rows = {row['id']: row for row in catalog.get('targets', [])}
+    if target_id not in members or target_id not in rows:
+        raise ValueError('指定 Sub 不在 Orchestra 运行中的 default_pool')
+    return target_id
+
+
+def validate_orchestra_super(manager, target_id):
+    """校验顶层 Orchestra Agent 必须是运行目录标记的 Super member。"""
+    if not isinstance(target_id, str) or not target_id.strip():
+        raise PermissionError('Orchestra Super 必须显式使用运行目录中的 target ID')
+    catalog = describe(manager, 'orchestra')
+    row = {item['id']: item for item in catalog.get('targets', [])}.get(target_id)
+    if row is None or row.get('super_member') is not True:
+        raise PermissionError('指定 Orchestra Agent 不是运行目录登记的 Super member')
+    return target_id
+
+
 def orchestra_bindings(manager, *, budget, sub=None, super_target=None, execution_id=None, token=None):
     """只绑定宿主点名的池成员。Orchestra sub --model 消费目标 ID，而非模型名。"""
     from .orchestration import ModelProfile, RuntimeBinding

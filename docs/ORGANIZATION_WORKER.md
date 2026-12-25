@@ -1,16 +1,27 @@
-# 一次性组织工作入口
+# Orchestra 组织角色工作入口
 
-已存在的组织任务不需要人类依次复制 Agent、Appointment、Execution ID。使用一个命令识别项目、按现有能力和优先级选择职责、原子认领并执行一次：
+主 Agent 是 Super；任意组织角色先由现有生命周期入口选择并认领，`--model` 填实际的 Super 目标 ID。认领后只允许调查、拆分和独立运行验证，禁止亲自做任何具体实现（哪怕一行）：
 
 ```bash
-# 会调用已安装的原生 Runtime，可能消费额度；只在该工作已获授权时执行。
-praxismesh org lifecycle work /path/to/project claude-code --execute
+# 只匹配并认领，不启动 Runtime。
+praxismesh org lifecycle start /path/to/project orchestra --model <SUPER_TARGET_ID>
 
-# 只匹配和认领，不启动 Runtime：沿用原入口。
-praxismesh org lifecycle start /path/to/project claude-code
+# 对已认领的父 Execution 派发一个叶子 Sub；--accept/--constraint 可重复。
+praxismesh org execution dispatch EXECUTION_ID TOKEN \
+  --key leaf-research --goal '调查现有入口' \
+  --accept '结论可复现' --accept '不修改源码' \
+  --context '只读调查' --constraint '禁止实现' --sub <SUB_TARGET_ID> --execute
+
+# 查看叶子，逐项提交实际证据，再结束父 Execution。
+praxismesh org execution subtasks EXECUTION_ID TOKEN
+praxismesh org execution accept-sub EXECUTION_ID TOKEN \
+  --key leaf-research --evidence ./evidence.json
+praxismesh org execution finish EXECUTION_ID TOKEN done --evidence ./parent-evidence.json
 ```
 
-入口复用 `OrganizationLifecycle.start → work_once → Platform.run_execution`，不新建队列、守护进程、重试器或模型路由。未提供 `--execute` 会在登记 Agent 或认领任务之前拒绝。没有合适工作时返回空闲，不制造任务，也不构造 Runtime。
+`--sub` 省略时使用 canonical Sub；新版 Orchestra 插件的专用入口需要 `--sub-only`，避免回落到 Super。Sub 不递归、不再派工。失败只能修复或用新 key 显式替代（例如 `--replaces leaf-research`），不能把失败切成 Super，也不能重放原 key。所有叶子都逐项验收后，Super 才能 `execution finish` 父 Execution。
+
+入口复用现有 `OrganizationLifecycle` 与 `Platform`，不新建队列、守护进程、重试器或模型路由。没有合适工作时返回空闲，不制造任务，也不构造 Runtime。原生审批、业务执行授权和模型池保持不变；非组织框架继续使用各自独立入口。
 
 ## 选择范围与实际结果
 

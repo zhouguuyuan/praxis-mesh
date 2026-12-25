@@ -91,10 +91,28 @@ def _collect(service, org_id):
         row.update(source_id='run:' + row['run_id'], source='run', internal_id=None,
                    result=json.loads(row.pop('result_json')))
         rows[row['source_id']] = _measure(row)
+    # 叶子 Run 通过 Attempt 的父 Execution 归属，不误记为无主历史 Run。
+    for item in db.execute('''SELECT r.id AS run_id,r.runtime,r.session_id,r.result_json,r.created_at,
+            e.id AS execution_id,e.task_id,e.agent_id,a.role_id
+            FROM runs r JOIN run_attempts ra ON ra.run_id=r.id AND ra.execution_id IS NOT NULL
+            JOIN executions e ON e.id=ra.execution_id
+            JOIN appointments a ON a.id=e.appointment_id AND a.agent_id=e.agent_id
+            JOIN agents g ON g.id=e.agent_id
+            JOIN internal_executors i ON i.execution_id=e.id AND i.kind='subtask'
+                AND json_extract(i.result_json,'$.run_id')=r.id
+            WHERE g.organization_id=? ORDER BY r.created_at,r.id''', (org_id,)):
+        row = dict(item)
+        row.update(source_id='run:' + row['run_id'], source='subtask_run', internal_id=None,
+                   result=json.loads(row.pop('result_json')))
+        rows[row['source_id']] = _measure(row)
     # 显式接纳的历史 Run 没有任职事实；保留未知归属，也为恢复累计收据提供基线。
     for item in db.execute('''SELECT r.id AS run_id,r.runtime,r.session_id,r.result_json,r.created_at,r.task_id
             FROM runs r JOIN role_tasks rt ON rt.task_id=r.task_id JOIN roles role ON role.id=rt.role_id
             WHERE role.organization_id=? AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.run_id=r.id)
+              AND NOT EXISTS (SELECT 1 FROM run_attempts ra JOIN executions e ON e.id=ra.execution_id
+                  JOIN internal_executors i ON i.execution_id=e.id AND i.kind='subtask'
+                    AND json_extract(i.result_json,'$.run_id')=r.id
+                  WHERE ra.run_id=r.id)
             ORDER BY r.created_at,r.id''', (org_id,)):
         row = dict(item)
         row.update(source_id='run:' + row['run_id'], source='legacy_run', internal_id=None,
