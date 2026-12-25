@@ -44,6 +44,20 @@ def test_clip_oldest_only_at_exact_utf8_budget(monkeypatch):
     assert block["content"][0]["text"] == text
 
 
+def test_success_default_does_not_move_the_native_cache_prefix():
+    result = {"type": "tool_result", "tool_use_id": "one", "content": '{"is_error": false}'}
+    explicit = {**result, "is_error": False}
+    failed = {**result, "is_error": True, "tool_use_id": "two"}
+    status = {**explicit, "status": "complete", "tool_use_id": "three"}
+    request = {"messages": [{"role": "user", "content": [explicit, failed, status]}]}
+    before = deepcopy(request)
+    expected = {"role": "user", "content": [result, failed, status]}
+    assert bridge._native_history(request)["messages"] == [expected]
+    assert request == before
+    extended = {"messages": [*request["messages"], {"role": "assistant", "content": "ok"}]}
+    assert bridge._native_history(extended)["messages"][0] == expected
+
+
 def test_completed_history_prompt_stable_across_message_key_order():
     content = [{"type": "tool_result", "tool_use_id": "tool", "content": "原文"}]
     left = bridge.completed_tool_http_prompt({"messages": [{"role": "user", "content": content}]})

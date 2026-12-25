@@ -997,8 +997,10 @@ class NativeMessages:
                 raise GatewayError(409, "native_session_busy", "同一SeatMux会话已有在途请求；未重放任务")
             if body.get("tool_choice", {"type": "auto"}) != session.choice:
                 raise GatewayError(400, "tool_choice_changed", "活动ACP会话不支持改变tool_choice；未发送工具结果或重放任务")
-            previous_catalog, current_catalog = _catalog(session.tools), _catalog(body.get("tools", []))
-            if current_catalog != previous_catalog:
+            tools = body.get("tools", [])
+            # 大多数续接原样携带整个目录；完全一致时不复制、不重新构造比较表。
+            if (session.tools != tools
+                    and (previous_catalog := _catalog(session.tools)) != (current_catalog := _catalog(tools))):
                 if (not _catalog_continuation(session, previous_catalog, current_catalog)
                         or not _matches_latest_tool_calls(_join_last_assistant(body)["messages"], result_ids)):
                     diff = _catalog_diff(previous_catalog, current_catalog)
@@ -1068,7 +1070,8 @@ class NativeMessages:
                         if usage is not None:
                             yield Event("usage", usage=usage)
                     elif kind == "tool":
-                        if (event.get("name") not in {tool["name"] for tool in session.tools}
+                        definitions = {tool["name"]: tool for tool in session.tools}
+                        if (event.get("name") not in definitions
                                 or session.choice.get("type") == "none"
                                 or (session.choice.get("type") == "tool" and event.get("name") != session.choice["name"])):
                             raise ValueError("上游请求了未声明或本轮禁止的客户端工具")
@@ -1078,7 +1081,7 @@ class NativeMessages:
                             if usage is not None:
                                 sampled = usage
                                 yield Event("usage", usage=usage)
-                        definition = next(tool for tool in session.tools if tool["name"] == event["name"])
+                        definition = definitions[event["name"]]
                         if definition.get("type") == "web_search_20250305":
                             search_id = "srvtoolu_" + uuid.uuid4().hex
                             args = event.get("input")
@@ -1105,9 +1108,12 @@ class NativeMessages:
                                 "content": [{"type": "text", "text": json.dumps(content, ensure_ascii=False)}],
                                 "is_error": failed})
                             continue
-                        session.pending.add(event["id"])
-                        yield Event("tool_start", id=event["id"], name=event["name"])
-                        yield Event("tool_args", text=json.dumps(event["input"], ensure_ascii=False))
+                        calls = await session.client_calls(event, definitions) if hasattr(session, "client_calls") else [event]
+                        # 在首个工具块交给前端前登记完整集合，不能让部分结果抢先续接。
+                        session.pending.update(call["id"] for call in calls)
+                        for call in calls:
+                            yield Event("tool_start", id=call["id"], name=call["name"])
+                            yield Event("tool_args", text=json.dumps(call["input"], ensure_ascii=False))
                         # 在发出终态前交还所有权，客户端收到工具轮后可立即续接。
                         session.lock.release()
                         self._schedule_idle_remove(key, session, session.spec.timeout)

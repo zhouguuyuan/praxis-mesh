@@ -1,4 +1,5 @@
 """CliWeave 模型桥插件适配；池、费用和工具执行权限仍归 Orchestra/前端。"""
+import asyncio
 import json
 import logging
 
@@ -135,15 +136,22 @@ def _native_history(body):
     last_assistant = next((i for i in range(len(messages) - 1, -1, -1)
                            if messages[i].get("role") == "assistant"), 0)
     candidates = {}
-    for index in range(last_assistant):
-        message = messages[index]
+    for index, message in enumerate(messages):
         content = message.get("content")
         if message.get("role") != "user" or not isinstance(content, list):
             continue
-        visible = [_omit_tool_image(b) if isinstance(b, dict) else b for b in content]
+        visible = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                # 与实时中继的成功默认值一致。只处理外层协议字段，不碰工具输出或显式状态。
+                if block.get("is_error") is False and "status" not in block:
+                    block = {k: v for k, v in block.items() if k != "is_error"}
+                if index < last_assistant:
+                    block = _omit_tool_image(block)
+            visible.append(block)
         if visible != content:
             messages[index] = {**message, "content": visible}
-        if any(_clip_candidate(b) for b in visible):
+        if index < last_assistant and any(_clip_candidate(b) for b in visible):
             candidates[index] = visible
 
     # 没有可裁剪项就无需编码整段历史；最新交互始终按原样保留。
@@ -181,6 +189,30 @@ class ClaudeBridgeSession(_Base):
 
         super().__init__(target, timeout, connection=super_session,
             tool_adapter=lambda tool: tool if tool.get("type", "custom") == "custom" else relay_tool(tool))
+
+    async def client_calls(self, first, definitions):
+        """仅读取同一采样已就绪的客户端调用，不定时等待下一次推理或 I/O。"""
+        calls = [first]
+        if self.choice.get("type") != "auto" or self.choice.get("disable_parallel_tool_use", False) is not False:
+            return calls
+        # CliWeave 0.3.4：event() 先取预读槽，再取 EventChannel。保留非同批事件
+        # 给下一次 prefetch()，不跨越文字、错误、服务端搜索或新的用量边界。
+        if not isinstance(getattr(self, "_queue", None), asyncio.Queue) or getattr(self, "_first", True) is not None:
+            return calls
+        # 给同轮已就绪的 socket 回调一次执行机会；不引入固定等待窗口。
+        await asyncio.sleep(0)
+        while len(calls) < 32:  # 原生 MCP 中继最多同时执行 32 个回调。
+            try:
+                item = self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            spec = definitions.get(item.get("name"))
+            if (item.get("type") != "tool" or item.get("usage") is not None
+                    or spec is None or spec.get("type", "custom") != "custom"):
+                self._first = item
+                break
+            calls.append(item)
+        return calls
 
     async def start(self, body):
         system = body.get("system")

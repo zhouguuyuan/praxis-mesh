@@ -33,10 +33,12 @@ settings:
 使用 `native` extra 固定的 [CliWeave 0.3.4](https://github.com/zhouguuyuan/cliweave/commit/d955592a097405dc0ddf286461f4fd26488b2610)（MIT，从源码构建需要 Rust），或安装相应 wheel。无需更改路由、授权、模型或 effort。旧插件缺少的工作目录、前端信封投影和工具轮用量能力不会自动补齐。
 
 - 同一网关进程、入口、会话和目标复用空工作目录的路径，不复用文件或 socket；并发进程独占不同目录。只在传给子 CLI 的文本中，通过插件识别并去掉标准前端信封，保留调用方指令。客户端工具省略或显式填写 `type: custom`、空描述等价，不重启 CLI。真正的目录变更仍按续接规则处理。
+- 在原生 Claude 的 `auto` 模式，网关会把同一次模型回复中已经就绪、相邻的客户端工具调用在同一个 `tool_use` 回复中交回，最多 32 个。前端仍逐项审批，按 ID 一次交齐 `tool_result`，允许结果乱序，缺项会被拒绝且不消费原调用。显式 `disable_parallel_tool_use: true`、指定工具、服务端搜索和下一次采样保持分开处理。不等尚未就绪的调用，也不在网关执行客户端工具。对应[官方工具协议](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)，不采用 [SDK 自动执行工具](https://github.com/anthropics/anthropic-sdk-python/blob/main/tools.md)，以保留前端权限边界。
+- 仅导入原生历史时，没有 `status` 的成功工具结果省略默认的 `is_error: false`，避免等价结果改变前缀。错误标记、工具输出内容和原始请求不变。
 - 按[官方前缀匹配规则](https://code.claude.com/docs/en/prompt-caching)，这些操作只能减少失效原因，不保证上游命中。复用现有插件而不另加 [SDK 预热进程](https://code.claude.com/docs/en/agent-sdk/typescript)，避免额外常驻资源和第二套进程所有权。
 - 对有实际读数的原生 Claude 回合，汇总 `cache_read_input_tokens / (input_tokens + cache_creation_input_tokens + cache_read_input_tokens)`（先分别求和）；缺少读数或分母为零不推断命中率。工具轮和结束轮分别计量，流式读取 `message_delta.usage`，同一请求内的服务端搜索合并计量。不要将此口径套用于输入已含缓存的其他协议。
 
-在 `packages/orchestra` 运行 `python -m pytest tests/test_claude_bridge.py tests/test_claude_tool_search_continuation.py` 离线验证。升级和回退按[本机部署流程](local-entry.md)执行，活动会话清空后才重启。
+在 `packages/orchestra` 运行 `python -m pytest tests/test_claude_bridge.py tests/test_claude_tool_search_continuation.py tests/test_claude_parallel_tools.py` 离线验证。升级和回退按[本机部署流程](local-entry.md)执行，活动会话清空后才重启。
 
 ## 额度顺流与不重放
 

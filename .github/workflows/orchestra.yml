@@ -41,7 +41,7 @@ jobs:
       - name: Check frontend bridge and native tool round trips without accounts
         run: python -m pytest tests/test_claude_bridge.py tests/test_claude_tool_relay.py tests/test_native_messages.py -q
       - name: Check tool search catalog expansion and completed-result recovery
-        run: python -m pytest tests/test_claude_tool_search_continuation.py tests/test_claude_tool_recovery.py -q
+        run: python -m pytest tests/test_claude_tool_search_continuation.py tests/test_claude_tool_recovery.py tests/test_claude_parallel_tools.py -q
       - name: 验证并发历史恢复、断流归属和压缩隔离
         run: python -m pytest tests/test_concurrent_history.py tests/test_native_stream_ownership.py tests/test_compaction_isolation.py -q
       - name: Check continuation identity, concurrency and cancellation
