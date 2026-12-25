@@ -28,6 +28,16 @@ settings:
 
 只允许中继工具不等于批准业务工具：内部 MCP 回调不执行文件、Shell 或网络业务操作；真正授权仍在当前 CC。原生拒绝不能通过换目标绕过。
 
+## 前缀缓存与续接
+
+使用 `native` extra 固定的 [CliWeave 0.3.4](https://github.com/zhouguuyuan/cliweave/commit/d955592a097405dc0ddf286461f4fd26488b2610)（MIT，从源码构建需要 Rust），或安装相应 wheel。无需更改路由、授权、模型或 effort。旧插件缺少的工作目录、前端信封投影和工具轮用量能力不会自动补齐。
+
+- 同一网关进程、入口、会话和目标复用空工作目录的路径，不复用文件或 socket；并发进程独占不同目录。只在传给子 CLI 的文本中，通过插件识别并去掉标准前端信封，保留调用方指令。客户端工具省略或显式填写 `type: custom`、空描述等价，不重启 CLI。真正的目录变更仍按续接规则处理。
+- 按[官方前缀匹配规则](https://code.claude.com/docs/en/prompt-caching)，这些操作只能减少失效原因，不保证上游命中。复用现有插件而不另加 [SDK 预热进程](https://code.claude.com/docs/en/agent-sdk/typescript)，避免额外常驻资源和第二套进程所有权。
+- 对有实际读数的原生 Claude 回合，汇总 `cache_read_input_tokens / (input_tokens + cache_creation_input_tokens + cache_read_input_tokens)`（先分别求和）；缺少读数或分母为零不推断命中率。工具轮和结束轮分别计量，流式读取 `message_delta.usage`，同一请求内的服务端搜索合并计量。不要将此口径套用于输入已含缓存的其他协议。
+
+在 `packages/orchestra` 运行 `python -m pytest tests/test_claude_bridge.py tests/test_claude_tool_search_continuation.py` 离线验证。升级和回退按[本机部署流程](local-entry.md)执行，活动会话清空后才重启。
+
 ## 额度顺流与不重放
 
 **断流后恢复**：已输出的回合不重放。HTTP 后继熔断冷却到期后，新的 `/v1/messages` 请求可以由 Router 选作唯一半开探针；在途探针不重复发，成功后恢复正常准入。`/admin/sub-admission` 仍不允许用完整 CLI 任务探测。若返回 `503 no_target_available`，用 `x-gateway-request-id` 查服务日志 `native_pool_unavailable` 的逐目标拒绝原因；多条流同秒中断时，先检查共用上游的服务日志和 checkpoint。可用 `python -m pytest tests/test_native_stickiness.py -k interrupted` 离线复现。

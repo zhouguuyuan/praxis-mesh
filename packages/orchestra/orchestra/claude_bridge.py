@@ -22,6 +22,12 @@ except ValueError:
     _history = None
 
 
+try:
+    _AgentContext = module("agent_ir").AgentContext
+except ValueError:  # 旧版插件没有前端信封投影，保留原始 system。
+    _AgentContext = None
+
+
 def bridge_enabled(cfg) -> bool:
     return cfg.settings.get("native_claude_bridge") is True
 
@@ -177,4 +183,11 @@ class ClaudeBridgeSession(_Base):
             tool_adapter=lambda tool: tool if tool.get("type", "custom") == "custom" else relay_tool(tool))
 
     async def start(self, body):
+        system = body.get("system")
+        if (_AgentContext is not None and isinstance(system, list) and len(system) >= 2
+                and all(isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+                        for b in system[:2])):
+            # 只投影原生子进程的前端信封，不重写用户历史、HTTP 后继或原生 CLI 自己的请求。
+            context = _AgentContext.decode({"system": system, "messages": []}, "messages")
+            body = {**body, "system": context.system}
         return await super().start(_native_history(body))

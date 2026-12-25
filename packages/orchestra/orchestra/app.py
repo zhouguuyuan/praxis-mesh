@@ -51,7 +51,7 @@ async def _inference_json(request: Request):
     raw = bytearray()
     async for chunk in request.stream():
         raw.extend(chunk)
-    return json.loads(raw)
+    return json.loads(raw), len(raw)
 
 
 async def _handle_until_disconnect(request: Request, operation):
@@ -574,7 +574,7 @@ def create_app(
         # ⛔ 只信自己生成的 ID：HTTP 客户端给的 x-gateway-request-id 一律忽略。
         request_id = uuid.uuid4().hex
         try:
-            body: Any = await _inference_json(request)
+            body, wire_bytes = await _inference_json(request)
         except Exception:
             return _request_error(
                 protocol, 400, "invalid_request", "请求体不是合法 JSON", request_id
@@ -607,6 +607,7 @@ def create_app(
                 protocol, body, headers, request.url.query,
                 request_id=request_id,
                 request_context=context,
+                _wire_bytes=wire_bytes,
             ))
         except GatewayError as exc:
             err_headers = (

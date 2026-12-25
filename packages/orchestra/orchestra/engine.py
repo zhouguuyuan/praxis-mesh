@@ -798,6 +798,7 @@ class Gateway:
         request_id: str | None = None,
         request_context: dict[str, str] | None = None,
         _http_pool: bool = False,
+        _wire_bytes: int | None = None,
     ) -> EngineResult:
         headers = {k.lower(): v for k, v in (headers or {}).items()}
         # request_id 是**内部** kw-only 参数：HTTP 入口生成后传进来，绝不读取
@@ -825,7 +826,7 @@ class Gateway:
                                "该池只有官方原生会话目标；请在渠道页面认证并使用 super --target ID 启动")
         if not _http_pool and self.cfg.uses_native_backend(alias):
             return await self.native_messages.handle(
-                protocol, body, headers, query, request_id, request_context,
+                protocol, body, headers, query, request_id, request_context, wire_bytes=_wire_bytes,
             )
 
         # 会话身份：原生会话头（x-session-id / x-conversation-id / x-opencode-session）

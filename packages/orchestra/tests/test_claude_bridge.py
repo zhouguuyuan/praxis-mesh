@@ -119,6 +119,128 @@ def install_backup(app):
     return calls
 
 
+def test_stable_clean_workspace_and_native_prefix(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch, native_only=True, mode='text')
+        gw = app.state.gateway
+        record = tmp_path / 'prefix.json'
+        worker = WORKER.replace('body=json.load(sys.stdin)', f'''
+body=json.load(sys.stdin)
+assert not Path('marker').exists()
+Path('marker').touch()
+Path({str(record)!r}).write_text(json.dumps([os.getcwd(), Path(args[args.index('--system-prompt-file')+1]).read_text()]))''')
+        (tmp_path / 'claude').write_text(worker.replace('#!PYTHON', '#!' + sys.executable))
+        try:
+            async with client_for(app) as client:
+                async def start(session, stamp, identity="You are Claude Code, Anthropic's official CLI for Claude."):
+                    request = body()
+                    request['system'][:0] = [
+                        {'type': 'text', 'text': f'x-anthropic-billing-header: cc_version=1.0; cc_entrypoint=cli; cch={stamp};'},
+                        {'type': 'text', 'text': identity}]
+                    response = await client.post('/v1/messages', json=request, headers={'x-session-id': session})
+                    assert response.status_code == 200, response.text
+                    path, prefix = json.loads(record.read_text())
+                    assert not Path(path).exists() and '调用方系统规则' in prefix
+                    return Path(path), prefix
+
+                path, prefix = await start('one', 'aaa')
+                assert await start('one', 'bbb') == (path, prefix)
+                other, changed = await start('two', 'ccc', '保留这条规则')
+                assert other != path and '保留这条规则' in changed and 'cch=ccc;' in changed
+        finally:
+            await gw.aclose()
+        assert not path.parent.exists()
+    asyncio.run(scenario())
+
+
+def test_parallel_bridges_never_share_a_directory(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch, native_only=True)
+        gw = app.state.gateway
+        paths = []
+        monkeypatch.setattr('orchestra.super_session.session_status',
+                            lambda session: (paths.append(Path(session.cwd)), 0))
+        try:
+            async with client_for(app) as client:
+                for _ in range(2):
+                    response = await client.post('/v1/messages', json=body())
+                    assert response.json()['stop_reason'] == 'tool_use'
+                assert paths[0] != paths[1] and all(path.is_dir() for path in paths)
+        finally:
+            await gw.aclose()
+        assert all(not path.exists() for path in paths)
+    asyncio.run(scenario())
+
+
+def test_native_size_limit_uses_received_bytes_not_client_header(tmp_path, monkeypatch):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch, native_only=True, mode='text')
+        try:
+            async with client_for(app) as client:
+                request = body()
+                request['messages'][0]['content'] = '中' * 1_400_000
+                raw = json.dumps(request, ensure_ascii=False).encode()
+                assert len(raw) < 8 * 1024 * 1024 < len(json.dumps(request))
+                result = await client.post('/v1/messages', content=raw,
+                    headers={'content-type': 'application/json', 'content-length': '100'})
+                assert result.status_code == 400 and '8MiB' in result.text
+                assert not (tmp_path / 'request.json').exists()
+        finally:
+            await app.state.gateway.aclose()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('server_search', [False, True])
+def test_tool_round_usage_and_continuation(tmp_path, monkeypatch, stream, server_search):
+    async def scenario():
+        app = make_app(tmp_path, monkeypatch, native_only=True)
+        gw = app.state.gateway
+        worker = WORKER.replace("'message':{'model':'claude-opus-5-5'}",
+            "'message':{'model':'claude-opus-5-5','usage':{'input_tokens':4,'cache_read_input_tokens':99,'cache_creation_input_tokens':7}}")
+        worker = worker.replace("'input_tokens':10,'output_tokens':5", "'input_tokens':10,'output_tokens':5,'cache_read_input_tokens':120,'cache_creation_input_tokens':9")
+        request = body(stream)
+        del request['tools'][0]['description']
+        if server_search:
+            async def search(query, definition):
+                return [{'type': 'web_search_result', 'title': query, 'url': 'https://example.org'}]
+
+            monkeypatch.setattr('orchestra.native_messages.search_web', search)
+            worker = worker.replace("{'file_path':'input.txt'}", "{'query':'synthetic'}")
+            request['tools'] = [{'type': 'web_search_20250305', 'name': 'web_search'}]
+        (tmp_path / 'claude').write_text(worker.replace('#!PYTHON', '#!' + sys.executable))
+        try:
+            async with client_for(app) as client:
+                first = await client.post('/v1/messages', json=request)
+                assert first.status_code == 200, first.text
+                if stream:
+                    frames = [json.loads(line[6:]) for line in first.text.splitlines() if line.startswith('data: ')]
+                    usage = next(f['usage'] for f in frames if f['type'] == 'message_delta')
+                    blocks = [f['content_block'] for f in frames if f['type'] == 'content_block_start']
+                else:
+                    usage = first.json()['usage']
+                    blocks = first.json()['content']
+                if server_search:
+                    assert any(b['type'] == 'web_search_tool_result' for b in blocks)
+                    assert usage == {'input_tokens': 10, 'output_tokens': 5,
+                                     'cache_read_input_tokens': 120, 'cache_creation_input_tokens': 9}
+                    return
+                call = next(b for b in blocks if b['type'] == 'tool_use')
+                assert (usage['input_tokens'], usage['cache_read_input_tokens'], usage['cache_creation_input_tokens']) == (4, 99, 7)
+                request['stream'] = False
+                request['tools'][0].update(type='custom', description='')
+                request['messages'] += [{'role': 'assistant', 'content': [call]},
+                    {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': call['id'], 'content': 'ok'}]}]
+                last = await client.post('/v1/messages', json=request)
+                assert last.json()['stop_reason'] == 'end_turn'
+                assert last.json()['usage'] == {'input_tokens': 6, 'output_tokens': 5,
+                    'cache_read_input_tokens': 21, 'cache_creation_input_tokens': 2}
+                assert not gw.native_messages.sessions
+        finally:
+            await gw.aclose()
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('native_only', [False, True])
 def test_same_frontend_tool_round_trip(tmp_path, monkeypatch, native_only):
     async def scenario():

@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
+from pathlib import Path
 import re
+import tempfile
 import time
 import uuid
 
@@ -27,8 +30,15 @@ def prompt_messages(messages):
 
 def _catalog(tools):
     # 缓存、延迟加载和目录顺序不改变工具身份；实际定义（包括 server tool 约束）保持不变。
-    return {tool["name"]: {k: v for k, v in tool.items() if k not in {"cache_control", "defer_loading"}}
-            for tool in sorted(tools, key=lambda item: item["name"])}
+    catalog = {}
+    for tool in tools:
+        spec = {k: v for k, v in tool.items() if k not in {"cache_control", "defer_loading"}}
+        if spec.get("type", "custom") == "custom":
+            # 与工具适配器的默认值一致，显式补齐默认值不能触发整段历史重启。
+            spec.setdefault("type", "custom")
+            spec.setdefault("description", "")
+        catalog[tool["name"]] = spec
+    return catalog
 
 
 def _catalog_continuation(session, previous, current):
@@ -392,6 +402,18 @@ def _usage(raw):
     return Usage(**values) if values else None
 
 
+def _sample_usage(raw, previous):
+    # CliWeave 的 tool 和 done 各报一次采样增量。只有服务端搜索可能让一个 HTTP
+    # 请求包含多次采样；JSON 和 SSE 渲染器均需要累计值。
+    usage = _usage(raw)
+    if previous is not None and usage is not None:
+        usage.input += previous.input
+        usage.output += previous.output
+        usage.cache_read += previous.cache_read
+        usage.cache_write += previous.cache_write
+    return usage
+
+
 class NativeMessages:
     def __init__(self, gateway):
         self.gateway = gateway
@@ -400,12 +422,34 @@ class NativeMessages:
         self._inflight_results = set()
         self._bg_tasks = set()
         self.codec = AnthropicCodec()
+        self._workspace_root = None
         self.cooldowns = {}  # 仅记录原生 CLI 明确返回的额度/限流拒绝，不把未知当耗尽。
 
     async def aclose(self):
         sessions, self.sessions = self.sessions, {}
         bg, self._bg_tasks = list(self._bg_tasks), set()
         await asyncio.gather(*(session.close() for session in sessions.values()), *bg)
+        if self._workspace_root is not None:
+            self._workspace_root.cleanup()
+            self._workspace_root = None
+
+    def _new_bridge(self, key, target, timeout=600):
+        from .claude_bridge import ClaudeBridgeSession
+        from .engine import GatewayError
+
+        try:
+            session = ClaudeBridgeSession(target, timeout)
+        except ValueError as exc:
+            raise GatewayError(503, "native_plugin_unavailable", str(exc)) from exc
+        if hasattr(session, "workspace_path"):
+            # 只固定空目录的路径。CliWeave 原子占用并发槽并逐次清理，socket 与文件仍然独立。
+            if self._workspace_root is None:
+                self._workspace_root = tempfile.TemporaryDirectory(prefix="orchestra-cw-")
+                self._workspace_key = uuid.uuid4().bytes
+            identity = json.dumps([*key[:2], target.id, target.model]).encode()
+            slot = hashlib.blake2b(identity, key=self._workspace_key, digest_size=16)
+            session.workspace_path = Path(self._workspace_root.name) / slot.hexdigest()
+        return session
 
     async def remove(self, key, session):
         if self.sessions.get(key) is session:
@@ -446,13 +490,9 @@ class NativeMessages:
                                        spec.cache_domain, result.model)
 
     async def _continue_with_catalog(self, key, previous, body):
-        from .claude_bridge import ClaudeBridgeSession
         from .engine import GatewayError
 
-        try:
-            session = ClaudeBridgeSession(previous.target, previous.spec.timeout)
-        except ValueError as exc:
-            raise GatewayError(503, "native_plugin_unavailable", str(exc)) from exc
+        session = self._new_bridge(key, previous.target, previous.spec.timeout)
         await session.lock.acquire()
         # Keep the outstanding ID registered while replacing the CLI. The new
         # process imports the completed result as history and offers the new tools.
@@ -684,7 +724,7 @@ class NativeMessages:
         logging.getLogger(__name__).warning("native_bridge_limit request_id=%s target=%s cooldown=%.1f; no current-round content/tool emitted, continuing pool",
             request_id, target_id, delay)
 
-    async def handle(self, protocol, body, headers, query, request_id, request_context):
+    async def handle(self, protocol, body, headers, query, request_id, request_context, *, wire_bytes=None):
         from .engine import GatewayError, _ActiveStream
         if protocol != "anthropic":
             raise GatewayError(400, "unsupported_protocol", "完整原生模型池当前使用Anthropic Messages入口")
@@ -708,9 +748,12 @@ class NativeMessages:
             if (not isinstance(choice, dict) or choice.get("type") not in {"auto", "none", "any", "tool"}
                     or (choice.get("type") == "tool" and choice.get("name") not in {t["name"] for t in tools})):
                 raise ValueError("不支持的tool_choice或未知工具名称")
-            # 保留原有 ASCII 转义后的 8 MiB 上限；每个字符恰好一字节，不再复制整包。
-            if len(json.dumps(body, ensure_ascii=True)) > 8 * 1024 * 1024:
-                raise ValueError("原生模型请求超过8MiB")
+            # 未改写的 JSON：字符转义最多 6 倍，分隔符最多 2 倍，浮点数最短 3 字节、
+            # 重编码最多 24 字节。只用实际收包长度排除必然合规的小包，不信 Content-Length。
+            limit = 8 * 1024 * 1024
+            if wire_bytes is None or wire_bytes * 8 > limit:
+                if len(json.dumps(body, ensure_ascii=True)) > limit:
+                    raise ValueError("原生模型请求超过8MiB")
             results = _tool_results(body)
             history = _join_last_assistant(body) if results else body
             # 执行续接身份不能包含可变的系统提示或工具目录。客户端会移动缓存
@@ -819,7 +862,7 @@ class NativeMessages:
             rejections = {}
             for target_id in selection_order:
                 target = self.gateway.cfg.execution_targets[target_id]
-                from .claude_bridge import ClaudeBridgeSession, bridges
+                from .claude_bridge import bridges
 
                 if bridges(self.gateway.cfg, target):
                     cooldown = self.cooldowns.get(target_id, 0) - time.time()
@@ -829,10 +872,7 @@ class NativeMessages:
                             recovery_limit = GatewayError(429, "rate_limit", "Claude 原生通道正在额度冷却",
                                                           retry_after_s=cooldown)
                         continue
-                    try:
-                        session = ClaudeBridgeSession(target)
-                    except ValueError as exc:
-                        raise GatewayError(503, "native_plugin_unavailable", str(exc)) from exc
+                    session = self._new_bridge(key, target)
                     self.sessions[key] = session
                     await session.lock.acquire()
                     try:
@@ -1012,6 +1052,7 @@ class NativeMessages:
         async def events():
             nonlocal handed_off
             parked = False
+            sampled = None
             deadline = time.monotonic() + session.spec.timeout
             yield Event("start", id="msg_" + uuid.uuid4().hex, model=session.target.model)
             try:
@@ -1032,6 +1073,11 @@ class NativeMessages:
                                 or (session.choice.get("type") == "tool" and event.get("name") != session.choice["name"])):
                             raise ValueError("上游请求了未声明或本轮禁止的客户端工具")
                         session.tool_seen = True
+                        if session.target.channel == "claude-official":
+                            usage = _sample_usage(event.get("usage"), sampled)
+                            if usage is not None:
+                                sampled = usage
+                                yield Event("usage", usage=usage)
                         definition = next(tool for tool in session.tools if tool["name"] == event["name"])
                         if definition.get("type") == "web_search_20250305":
                             search_id = "srvtoolu_" + uuid.uuid4().hex
@@ -1074,7 +1120,7 @@ class NativeMessages:
                             raise ValueError("原生后端终态未满足成功契约")
                         if session.choice.get("type") in {"any", "tool"} and not session.tool_seen:
                             raise ValueError("模型未满足本轮必须调用工具的要求")
-                        usage = _usage(event.get("usage"))
+                        usage = _sample_usage(event.get("usage"), sampled)
                         if usage is not None:
                             yield Event("usage", usage=usage)
                         yield Event("stop", stop=event.get("stop_reason") or "end_turn")

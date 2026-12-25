@@ -90,6 +90,9 @@ def test_tool_search_expands_catalog_and_offers_discovered_tool(tmp_path, monkey
                 found = next(block for block in resumed_payload["content"] if block["type"] == "tool_use")
                 assert found["name"] == "LookupRecord" and found["input"] == {"record": "synthetic"}
                 assert found["id"] != call["id"] and original.process.returncode is not None
+                replacement = next(iter(gateway.native_messages.sessions.values()))
+                assert replacement.workspace_path == original.workspace_path
+                assert replacement._tmp.name != original._tmp.name
                 assert not (tmp_path / "request.json.replayed").exists()
                 recorded = json.loads((tmp_path / "request.json").read_text())
                 assert recorded["messages"] == request["messages"]
