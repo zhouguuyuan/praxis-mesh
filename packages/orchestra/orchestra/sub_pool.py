@@ -66,9 +66,12 @@ def _prestart_unavailable(result: dict) -> bool:
 
 def run_pool(cfg, prompt: str, cwd: str, timeout: float,
              gateway_url: str | None = None, *, order=None, policy=None,
-             consult_bridge: bool = False) -> tuple[dict, int, str]:
+             consult_bridge: bool = False, dispatch=None) -> tuple[dict, int, str]:
     """按完整 canonical 顺序选择一次真实任务；显式目标仍由 run_target 持有。"""
     canonical = cfg.model_pools.get(POOL, ())
+    if dispatch is not None:
+        order, policy = dispatch.order(cfg), dispatch.policy
+        consult_bridge = dispatch.host_channel == 'gateway' and getattr(cfg, 'settings', {}).get('native_claude_bridge')
     order = canonical if order is None else tuple(order)
     if len(order) != len(canonical) or set(order) != set(canonical):
         return {"status": "error", "error": {"code": "invalid_order", "message": "派工顺序必须保留完整 canonical 池"}}, 2, ""
@@ -88,6 +91,10 @@ def run_pool(cfg, prompt: str, cwd: str, timeout: float,
         target = cfg.execution_targets[target_id]
         from .backend_plugins import seatmux_enabled
 
+        worker = dispatch.worker(target) if dispatch else None
+        if dispatch and not worker:
+            selection['skipped'].append({'target_id': target_id, 'reason': 'incompatible_executor'})
+            continue
         if target.agent == "agy" and not seatmux_enabled(cfg):
             selection["skipped"].append({"target_id": target_id, "reason": "backend_plugin_disabled"})
             continue
@@ -113,7 +120,7 @@ def run_pool(cfg, prompt: str, cwd: str, timeout: float,
         # SeatMux 的 run --account auto 自行刷新过期官方快照并原子选号。
         # 此处不另刷快照/复制租约/提前把 stale 当作耗尽。
         result, code, diagnostic = run_target(
-            target, cfg.external_sub, prompt, cwd, timeout, gateway_url,
+            target, cfg.external_sub, prompt, cwd, timeout, gateway_url, worker,
         )
         if diagnostic:
             diagnostics.append(diagnostic)

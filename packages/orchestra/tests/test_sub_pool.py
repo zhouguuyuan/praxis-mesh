@@ -179,7 +179,7 @@ def test_cli_default_uses_complete_pool_and_explicit_model_stays_fixed(cfg, tmp_
     from orchestra import cli, sub_executor
     monkeypatch.setattr(cli, "_load", lambda _: cfg)
     calls = []
-    monkeypatch.setattr(sub_pool, "run_pool", lambda *a: (calls.append("pool") or {"status": "success"}, 0, ""))
+    monkeypatch.setattr(sub_pool, "run_pool", lambda *a, **kw: (calls.append("pool") or {"status": "success"}, 0, ""))
     monkeypatch.setattr(sub_executor, "run_target", lambda t, *a: (calls.append(t.id) or {"status": "success"}, 0, ""))
     for model in (None, "hydrogen4"):
         monkeypatch.setattr(cli.sys, "stdin", io.StringIO("read task"))

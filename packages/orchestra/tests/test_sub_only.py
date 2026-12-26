@@ -98,10 +98,13 @@ def test_runtime_for_passes_sub_only_to_external_binding(monkeypatch, tmp_path):
                         captured.append(True) or ["python", "-m", "orchestra.cli", "sub"])
     from praxismesh.runtime.process import RuntimeRequest
 
-    runtime = deployment.runtime_for("orchestra", tmp_path, sub_only=True)
+    runtime = deployment.runtime_for("orchestra", tmp_path, sub_only=True, harness="pi",
+                                     host_channel="gateway", executor="pi")
     request = RuntimeRequest("run-1", "task", str(tmp_path), timeout=10)
     command = runtime.command(request)
-    assert command[-1] == "--sub-only"
+    assert command[-7:] == ["--harness", "pi", "--host-channel", "gateway", "--executor", "pi", "--sub-only"]
+    with pytest.raises(ValueError, match="executor"):
+        deployment.runtime_for("orchestra", tmp_path, executor="--status")
     assert captured == [True]
 
 

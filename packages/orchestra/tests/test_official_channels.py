@@ -100,6 +100,21 @@ def test_sub_dispatch_plan_never_reads_stdin_or_starts_clients(tmp_path, monkeyp
     assert payload["order"] == ["official", "cpa"] and payload["executed"] is False
 
 
+def test_pi_env_applies_only_without_explicit_override(tmp_path, monkeypatch, capsys):
+    args = ['sub', '--config', str(config_file(tmp_path)), '--dispatch-plan']
+    monkeypatch.setenv('ORCHESTRA_HOST', 'pi')
+    monkeypatch.setenv('ORCHESTRA_HOST_CHANNEL', 'gateway')
+    assert cli.main(args) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan['host'] == 'pi' and plan['route']['model'] == 'agentos-subordinate'
+    assert plan['host_channel'] == 'gateway' and plan['targets'][0]['worker'] == 'pi'
+    monkeypatch.setenv('ORCHESTRA_HOST', 'invalid')
+    assert cli.main(args) == 2 and '未知宿主' in capsys.readouterr().err
+    assert cli.main(args + ['--harness', 'claude-code']) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan['host_channel'] is None and plan['targets'][0]['worker'] == 'claude-code'
+
+
 def test_official_headless_sub_uses_native_auth_and_preserves_real_terminal_result(tmp_path, monkeypatch):
     cfg = GatewayConfig.load(config_file(tmp_path))
     marker = tmp_path / "native-was-run"
@@ -163,6 +178,9 @@ def test_candidate_registration_pool_cas_and_auth_api_guards(tmp_path):
                 plan = (await client.get('/admin/sub-dispatch?harness=claude-code&host_channel=claude-official')).json()
                 assert plan['order'] == ['official', 'cpa'] and plan['executed'] is False
                 assert plan['targets'][0]['recommended'] == 'native_agent'
+                pi = (await client.get('/admin/sub-dispatch?harness=pi&executor=pi&target_id=cpa')).json()
+                assert pi['order'] == ['cpa'] and pi['targets'][0]['worker'] == 'pi' and not pi['executed']
+                assert (await client.get('/admin/sub-dispatch?executor=invalid')).status_code == 422
                 for origin in [None, "http://outside.invalid"]:
                     auth = await client.post("/admin/official-auth/login", json={},
                         headers={} if origin is None else {"Origin": origin})

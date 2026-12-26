@@ -469,8 +469,16 @@ def runtime_for(name, home, *, sub_only=False, **options):
     channel = options.pop("channel", None)
     if mode not in {"managed", "native"}:
         raise ValueError("插件执行模式只支持 managed/native")
-    if sub_only and (name != "orchestra" or mode != "managed"):
-        raise PluginError("unsupported_deployment", "sub_only 仅适用于 Orchestra managed Runtime")
+    # 不导入可选发行包；仅透传已知选项，具体组合由绑定的 Orchestra CLI 统一判定。
+    dispatch_args = []
+    for option in ("harness", "host_channel", "executor"):
+        value = options.pop(option, None)
+        if value is not None:
+            if not isinstance(value, str) or not value or value.startswith("-") or not value.isprintable():
+                raise ValueError(f"{option} 需要非空客户端或通道标识，不能是命令选项")
+            dispatch_args.extend(["--" + option.replace("_", "-"), value])
+    if (sub_only or dispatch_args) and (name != "orchestra" or mode != "managed"):
+        raise PluginError("unsupported_deployment", "sub_only 和客户端派工选项仅适用于 Orchestra managed Runtime")
     if mode == "native":
         _check_deployment(manager, plugin, require_config=False)
         selected = spec.get("native")
@@ -522,6 +530,7 @@ def runtime_for(name, home, *, sub_only=False, **options):
                         raise PluginError("service_not_ready", "托管模式须先启动插件自有服务或显式指定端点；不会自动连接其他网关")
                     values["{config}"] = str(Path(values["{config}"]).resolve(strict=True))
                 command = [self.executable, "-I", "-m", selected["module"], *[values.get(arg, arg) for arg in selected["arguments"]]]
+            command.extend(dispatch_args)
             if sub_only:
                 command.append("--sub-only")
             if request.model:

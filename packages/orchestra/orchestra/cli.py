@@ -874,48 +874,26 @@ def cmd_sub(args) -> int:
 
     from .external_sub import external_status, run_external_sub, validate_allowed_tools
     from .resource_admission import run_admitted
-    from .sub_executor import run_target
-
-    cfg = _load(args)
+    from .sub_executor import SubTask
     from .backend_plugins import seatmux_enabled
-    from .dispatch import dispatch_plan, ordered_targets
-
-    sub_only = bool(getattr(args, "sub_only", False))
-    harness, host_channel = getattr(args, "harness", None), getattr(args, "host_channel", None)
-    canonical_pool = tuple(cfg.model_pools.get("agentos-subordinate", ()))
-    if sub_only:
-        if not canonical_pool:
-            print("--sub-only 要求当前配置的 agentos-subordinate canonical 池非空；未启动任务", file=sys.stderr)
-            return 2
-        if any(target_id not in cfg.execution_targets for target_id in canonical_pool):
-            print("--sub-only 的 canonical 池引用了未知执行目标；未启动任务", file=sys.stderr)
-            return 2
-        if args.model is not None and args.model not in canonical_pool:
-            print(f"--sub-only 的 --model 必须属于 agentos-subordinate canonical 池：{args.model}", file=sys.stderr)
-            return 2
-        order = list(canonical_pool)
-    else:
-        order = ordered_targets(cfg, harness=harness, host_channel=host_channel)
+    from .dispatch import Dispatch
     from .execution_policy import load_policy
 
+    cfg = _load(args)
     try:
-        policy = load_policy(getattr(args, "policy", None))
+        policy = load_policy(getattr(args, 'policy', None))
+        dispatch = Dispatch.from_env(harness=getattr(args, 'harness', None),
+                                     host_channel=getattr(args, 'host_channel', None),
+                                     executor=getattr(args, 'executor', 'auto'), policy=policy,
+                                     sub_only=bool(getattr(args, 'sub_only', False)))
+        if not args.status:
+            dispatch.order(cfg, args.model)
+        if getattr(args, 'dispatch_plan', False):
+            print(json.dumps(dispatch.plan(cfg, args.model), ensure_ascii=False))
+            return 0
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    if not policy.prefer_same_harness:
-        order = list(cfg.model_pools.get("agentos-subordinate", ()))
-    if getattr(args, "dispatch_plan", False):
-        ids = [args.model] if args.model else order
-        if any(target_id not in cfg.execution_targets for target_id in ids):
-            print("派工声明引用了未知执行目标", file=sys.stderr)
-            return 2
-        print(json.dumps({"pool": "agentos-subordinate", "order": ids, "executed": False,
-                          "policy": policy.public(),
-                          "targets": [dispatch_plan(cfg.execution_targets[target_id], harness=harness,
-                                                    host_channel=host_channel, policy=policy) for target_id in ids]},
-                         ensure_ascii=False))
-        return 0
     try:
         allowed_tools = validate_allowed_tools(getattr(args, "allow_tool", []))
     except ValueError as exc:
@@ -928,6 +906,11 @@ def cmd_sub(args) -> int:
         if cfg.external_sub is None:
             print("--allow-tool 需要已配置的 SeatMux；不会忽略授权参数或修改其他运行时权限", file=sys.stderr)
             return 2
+        if dispatch.client not in ('target', 'agy') or (args.model is not None and
+                getattr(cfg.execution_targets.get(args.model), 'agent', None) != 'agy'):
+            print('--allow-tool 仅适用于 SeatMux/agy 目标', file=sys.stderr)
+            return 2
+        dispatch = replace(dispatch, executor='agy')
         cfg = replace(cfg, external_sub=replace(cfg.external_sub, allowed_tools=allowed_tools))
     pool = cfg.model_pools.get("agentos-subordinate")
     if not pool:
@@ -945,7 +928,11 @@ def cmd_sub(args) -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     if not cfg.execution_targets and args.model is None:
-        # 旧配置仍保留原 SeatMux 入口；迁移后才由统一池选择。
+        # 旧配置不能在客户端不兼容时静默启动 SeatMux。
+        import os
+        if dispatch.client not in ('target', 'agy') or os.environ.get('ORCHESTRA_PI_SUB'):
+            print('当前客户端不能派发旧版 SeatMux 任务', file=sys.stderr)
+            return 2
         if not seatmux_enabled(cfg):
             print("SeatMux 后端插件已停用；未执行或重放任务", file=sys.stderr)
             return 2
@@ -960,50 +947,8 @@ def cmd_sub(args) -> int:
             print(diagnostic, file=sys.stderr)
         print(json.dumps(result, ensure_ascii=False))
         return code
-    if args.model is None:
-        from .sub_pool import run_pool
-        options = {}
-        if host_channel == 'gateway' and cfg.settings.get('native_claude_bridge'):
-            options['consult_bridge'] = True
-        if order != list(cfg.model_pools.get("agentos-subordinate", ())):
-            options["order"] = order
-        if getattr(args, "policy", None):
-            options["policy"] = policy
-        prompt = sys.stdin.read()
-        if sub_only:
-            prompt += ("\n\n严格执行契约：你是 PraxisMesh Super 派发的叶子 Sub。只完成本任务和明确的独占文件范围；"
-                       "不得再派发、委派或启动任何嵌套 Agent/Sub，不得扩大范围。若无法完成，立即如实向主 Agent 上报阻塞与已做工作；"
-                       "不得声称未验证的成功。保持当前执行通道、原生权限和准入规则，不得绕过权限或重放已启动任务。")
-        result, code, diagnostic = run_admitted(policy, lambda: run_pool(
-            cfg, prompt, args.cwd, args.timeout, args.gateway_url, **options,
-        ))
-    else:
-        target = cfg.execution_targets.get(args.model)
-        if target is None:
-            print(
-                f"未知 Sub 目标：{args.model}；可用：{sorted(cfg.execution_targets)}",
-                file=sys.stderr,
-            )
-            return 2
-        if allowed_tools and (target.agent != "agy" or target.gateway != "seatmux"):
-            print("--allow-tool 仅适用于 SeatMux/agy 目标；不会忽略授权参数启动其他运行时", file=sys.stderr)
-            return 2
-        if target.agent == "agy" and not seatmux_enabled(cfg):
-            print("SeatMux 后端插件已停用；未执行或重放任务", file=sys.stderr)
-            return 2
-        try:
-            policy.check(target.channel, "seatmux_acp" if target.agent == "agy" else "headless_cli", args.timeout)
-        except ValueError as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
-        prompt = sys.stdin.read()
-        if sub_only:
-            prompt += ("\n\n严格执行契约：你是 PraxisMesh Super 派发的叶子 Sub。只完成本任务和明确的独占文件范围；"
-                       "不得再派发、委派或启动任何嵌套 Agent/Sub，不得扩大范围。若无法完成，立即如实向主 Agent 上报阻塞与已做工作；"
-                       "不得声称未验证的成功。保持当前执行通道、原生权限和准入规则，不得绕过权限或重放已启动任务。")
-        result, code, diagnostic = run_admitted(policy, lambda: run_target(
-            target, cfg.external_sub, prompt, args.cwd, args.timeout, args.gateway_url,
-        ))
+    result, code, diagnostic = dispatch.run(
+        cfg, SubTask(sys.stdin.read(), args.cwd, args.timeout), target_id=args.model, gateway_url=args.gateway_url)
     if diagnostic:
         print(diagnostic, file=sys.stderr, end="" if diagnostic.endswith("\n") else "\n")
     print(json.dumps(result, ensure_ascii=False))
@@ -1206,16 +1151,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--resume", metavar="SESSION_ID", help="显式恢复原生会话；不自动迁移上下文或账号")
     p.set_defaults(func=cmd_super)
 
-    p = sub.add_parser(
-        "sub",
-        help="统一 Sub 任务：按 execution_targets 选择目标；Hydrogen 走 SeatMux/agy，"
-        "WK/CPA 走官方 Claude Code CLI 的完整工具循环",
-    )
+    from .dispatch import EXECUTORS, HOSTS
+    p = sub.add_parser('sub', help='按宿主客户端派发 Sub，模型和账号由目标目录管理')
     common(p)
     p.add_argument("--cwd", default=str(Path.cwd()), help="具体项目目录，不能是整个HOME")
     p.add_argument("--model", default=None, help="固定 execution_targets 目标 id；省略时按完整 Sub 池做启动前选择")
     p.add_argument("--timeout", type=float, default=600.0, help="任务超时秒数（默认 600）")
-    p.add_argument("--harness", choices=["claude-code", "codex", "gemini", "other"], help="显式声明当前宿主，不从模型名猜测")
+    p.add_argument('--executor', choices=EXECUTORS, default='auto', help='auto 跟随宿主；target 使用目标自带执行器')
+    p.add_argument("--harness", choices=HOSTS, help="显式声明当前宿主，不从模型名猜测")
     p.add_argument("--host-channel", choices=["claude-official", "codex-official", "claude-native", "codex-native", "codex-gateway", "gemini-native", "gateway", "other"], help="宿主当前连接方式")
     p.add_argument("--policy", help="可选执行限制 YAML；在准入和派工之前检查")
     p.add_argument("--dispatch-plan", action="store_true", help="返回宿主原生/无头/SeatMux 派工方式声明，不执行任务")

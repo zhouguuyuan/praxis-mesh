@@ -61,8 +61,9 @@ import json, os, sys, pathlib, time
 if sys.argv[1:] == ['url']:
     print(os.environ['FIXTURE_URL'])
     sys.exit()
+assert os.environ['ORCHESTRA_HOST'] == 'pi' and os.environ['ORCHESTRA_HOST_CHANNEL'] == 'gateway'
 task = sys.stdin.read()
-assert sys.argv[1:] == ['sub', '--harness', 'other', '--host-channel', 'gateway', '--cwd', os.getcwd(), '--timeout', '600', '--gateway-url', os.environ['FIXTURE_URL']]
+assert sys.argv[1:] == ['sub', '--harness', 'pi', '--host-channel', 'gateway', '--cwd', os.getcwd(), '--timeout', '600', '--gateway-url', os.environ['FIXTURE_URL']]
 with open('called', 'a') as log:
     print(task, file=log)
 for _ in range(80):
@@ -74,8 +75,8 @@ else:
 if task == 'denied':
     print(json.dumps(dict(status='error', permission_denials=['read'], error={'code':'permission_denied'})))
     sys.exit(1)
-print(json.dumps(dict(status='success', native_exit_code=0, subtype='success', is_error=False,
-      target_id='fixture', requested_model='synthetic', response='content from sub')))
+print(json.dumps(dict(status='success', native_exit_code=0, native_cli='pi', worker='pi', stop_reason='stop',
+      target_id=None, requested_model='agentos-subordinate', response='content from sub')))
 ''')
     cli.chmod(0o700)
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:

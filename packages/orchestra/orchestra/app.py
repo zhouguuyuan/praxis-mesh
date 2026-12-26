@@ -799,13 +799,14 @@ def create_app(
                 "applies_to": "Orchestra CLI 显式加载的策略与本页计划；HTTP 模型代理不承接完整任务超时"}
 
     @app.get("/admin/sub-dispatch")
-    async def admin_sub_dispatch(harness: str | None = None, host_channel: str | None = None):
-        from .dispatch import dispatch_plan, ordered_targets
+    async def admin_sub_dispatch(harness: str | None = None, host_channel: str | None = None,
+                                 executor: str = 'auto', target_id: str | None = None):
+        from .dispatch import Dispatch
 
-        order = ordered_targets(cfg, harness=harness, host_channel=host_channel, policy=execution_policy)
-        return {"order": order, "executed": False,
-                "targets": [dispatch_plan(cfg.execution_targets[target_id], harness=harness,
-                                          host_channel=host_channel, policy=execution_policy) for target_id in order]}
+        try:
+            return Dispatch(harness, host_channel, executor, execution_policy).plan(cfg, target_id)
+        except ValueError as exc:
+            return JSONResponse({'detail': str(exc)}, status_code=422)
 
     @app.get("/admin/sub-admission")
     def admin_sub_admission():

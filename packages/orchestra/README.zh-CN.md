@@ -53,7 +53,7 @@ orchestra sub --cwd /path/to/project <<'TASK'
 TASK
 ```
 
-- [Pi 接入](docs/pi.md)：Pi 使用 `--harness other --host-channel gateway` 无头派工。网关宿主派发新任务时跳过原生桥已确认仍在冷却的同一官方目标；未知不当作耗尽，不重放已启动任务。
+- [Pi 接入](docs/pi.md)：`orchestra sub --harness pi --host-channel gateway --dispatch-plan` 查看计划。默认由 Pi 无头执行 Sub，网关选推理后端；显式 `--executor target` 才改用目标原生客户端。
 - `execution_targets` 定义 agent、gateway、model、account 与 provider；`model_pools.agentos-superior` / `agentos-subordinate` 定义有序成员。
 - 默认 Super 未启用原生桥时选择池首位。显式启用 `settings.native_claude_bridge: true` 后，交互主会话连接完整池，官方 CLI 的流式回复与工具往返通过同一前端呈现；明确限流且尚未交出内容/工具时才顺流到后继。详见[当前主会话模型池](docs/main-session-pool.md)。显式 `--target` 与 `--channel` 仍可确定选择；独立原生渠道不需要 HTTP 服务。
 - Claude 官方入口默认请求 `claude-opus-5-5`；模型 ID 是请求，不等于服务器已返回的模型证明。

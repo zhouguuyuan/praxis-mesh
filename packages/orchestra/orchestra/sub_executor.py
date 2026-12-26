@@ -190,16 +190,24 @@ def validate_task(prompt: str, cwd: str, timeout: float,
 
 
 def run_target(target: ExecutionTarget, external: ExternalSub | None, prompt: str, cwd: str,
-               timeout: float, gateway_url: str | None = None) -> tuple[dict, int, str]:
+               timeout: float, gateway_url: str | None = None, worker: str | None = None) -> tuple[dict, int, str]:
     """统一选择结果进入同一契约；不自动回退到其他目标。"""
     def done(result: SubResult) -> tuple[dict, int, str]:
-        return result.to_dict(), result.exit_code, result.diagnostic
+        # agent 表示实际执行客户端；target_agent 保留目标声明，二者不同即为跨客户端执行。
+        receipt = result.to_dict()
+        return ({**receipt, 'agent': 'pi' if worker == 'pi' else receipt['agent'],
+                 'target_agent': target.agent, 'worker': worker}, result.exit_code, result.diagnostic)
 
+    from .dispatch import Dispatch
+
+    worker = Dispatch(executor=worker or 'target').worker(target)
     invalid = validate_task(prompt, cwd, timeout, external)
     if invalid is not None:
         return done(_failure(target, *invalid, 2))
     if target.agent == "codex":
         return done(_failure(target, "executor_unavailable", "Codex Sub 结果解析仍阻塞；未启动任务或改用 Claude", 2))
+    if not worker:
+        return done(_failure(target, 'incompatible_executor', '客户端不支持该目标；未启动任务', 2))
     if target.agent == "agy":
         from .external_sub import MODEL
         if (target.gateway != "seatmux" or target.provider is not None or target.model != MODEL
@@ -223,7 +231,11 @@ def run_target(target: ExecutionTarget, external: ExternalSub | None, prompt: st
         if (not target.provider or target.account_ref != target.provider or target.gateway == "seatmux"):
             return done(_failure(target, "invalid_target", "HTTP 目标与账号策略绑定不一致", 2))
         try:
-            executor = NativeAgentExecutor(gateway_url)
+            if worker == 'pi':
+                from .pi_executor import PiExecutor
+                executor = PiExecutor(gateway_url)
+            else:
+                executor = NativeAgentExecutor(gateway_url)
         except ValueError:
             return done(_failure(target, "invalid_gateway", "gateway_url 须为本机 HTTP 网关地址", 2))
     else:

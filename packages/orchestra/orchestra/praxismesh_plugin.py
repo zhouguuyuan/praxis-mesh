@@ -17,7 +17,10 @@ def _runtime_class():
         name = "orchestra"
         executable = "orchestra"
 
-        def __init__(self, home, *, config, gateway_url=None, executable=None):
+        def __init__(self, home, *, config, gateway_url=None, executable=None,
+                     harness=None, host_channel=None, executor='auto'):
+            from .dispatch import Dispatch
+            self.dispatch = Dispatch(harness, host_channel, executor)
             from .service import gateway_url as resolve_gateway_url
 
             super().__init__(home, executable=executable)
@@ -34,6 +37,12 @@ def _runtime_class():
         def command(self, request):
             command = [self.executable, "sub", "--config", str(self.config), "--cwd", str(Path(request.cwd).resolve()),
                        "--timeout", str(request.timeout), "--gateway-url", self.gateway_url]
+            if self.dispatch.harness:
+                command += ['--harness', self.dispatch.harness]
+            if self.dispatch.host_channel:
+                command += ['--host-channel', self.dispatch.host_channel]
+            if self.dispatch.executor != 'auto':
+                command += ['--executor', self.dispatch.executor]
             if request.model:
                 if (not isinstance(request.model, str) or request.model.startswith("-")
                         or any(ord(c) < 32 for c in request.model)):

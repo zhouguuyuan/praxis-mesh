@@ -128,7 +128,7 @@ class ExecutionCoordinator:
     def run(self, task_id, runtime, *, idempotency_key=None, **options):
         fields = {"model", "timeout", "session_id", "access", "terminal", "execution_id",
                   "owner_protection", "execution_mode", "channel", "include_retrieval", "resume_from_run_id",
-                  "subtask", "subtask_key", "subtask_prompt", "sub_only"}
+                  "subtask", "subtask_key", "subtask_prompt", "sub_only", "harness", "host_channel", "executor"}
         if 'resume_from_attempt_id' in options:
             raise ValueError('显式 Attempt 恢复须使用 resume_attempt 和新的 ExecutionGrant')
         if idempotency_key is not None and (options.keys() - fields - {"token", "on_started"}
