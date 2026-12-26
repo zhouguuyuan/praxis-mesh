@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 class IntegrationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    client: Literal["claude-code", "codex"]
+    client: Literal["claude-code", "codex", "pi"]
     scope: Literal["user", "project"] = "project"
     workspace_id: str | None = Field(default=None, min_length=1, max_length=200)
     bundle: Literal["platform", "skills"] = "skills"

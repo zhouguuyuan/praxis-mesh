@@ -133,9 +133,11 @@ def discover(*, user_home=None, project_root=None):
         roots.append((project, "project"))
     result = {"skills": [], "hooks": [], "plugins": [], "warnings": [], "client_loaded": "unverified"}
     enabled = set()
+    from .client_install import CLIENT_ROOTS
+
     for root, scope in roots:
-        for client, directory in (("claude-code", ".claude"), ("codex", ".agents")):
-            _skills(root / directory / "skills", client=client, scope=scope, result=result)
+        for client, layout in CLIENT_ROOTS.items():
+            _skills(root / layout[scope] / "skills", client=client, scope=scope, result=result)
         settings_paths = [root / ".claude/settings.json"]
         if scope == "project":
             settings_paths.append(root / ".claude/settings.local.json")

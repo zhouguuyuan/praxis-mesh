@@ -16,7 +16,13 @@ from pathlib import Path
 
 SCHEMA = "praxismesh.client-install/1"
 LIMIT = 2 * 1024 * 1024
-CLIENTS = ("claude-code", "codex")
+# 安装与只读发现共享同一目录契约。客户端布局不代表运行能力或 Hook 授权。
+CLIENT_ROOTS = {
+    "claude-code": {"user": ".claude", "project": ".claude"},
+    "codex": {"user": ".agents", "project": ".agents"},
+    "pi": {"user": ".pi/agent", "project": ".pi"},
+}
+CLIENTS = tuple(CLIENT_ROOTS)
 
 
 def _safe(path):
@@ -132,7 +138,7 @@ def _conflicts(settings):
 
 
 def _paths(client, root, scope, bundle="platform"):
-    base = root / (".claude" if client == "claude-code" else ".agents")
+    base = root / CLIENT_ROOTS[client][scope]
     settings = base / ("settings.json" if scope == "user" else "settings.local.json") if client == "claude-code" and bundle == "platform" else None
     name = "praxismesh" if bundle == "platform" else "praxismesh-skills"
     receipt = ".praxismesh-integration.json" if bundle == "platform" else ".praxismesh-skills.json"

@@ -22,13 +22,23 @@ PraxisMesh 的客户端接入是一个**显式、可计划、可回退**的本�
 
 Claude Code 使用 `~/.claude/skills`；Codex、[OpenCode](https://opencode.ai/docs/skills/) 和 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md) 共用默认的 `~/.agents/skills`。不推测自定义目录。共享目录沿用 `--client codex` 的收据，即使只检测到 dsh 也一样。重开会话后检查 `praxismesh` 与 `praxismesh-skills`。若要移除自动安装的技能，先用下方 `status` 确认 `data_home` 和 `hook_registered`，再按实际目录分别执行 `uninstall --apply`，两次分别指定 `--bundle platform` 和 `--bundle skills`。显式安装过的 Claude Code 平台接入卸载时也会移除其自有 Hook。
 
+**Pi 和其他客户端。** 平台 CLI、API、MCP 和 `hook --client generic` 不要求安装 Pi 或 Orchestra。技能接入、会话事件与实际任务执行是独立能力。Pi 可显式使用下列命令；它们只管理两个内置技能，不写 Pi 设置、不安装插件、不替其他客户端打开权限。默认布局参考 [Pi Skills](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md)。自定义 `PI_CODING_AGENT_DIR` 不自动猜测；项目级把 `user` 换为 `project`，`--client-home` 指向项目根。已有同名自定义文件时先保留原件，不会自动接管。
+
+```bash
+praxismesh integration plan --client pi --client-home "$HOME" --scope user --bundle platform
+praxismesh integration install --client pi --client-home "$HOME" --scope user --bundle platform --apply
+praxismesh integration status --client pi --client-home "$HOME" --scope user --bundle platform
+```
+
+第二份技能改用 `--bundle skills`。重开 Pi 验证 `/skill:praxismesh`；撤回用 `uninstall` 及相同参数和 `--apply`。需要 Pi 无头派工时另选 [Orchestra 扩展](../packages/orchestra/docs/pi.md)。本层不需要 ACP 桥接进程；[pi-acp](https://github.com/svkozak/pi-acp)（MIT）解决的是编辑器协议转换，而不是技能安装。
+
 接入可以提前部署配置，但不会安装或登录 Claude Code／Codex，不下载模型、不配置账号或授予工具权限。开始真实任务前，使用同一实例的 `praxismesh runtimes` 和客户端自己的安装／登录检查确认执行条件；配置已注册、CLI 存在或 Runtime 能力声明都不等于真实账号、配额和业务任务已经验收。
 
 当前契约为：
 
 ```text
 praxismesh --data-home /instance/data integration plan|install|status|uninstall \
-  --client claude-code|codex --client-home /explicit/root \
+  --client claude-code|codex|pi --client-home /explicit/root \
   [--scope user|project] [--bundle platform|skills] [--apply]
 ```
 
@@ -66,7 +76,7 @@ praxismesh skills --project .
 praxismesh skills --user-home /explicit/home --project /explicit/project
 ```
 
-范围仅限 `.claude/skills`、`.agents/skills`、明确 settings 和启用插件安装记录指向的 `skills/`、`hooks/hooks.json`。允许标准技能目录链接；不递归 vendor 树，不读取会话、凭据或 Provider 配置。每个文件最多读取 256KiB，每个目录／配置列表最多 256 条，格式错误、不可读或截断会保留 `warnings`。只投影技能前言中的名称与用途，不返回技能正文。`client_loaded=unverified` 始终保留：不覆盖 managed／CLI 临时层，也不把静态声明当成运行验证。请在原生客户端实际调用技能、查看 `/hooks` 并验证行为。
+范围仅限 `.claude/skills`、`.agents/skills`、Pi 用户级 `.pi/agent/skills` 和项目级 `.pi/skills`、明确 settings 和启用插件安装记录指向的 `skills/`、`hooks/hooks.json`。允许标准技能目录链接；不递归 vendor 树，不读取会话、凭据或 Provider 配置。每个文件最多读取 256KiB，每个目录／配置列表最多 256 条，格式错误、不可读或截断会保留 `warnings`。只投影技能前言中的名称与用途，不返回技能正文。`client_loaded=unverified` 始终保留：不覆盖 managed／CLI 临时层，也不把静态声明当成运行验证。请在原生客户端实际调用技能、查看 `/hooks` 并验证行为。
 
 ### 可单独安装的技能发现指南
 

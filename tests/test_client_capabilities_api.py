@@ -31,6 +31,16 @@ def test_auth_required_and_discovery_is_read_only(client):
     assert not list(home.iterdir())
 
 
+def test_pi_skill_api_does_not_require_a_runtime(client):
+    api, home = client
+    body = {"client": "pi", "scope": "user", "bundle": "platform", "apply": True}
+    response = api.post("/api/client-integrations/install", json=body)
+    assert response.status_code == 200 and response.json()["status"] == "installed"
+    assert not (home / ".pi/agent/settings.json").exists()
+    assert api.get("/api/client-capabilities").json()["skills"][0]["client"] == "pi"
+    assert api.post("/api/client-integrations/uninstall", json=body).json()["status"] == "removed"
+
+
 def test_project_preview_install_discover_uninstall(client, tmp_path):
     api, home = client
     project = tmp_path / "project"
