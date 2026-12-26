@@ -4,7 +4,7 @@
     {
       "id": "orchestra",
       "repository": "zhouguuyuan/praxis-mesh",
-      "revision": "c61fe265c93b52c16e87154bcfa4deb6f94a7b2f",
+      "revision": "e14012ea6db82b8c757726343f5aee16cdc76c13",
       "version": "0.1.28",
       "description": "PraxisMesh 可选 Orchestra 网关：原生执行、协作派工与资源调度，按需隔离部署。",
       "subdirectory": "packages/orchestra"
