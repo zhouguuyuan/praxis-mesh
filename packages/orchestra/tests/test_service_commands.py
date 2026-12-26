@@ -75,6 +75,34 @@ def test_unknown_unit_drift_is_not_overwritten_or_started(environment, capsys):
     assert not calls
 
 
+def test_status_imports_only_service_and_preserves_public_exports(tmp_path):
+    import subprocess
+    import sys
+
+    # 在新进程中测量实际模块边界，不受 pytest 收集顺序影响。
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import orchestra
+from orchestra import service
+assert service.main(['status', '--home', sys.argv[2]]) == 0
+assert 'orchestra.config' not in sys.modules and 'orchestra.engine' not in sys.modules
+assert set(orchestra.__all__) <= set(dir(orchestra))
+from orchestra import *
+from orchestra import config, engine, types
+assert GatewayConfig is config.GatewayConfig
+assert Gateway is engine.Gateway and GatewayError is engine.GatewayError
+for name in set(orchestra.__all__) - {'GatewayConfig', 'Gateway', 'GatewayError'}:
+    assert globals()[name] is getattr(types, name)
+assert not hasattr(orchestra, 'unknown_export')
+"""
+    result = subprocess.run(
+        [sys.executable, '-I', '-c', script, str(Path(service.__file__).parents[1]), str(tmp_path / 'instance')],
+        stdout=subprocess.PIPE, text=True, check=True, timeout=15,
+    )
+    assert json.loads(result.stdout)['status'] == 'off'
+
+
 def test_status_off_does_not_start_service(environment, capsys):
     _, calls = environment
     assert service.main(["status"]) == 0
