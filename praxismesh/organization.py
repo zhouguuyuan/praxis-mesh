@@ -788,10 +788,13 @@ class OrganizationService:
                        'supersedes': supersedes, 'data_only': True, 'native_permissions_changed': False})
             return memory
 
-    def invalidate_memory(self, identity):
+    def invalidate_memory(self, org_id, identity):
         with self.store.transaction() as db:
-            self._row('organization_memories', identity)
-            db.execute('UPDATE organization_memories SET valid=0 WHERE id=?', (identity,))
+            record = self._row('organization_memories', identity)
+            if record['organization_id'] != org_id:
+                raise ValueError('Memory does not belong to this organization')
+            self._memory_owner(org_id, record['scope'], record['owner_id'])
+            db.execute('UPDATE organization_memories SET valid=0 WHERE id=? AND organization_id=?', (identity, org_id))
         return Memory(**self._row('organization_memories', identity))
 
     def memories(self, org_id, scope, owner_id, query=''):

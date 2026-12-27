@@ -583,9 +583,9 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
     def override_directive(directive_id: str, body: OverrideInput):
         return call("override_directive", directive_id, **body.model_dump())
 
-    @router.post("/organization-memories/{memory_id}/invalidate")
-    def invalidate_memory(memory_id: str):
-        return call("invalidate_memory", memory_id)
+    @router.post("/organizations/{organization_id}/memories/{memory_id}/invalidate")
+    def invalidate_memory(organization_id: str, memory_id: str):
+        return call("invalidate_memory", organization_id, memory_id)
 
     @router.post("/organization-maintenance/reap")
     def reap():

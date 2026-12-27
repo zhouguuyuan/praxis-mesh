@@ -179,7 +179,7 @@ def test_cli_loads_constraints_without_search_and_tracks_replacement(cli):
     execution = invoke("org", "task", "claim", appointment["id"], appointment["token"], "--task-id", task["id"])
     context = invoke("org", "execution", "context", execution["id"], appointment["token"])
     assert [item["id"] for item in context["instructions"]] == [second["id"]]
-    invoke("org", "memory", "invalidate", second["id"])
+    invoke("org", "memory", "invalidate", organization["id"], second["id"])
     assert invoke("org", "execution", "context", execution["id"], appointment["token"])["instructions"] == []
     directive = invoke("org", "intake", organization["id"], "Accept measured conclusions only", "--request-id", "directive-1",
                        "--intent", "directive", "--role-id", role["id"])

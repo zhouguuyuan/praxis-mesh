@@ -70,7 +70,7 @@ def test_public_scopes_merge_without_private_sibling_invalid_or_instruction_reco
         excluded.append(service.remember(org.id, 'organization', org.id,
                                           QUERY + ': formal constraint, not a knowledge answer', source='Human', kind=kind))
     invalid = service.remember(org.id, 'organization', org.id, QUERY + ': revoked fact', source='Invalidated source')
-    service.invalidate_memory(invalid.id)
+    service.invalidate_memory(org.id, invalid.id)
     excluded.append(invalid)
     result = ask(world)
     assert result['response']['status'] == 'knowledge'
