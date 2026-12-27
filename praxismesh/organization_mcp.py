@@ -38,6 +38,7 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
         org_id, resolved_home = role.organization_id, platform.store.home
         task_id = None
         slice_id = None
+        headed = False
         if execution_id is not None:
             execution = platform.organization.get_execution(execution_id)
             appointment = platform.organization.get_appointment(execution.appointment_id)
@@ -47,6 +48,9 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
                 raise PermissionError("Execution 不属于宿主固定的 Workspace/Role/任职代次")
             platform.organization.build_context(execution_id, token)
             task_id, slice_id = task.id, task.slice_id
+            from .patrol import HEADED_SUPER
+            headed = (execution.run_id is None and
+                      HEADED_SUPER in platform.organization.get_agent(execution.agent_id).capabilities)
 
     try:
         from mcp.server.fastmcp import FastMCP
@@ -171,6 +175,22 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
                 result = api.organization.build_context(execution_id, token)
                 result["inbox"] = visible_messages(api)
                 return result
+
+    if headed:
+        @server.tool()
+        async def patrol_inbox() -> dict[str, Any]:
+            """只读宿主预绑定任务的最新未读巡检数据；不是授权，无互发。"""
+            with platform() as api:
+                scoped_execution(api, active=True)
+                return api.patrol.wait(execution_id, token, timeout=0)
+
+        if enable_execution:
+            @server.tool()
+            async def patrol_ack(message_id: str) -> dict[str, Any]:
+                """确认已接收本任务的指定巡检通知，不代表任务验收。"""
+                with platform() as api:
+                    scoped_execution(api, active=True)
+                    return api.patrol.ack(execution_id, token, message_id)
 
     if enable_execution:
         @server.tool()

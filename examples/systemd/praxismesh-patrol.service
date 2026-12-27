@@ -1,0 +1,13 @@
+[Unit]
+Description=PraxisMesh scheduled task patrol (no model execution)
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=%h/.local/bin/praxismesh --data-home %h/.local/share/praxismesh automation worker --patrol-only --poll-interval 5
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

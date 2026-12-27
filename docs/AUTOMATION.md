@@ -4,6 +4,40 @@
 
 **默认不会执行任何任务。** 新 job 的 `enabled=False`；必须明确启用并调用 `tick()`。构造服务、注册 callback、创建 job 均不会启动线程、守护进程、系统定时器或公网 listener。
 
+## 规划者大任务的巡检信箱
+
+`task_patrol` 是唯一投递方，不是 Agent 互发，也不是项目清理观察者。宿主分解计划时绑定同一组织、工作空间内的正式任务 ID（一个规划者、1–199 个成员，每个任务只归一组），不从目录或角色猜分组。宿主可直接调用 `platform.patrol.schedule(planner.id, [t.id for t in tasks], enabled=True)`，追加用 `platform.patrol.add(planner.id, [new.id])`。CLI 等价示例：
+
+```bash
+praxismesh patrol schedule "$planner" --member "$backend" --member "$review" --enable
+praxismesh automation tick --patrol-only    # 手动验证；已有专用 worker 时不必执行
+praxismesh patrol status "$planner"
+praxismesh automation disable "patrol-$planner"  # 暂停；恢复用 enable
+```
+
+持续运行 `praxismesh automation worker --patrol-only`，到期扫描和已排队消费均只处理巡检，**不要省略过滤参数**。默认目录可用[用户服务示例](../examples/systemd/praxismesh-patrol.service)；安装后 `systemctl --user daemon-reload && systemctl --user enable --now praxismesh-patrol.service`，停止用 `disable --now`。安装包本身不启动服务。默认每 60 秒检查一次，1800 秒无进展提示停滞。`status` 返回最近触发、成员与未读数，`dispatched` 不等于宿主已读；首次巡检的 Task/Run 不计入成员，后续共用该引用，每轮各有 Trigger。规划者终结后立即拒收，下次巡检关闭计划。
+
+- 规划者收到成员任务验收数/总数、状态、当前 Agent、检查点计数、叶子进度及异常。只有 `done/succeeded` 的成员任务算完成，不把叶子成功当验收。成员只收到自身相关的依赖就绪、停滞、叶子异常或待验收提示。未认领的依赖阻塞报给规划者。不会转发私有检查点、目标、工具输出，也不更改任务、任职或执行权限。
+- 每个任务保留最新有效通知，同内容不重复唤醒；变化替代旧通知，问题消失撤信。未读可跨重启；只确认当前 ID，过期确认不会吃掉新信。投递是数据而非指令。避免多个消费者同时驱动同一会话，不能保证外部模型调用恰好一次。
+- 可信宿主仅在确认是有头顶层 Super 时在组织登记 `capabilities=['headed-super']`；普通 Agent、Sub、绑定无头 Run 或失效任职均不可收信。宿主仍负责续租。能力是宿主声明，不是 OS 认证；不可把平台管理凭证、执行身份或宿主工具传给叶子。
+
+### 让空闲会话主动处理
+
+与客户端品牌无关。**在有头宿主内**为已认领的执行持有一个监听协程，前台推理及工具轮次与它共用 `turn_lock`。已有 ACP 会话可直接使用下列适配，不创建新进程或新会话。宿主关闭时取消并等待协程；撤任、停用、拒收等异常需由宿主显示，不自动重放。巡检本身不调用模型；主动唤醒会使用会话原有模型和额度，须在宿主已授权时启用。
+
+```python
+turn_lock = asyncio.Lock()
+watcher = asyncio.create_task(platform.patrol.watch_acp(
+    execution.id, execution.token, turn_lock=turn_lock,
+    connection=connection, session_id=session_id))
+# 其他宿主：platform.patrol.watch(..., turn_lock=turn_lock, wake=wake)
+# async def wake(message) -> bool：送入当前会话并明确接纳后才返回 True。
+```
+
+非 Python 宿主在后台长轮询 `POST /api/executions/{id}/patrol/wait`（`token` 为整数代次，`timeout` 为 0–60 秒，返回 `message` 或 null），忙时先等安全边界再以 `timeout=0` 重读；原生接纳后 `POST .../patrol/ack` 传 `token,message_id`。计划管理为 `POST /api/patrol/{planner_id}/schedule`（`members,enabled,interval_seconds,stale_after`）、`POST .../members`（`members`）和 `GET /api/patrol/{planner_id}`。沿用本地 API 认证。CLI `patrol wait/ack`、预绑定组织 MCP `patrol_inbox` 和执行模式 `patrol_ack` 共享同一未读状态；只注册 MCP 不能唤醒空闲模型。未接入的客户端不注入按键或代发用户指令。
+
+选型：复用现有 SQLite 和 AutomationService，避免另起 [APScheduler](https://github.com/agronholm/apscheduler)（MIT）造成双调度；唤醒复用已有 [ACP Python SDK](https://github.com/agentclientprotocol/python-sdk) 可选依赖，不新增客户端专属信箱或复制第三方代码。回归：`python -m pytest tests/test_patrol.py tests/test_patrol_cli.py tests/test_patrol_policy.py`（完整传输测试需 API、MCP、ACP extras）。
+
 ## 平台消费路径
 
 下面的 callback 使用实际 `Platform.tasks.create()` 与 `Platform.run()`。启用后调用 `tick()` 会执行配置的 Agent，并可能消耗模型额度；只对已经获授权的普通任务使用，不将示例当生产发布授权。

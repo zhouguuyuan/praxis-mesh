@@ -46,6 +46,24 @@ class TokenInput(Input):
     token: int = Field(ge=1, strict=True)
 
 
+class PatrolMembers(Input):
+    members: list[str] = Field(min_length=1, max_length=199)
+
+
+class PatrolSchedule(PatrolMembers):
+    interval_seconds: int = Field(default=60, ge=1, strict=True)
+    stale_after: int = Field(default=1800, ge=1, strict=True)
+    enabled: StrictBool = False
+
+
+class PatrolWait(TokenInput):
+    timeout: float = Field(default=30, ge=0, le=60, allow_inf_nan=False)
+
+
+class PatrolAck(TokenInput):
+    message_id: str = Field(min_length=1, max_length=200)
+
+
 class DispatchBatchInput(TokenInput):
     execute: StrictBool = False
     jobs: list[dict] = Field(min_length=1, max_length=4)
@@ -265,6 +283,31 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
                 return jsonable_encoder(getattr(OrganizationEvolution(service.organization), method)(*args, **kwargs))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "组织演化与当前职责状态冲突；请核对名称和归属，不自动重试") from exc
+
+    @router.post('/patrol/{planner_id}/schedule', status_code=201)
+    def schedule_patrol(planner_id: str, body: PatrolSchedule):
+        with platform() as service:
+            return service.patrol.schedule(planner_id, **body.model_dump())
+
+    @router.post('/patrol/{planner_id}/members')
+    def add_patrol_members(planner_id: str, body: PatrolMembers):
+        with platform() as service:
+            return service.patrol.add(planner_id, body.members)
+
+    @router.get('/patrol/{planner_id}')
+    def patrol_status(planner_id: str):
+        with platform() as service:
+            return service.patrol.status(planner_id)
+
+    @router.post('/executions/{execution_id}/patrol/wait')
+    def wait_patrol(execution_id: str, body: PatrolWait):
+        with platform() as service:
+            return service.patrol.wait(execution_id, **body.model_dump())
+
+    @router.post('/executions/{execution_id}/patrol/ack')
+    def ack_patrol(execution_id: str, body: PatrolAck):
+        with platform() as service:
+            return service.patrol.ack(execution_id, **body.model_dump())
 
     @router.get("/organizations")
     def organizations(workspace_id: str | None = None):

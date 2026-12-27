@@ -154,7 +154,7 @@ class AutomationService:
         elif interval_seconds is not None or next_due_at is not None:
             raise ValueError("只有 interval job 可以设置到期时间")
         encoded = payload_json(config if config is not None else {})
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             if not db.execute("SELECT id FROM workspaces WHERE id=?", (workspace_id,)).fetchone():
                 raise ValueError("工作空间尚未登记")
             if db.execute("SELECT id FROM automation_jobs WHERE id=?", (job_id,)).fetchone():
@@ -166,6 +166,14 @@ class AutomationService:
             self.store.emit(db, "automation.job_created", workspace_id=workspace_id,
                             payload={"job_id": job_id, "enabled": False})
         return self.job(job_id)
+
+    def _callback_filter(self, callback):
+        if callback is None:
+            return None
+        text(callback, "callback filter")
+        if callback not in self.callbacks:
+            raise ValueError("callback 未注册；不会执行未加载的 callback")
+        return callback
 
     def job(self, job_id):
         row = self.store.connection.execute("SELECT * FROM automation_jobs WHERE id=?", (job_id,)).fetchone()
@@ -187,7 +195,7 @@ class AutomationService:
         if type(enabled) is not bool:
             raise ValueError("enabled 必须是明确 bool")
         job = self.job(job_id)
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             db.execute("UPDATE automation_jobs SET enabled=?,updated_at=? WHERE id=?",
                        (int(enabled), finite(self.clock(), "clock"), job_id))
             self.store.emit(db, "automation.job_enabled" if enabled else "automation.job_disabled",
@@ -274,13 +282,17 @@ class AutomationService:
             raise ValueError("已签名 Webhook body 不是有效 JSON object") from exc
         return self._external_trigger(job_id, "webhook", delivery_id, payload)
 
-    def queue_due(self, *, limit=100):
+    def queue_due(self, *, limit=100, callback: str | None = None):
         self._limit(limit)
+        callback = self._callback_filter(callback)
         now = finite(self.clock(), "clock")
         ids = []
         with self.store.transaction() as db:
-            jobs = db.execute("SELECT * FROM automation_jobs WHERE enabled=1 AND trigger_kind='interval' "
-                              "AND next_due_at<=? ORDER BY next_due_at,id LIMIT ?", (now, limit)).fetchall()
+            query = ("SELECT * FROM automation_jobs WHERE enabled=1 AND trigger_kind='interval' "
+                     "AND next_due_at<=?" + (" AND callback=?" if callback is not None else "") +
+                     " ORDER BY next_due_at,id LIMIT ?")
+            params = (now, callback, limit) if callback is not None else (now, limit)
+            jobs = db.execute(query, params).fetchall()
             for job in jobs:
                 interval = job["interval_seconds"]
                 first = job["next_due_at"]
@@ -300,11 +312,15 @@ class AutomationService:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("每次 tick 的 limit 必须为 1–100")
 
-    def _claim(self):
+    def _claim(self, callback: str | None = None):
+        callback = self._callback_filter(callback)
         with self.store.transaction() as db:
-            row = db.execute("SELECT e.*,j.workspace_id,j.callback,j.config_json,j.risk "
-                             "FROM automation_triggers e JOIN automation_jobs j ON j.id=e.job_id "
-                             "WHERE e.state='queued' AND j.enabled=1 ORDER BY e.created_at,e.id LIMIT 1").fetchone()
+            query = ("SELECT e.*,j.workspace_id,j.callback,j.config_json,j.risk "
+                     "FROM automation_triggers e JOIN automation_jobs j ON j.id=e.job_id "
+                     "WHERE e.state='queued' AND j.enabled=1" +
+                     (" AND j.callback=?" if callback is not None else "") +
+                     " ORDER BY e.created_at,e.id LIMIT 1")
+            row = db.execute(query, (callback,) if callback is not None else ()).fetchone()
             if not row:
                 return None
             db.execute("UPDATE automation_triggers SET state='dispatching',owner_id=?,updated_at=? WHERE id=?",
@@ -323,11 +339,12 @@ class AutomationService:
         if not row or row[0] != workspace_id:
             raise ValueError("callback 返回的 Task/Run 不存在、关联不符或属于其他工作空间")
 
-    def run_pending(self, *, limit=100):
+    def run_pending(self, *, limit=100, callback: str | None = None):
         self._limit(limit)
+        callback = self._callback_filter(callback)
         completed = []
         for _ in range(limit):
-            claimed = self._claim()
+            claimed = self._claim(callback)
             if claimed is None:
                 break
             event = AutomationEvent(
@@ -343,10 +360,10 @@ class AutomationService:
                     state = "blocked"
                     error = {"type": "business_authorization_required", "message": "本服务不授予高风险业务执行权"}
                 else:
-                    callback = self.callbacks.get(claimed["callback"])
-                    if callback is None:
+                    registered_callback = self.callbacks.get(claimed["callback"])
+                    if registered_callback is None:
                         raise ValueError("callback 未加载；重启后须由原插件重新注册")
-                    result = callback(self.platform_api, event)
+                    result = registered_callback(self.platform_api, event)
                     self._validate_dispatch(result, event.workspace_id)
                     state = "dispatched"
             except Exception as exc:
@@ -369,17 +386,22 @@ class AutomationService:
             completed.append(self.trigger(event.id))
         return completed
 
-    def tick(self, *, limit=100, idempotency_key=None):
+    def tick(self, *, limit=100, callback: str | None = None, idempotency_key=None):
         """显式重试同一批次时不能消费下一批；后台轮询仍按 Trigger 去重。"""
         from .commands import CommandBus, request
 
+        callback = self._callback_filter(callback)
+
         def dispatch(_):
-            self.queue_due(limit=limit)
-            return self.run_pending(limit=limit)
+            self.queue_due(limit=limit, callback=callback)
+            return self.run_pending(limit=limit, callback=callback)
 
         if idempotency_key is None:
             return dispatch(None)
-        return CommandBus(self.store).dispatch(request('automation.tick', idempotency_key, limit=limit), dispatch)
+        # Keep the historical default command payload unchanged. Filtered keys
+        # carry their filter so a key cannot be reused across callback scopes.
+        payload = {"limit": limit} if callback is None else {"limit": limit, "callback": callback}
+        return CommandBus(self.store).dispatch(request('automation.tick', idempotency_key, **payload), dispatch)
 
     def mark_interrupted(self, trigger_id, *, reason):
         text(reason, "中断原因")

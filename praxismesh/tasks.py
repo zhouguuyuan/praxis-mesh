@@ -149,7 +149,7 @@ class TaskManager:
         return self.get_run(run_id)
 
     def start_run(self, run_id: str) -> Run:
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             run = self.get_run(run_id)
             if run.status != "pending":
                 raise ValueError("只能启动 pending 运行")

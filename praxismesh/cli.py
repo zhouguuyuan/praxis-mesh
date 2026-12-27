@@ -287,6 +287,57 @@ def parser():
     worker.add_argument("--limit", type=int, default=10)
     worker.add_argument("--poll-interval", type=float, default=5)
     worker.add_argument("--max-ticks", type=int, help="可选有限次数；默认持续运行，Ctrl-C 停止")
+    worker.add_argument("--patrol-only", action="store_true", help="仅处理 task_patrol 巡检信箱任务；不执行其他自动化任务")
+    tick.add_argument("--patrol-only", action="store_true", help="仅处理 task_patrol 巡检信箱任务；不执行其他自动化任务")
+    patrol = commands.add_parser(
+        "patrol",
+        help="巡检信箱适配；仅宿主核实的 headed-super capability 顶层 Agent 收信，无互发，不执行模型",
+        description="巡检信箱适配；仅宿主核实的 headed-super capability 顶层 Agent 收信，无互发，不执行模型。",
+        epilog="Examples:\n  praxismesh patrol schedule planner --member member-a --enable\n  praxismesh patrol wait execution-1 3 --timeout 30",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    ).add_subparsers(dest="action", required=True)
+    patrol_schedule = patrol.add_parser(
+        "schedule",
+        help="登记巡检信箱计划；不启动服务或模型",
+        description="登记巡检信箱计划；成员任务可重复指定。",
+        epilog="Example:\n  praxismesh patrol schedule planner --member member-a --member member-b --interval 60 --stale-after 1800 --enable",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    patrol_schedule.add_argument("planner_task_id")
+    patrol_schedule.add_argument("--member", action="append", required=True, help="成员任务 ID；至少一次，可重复")
+    patrol_schedule.add_argument("--interval", type=int, default=60)
+    patrol_schedule.add_argument("--stale-after", type=int, default=1800)
+    patrol_schedule.add_argument("--enable", action="store_true")
+    patrol_add = patrol.add_parser(
+        "add", help="向巡检信箱计划添加成员任务；不启动服务或模型",
+        description="向巡检信箱计划添加成员任务。",
+        epilog="Example:\n  praxismesh patrol add planner --member member-a --member member-b",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    patrol_add.add_argument("planner_task_id")
+    patrol_add.add_argument("--member", action="append", required=True, help="成员任务 ID；至少一次，可重复")
+    patrol_status = patrol.add_parser(
+        "status", help="查看巡检信箱计划状态；不执行模型",
+        epilog="Example:\n  praxismesh patrol status planner",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    patrol_status.add_argument("planner_task_id")
+    patrol_wait = patrol.add_parser(
+        "wait", help="等待本执行的未读巡检通知；不执行模型",
+        epilog="Example:\n  praxismesh patrol wait execution-1 3 --timeout 30",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    patrol_wait.add_argument("execution_id")
+    patrol_wait.add_argument("token", type=int, help="任职代次")
+    patrol_wait.add_argument("--timeout", type=float, default=30, help="等待秒数，范围 0..60，默认 30")
+    patrol_ack = patrol.add_parser(
+        "ack", help="确认已收到巡检消息；不执行模型",
+        epilog="Example:\n  praxismesh patrol ack execution-1 3 message-1",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    patrol_ack.add_argument("execution_id")
+    patrol_ack.add_argument("token", type=int, help="任职代次")
+    patrol_ack.add_argument("message_id")
     models = commands.add_parser("models").add_subparsers(dest="action", required=True)
     suggest = models.add_parser("suggest", help="仅建议能力等级，不选择账号/Provider、不发请求")
     suggest.add_argument("--features", type=Path, required=True)
@@ -650,13 +701,33 @@ def dispatch(args, platform):
                 raise ValueError("max-ticks 必须为正整数")
             count = 0
             while args.max_ticks is None or count < args.max_ticks:
-                dispatched = service.tick(limit=args.limit)
+                if args.patrol_only:
+                    dispatched = service.tick(limit=args.limit, callback="task_patrol")
+                else:
+                    dispatched = service.tick(limit=args.limit)
                 count += 1
-                print(json.dumps({"tick": count, "dispatched": dispatched}, default=_json, ensure_ascii=False), flush=True)
+                if not args.patrol_only or dispatched or count == 1 or args.max_ticks is not None:
+                    print(json.dumps({"tick": count, "dispatched": dispatched}, default=_json, ensure_ascii=False), flush=True)
                 if args.max_ticks is None or count < args.max_ticks:
                     time.sleep(args.poll_interval)
             return None
+        if args.patrol_only:
+            return service.tick(limit=args.limit, idempotency_key=args.idempotency_key, callback="task_patrol")
         return service.tick(limit=args.limit, idempotency_key=args.idempotency_key)
+    if args.command == "patrol":
+        patrol = platform.patrol
+        if args.action == "schedule":
+            return patrol.schedule(args.planner_task_id, args.member,
+                                   interval_seconds=args.interval,
+                                   stale_after=args.stale_after,
+                                   enabled=args.enable)
+        if args.action == "add":
+            return patrol.add(args.planner_task_id, args.member)
+        if args.action == "status":
+            return patrol.status(args.planner_task_id)
+        if args.action == "wait":
+            return patrol.wait(args.execution_id, args.token, timeout=args.timeout)
+        return patrol.ack(args.execution_id, args.token, args.message_id)
     if args.command == "models":
         from .orchestration import TaskFeatures, ModelProfile, Failure, propose
         features = json.loads(args.features.read_text(encoding="utf-8"))

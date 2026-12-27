@@ -575,6 +575,11 @@ class Platform:
             raise GitError("任务已验收；Git 存档未获完整确认，请先检查 Events/ref，不要重跑原任务：" + str(exc)) from exc
         return {"task": task, "git": snapshot}
 
+    @property
+    def patrol(self):
+        from .patrol import Patrol
+        return Patrol(self)
+
     def automation(self, *, clock=time.time):
         from .automation import AutomationService, DispatchResult
         service = AutomationService(self.store, self, clock=clock)
@@ -645,6 +650,8 @@ class Platform:
         service.register("workspace_maintenance", workspace_maintenance)
         from .observer import register as register_observer
         register_observer(service, clock)
+        from .patrol import CALLBACK
+        service.register(CALLBACK, lambda api, event: api.patrol.dispatch(service, event))
         return service
 
     def schedule_observer(self, workspace_id, *, interval_seconds=86400, enabled=False, max_proposals=10,
