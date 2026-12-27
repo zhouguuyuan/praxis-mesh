@@ -44,6 +44,7 @@ from .core.stream import SSESplitter, StreamTranslator, anthropic_stop
 from .events import EventBus, build_notifiers
 from .lifecycle import Lifecycle
 from .providers import PROTOCOL_ANTHROPIC, PROTOCOL_OPENAI, PROTOCOL_RESPONSES, REGISTRY, build as build_adapter
+from .providers.anthropic import offered_tools
 from .providers.base import StreamUsageAccumulator
 from .providers.responses import ResponsesStreamState, validate_request as validate_responses_request
 from .quota.collectors import (
@@ -736,7 +737,8 @@ class Gateway:
         宁可高估（chars/4 已偏保守）。
         """
         caps: set[str] = set()
-        if body.get("tools") or body.get("functions"):
+        if (body.get("tools") or body.get("functions")
+                or (protocol == PROTOCOL_ANTHROPIC and offered_tools(body))):
             caps.add("tool_calling")
         tools = body.get("tools")
         if isinstance(tools, list):
@@ -811,7 +813,7 @@ class Gateway:
         choice = body.get("tool_choice")
         required = (isinstance(choice, dict) and choice.get("type") in ("any", "tool")
                     if protocol == PROTOCOL_ANTHROPIC else choice == "required")
-        if required and not body.get("tools"):
+        if required and not (offered_tools(body) if protocol == PROTOCOL_ANTHROPIC else body.get("tools")):
             raise GatewayError(400, "invalid_request", "强制工具调用需要非空工具目录；未启动模型")
         if protocol == PROTOCOL_RESPONSES:
             try:

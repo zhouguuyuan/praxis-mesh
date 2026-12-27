@@ -27,7 +27,7 @@ def search_body(body):
     return adapted
 
 
-async def handle_search(owner, key, session, body, headers, query, request_id, request_context):
+async def handle_search(owner, key, session, body, headers, query, request_id, request_context, *, offered):
     from .engine import GatewayError
     from .native_messages import NativeResponseStream
 
@@ -119,7 +119,6 @@ async def handle_search(owner, key, session, body, headers, query, request_id, r
                         yield Event("usage", usage=totals)
                         yield Event("stop", stop=reply.stop, text=reply.stop_raw)
                         return
-                    offered = {tool["name"] for tool in request.get("tools", [])}
                     choice = request.get("tool_choice", {"type": "auto"})
                     if (any(part.name not in offered for part in calls)
                             or (calls and choice.get("type") == "none")
@@ -162,6 +161,7 @@ async def handle_search(owner, key, session, body, headers, query, request_id, r
                     # 一次显式工具选择已经履行；否则强制 search 会形成无出口循环。
                     request["tool_choice"] = {"type": "auto"}
                     if exhausted:
+                        offered.difference_update(definitions)
                         request["tools"] = [tool for tool in request["tools"] if tool["name"] not in definitions]
                     request["model"] = selected.alias
                     current = await gateway.handle("anthropic", request, routing_headers, query,

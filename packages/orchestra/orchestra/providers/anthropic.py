@@ -183,6 +183,51 @@ def repair_thinking_history(body: dict) -> dict:
     return {**body, "messages": messages}
 
 
+def offered_tools(body: dict) -> dict[str, dict]:
+    """按声明顺序解析本轮目录，不改写缓存前缀，也不从工具输出或历史调用推断权限。"""
+    tools = body.get("tools")
+    known = {t["name"]: t for t in (tools if isinstance(tools, list) else [])
+             if isinstance(t, dict) and isinstance(t.get("name"), str)}
+    active = known.copy()
+    messages = body.get("messages")
+    groups = [body.get("system")]
+    if isinstance(messages, list):
+        groups.extend(m.get("content") for m in messages if isinstance(m, dict) and m.get("role") == "system")
+    for blocks in groups:
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") not in ("tool_addition", "tool_removal"):
+                continue
+            tool = block.get("tool")
+            if not isinstance(tool, dict):
+                continue
+            if tool.get("type") == "tool_reference":
+                name = tool.get("name")
+                if not isinstance(name, str) or name not in known:
+                    continue
+                if block["type"] == "tool_removal":
+                    active.pop(name, None)
+                else:
+                    active[name] = known[name]
+            elif block["type"] == "tool_addition" and tool.get("type") == "tool_definition":
+                definition = tool.get("definition")
+                if not isinstance(definition, dict):
+                    continue
+                name = definition.get("name")
+                if not isinstance(name, str) or not name:
+                    continue
+                # 服务端工具只能来自已校验的顶层声明，不能被内联客户端工具覆盖。
+                if known.get(name, {}).get("type", "custom") != "custom":
+                    continue
+                if definition.get("type", "custom") == "custom" and isinstance(definition.get("input_schema"), dict):
+                    active[name] = known[name] = definition
+                else:
+                    active.pop(name, None)
+                    known.pop(name, None)
+    return active
+
+
 def lower_inline_tool_additions(body: dict) -> dict:
     """把 inline tool_definition 降级为顶层自定义工具 + tool_reference。
 

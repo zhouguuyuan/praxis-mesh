@@ -96,6 +96,7 @@ settings:
 - HTTP 后继已开始流式输出后失败，保留上游的 SSE `error`；上游没有错误帧时补一个明确失败帧。不抛成无说明的 ASGI 断流，不添加成功终态，不再次提交请求。同协议直通和跨协议翻译共用真实协议终态检查：Anthropic 的 `message_stop` 或 OpenAI 的 `[DONE]`。内容层的 `stop_reason` / `finish_reason` 不替代传输终态，其他协议的终帧也不能证明本协议完成。缺失终态的干净 EOF 仍按失败记录；保留已转发字节、结算已观测用量，但不记成功、不跨目标重放。
 - 请求级错误以 `gateway_request_failed` 记录网关生成的 request ID、协议、状态码和机器错误码，可与响应 `x-gateway-request-id` 对账。日志不记录提示词、工具结果、凭据或错误正文；不合法的错误码只记 `unclassified_error`，不能注入日志行。
 - 直通和跨协议用量只接受非负整数（含合法整数字符串）；负数、布尔值、小数、非有限数及缓存量大于输入总量均按未知处理，不钳制成实测零，也不让计数转换异常打断有效回复。账本保留原有未知用量的估算结算，不因解析失败重放生成。
+- HTTP 后继从顶层 `tools` 开始，依次应用 `system` 和 `role: system` 中的 `tool_addition` / `tool_removal`。引用只能重新启用已知工具，用户文本、历史调用和工具结果不授予权限。流式校验失败可按请求 ID 查 `native_http_stream_failed` 的 `reason`：`unoffered_tool` 查本轮目录，`tool_choice` 查强制选择，`missing_id` / `duplicate_id` / `empty_turn` 查上游工具帧。网关不自动重放。
 - HTTP 后继只有收到 `message_stop` 才登记可续接的工具轮。工具 ID 缺失、重复、工具轮为空或后继越权使用工具时，非流式返回 `502 invalid_http_tool_turn`，流式返回错误帧，不保留伪会话。半开探针请求取消时仅释放自己的名额，不把取消当成成功，不影响新探针。
 - `invalid_tool_result` 仍可能代表结果集合不完整、外来 ID、会话已过期或原生进程因升级丢失。这些情况不以重启原任务来“恢复”。升级前须确认没有正在等待前端结果的原生子进程；代码回退使用保留的上一版安装包，仅重启本实例，不改账号、权限或模型池。
 

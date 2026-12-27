@@ -16,6 +16,7 @@ from .core.ir import Collector, Event, Usage
 from .core.protocols.anthropic import AnthropicCodec
 from .core.sessions import derive
 from .external_sub import native_task_completed
+from .providers.anthropic import offered_tools
 from .router.affinity import scope_key
 from .server_search import SearchError, relay_tool, search_web, validate_search
 from .types import parse_token_count
@@ -544,11 +545,12 @@ class NativeMessages:
             kwargs = {"_http_pool": True} if http_pool else {}
             # 与原生入口共用稳定身份，不能再用可变 system/tools 重新派生 HTTP 绑定。
             routing_headers = {**headers, "x-session-id": key[1]}
+            catalog = offered_tools(body)
             if any(tool.get("type") == "web_search_20250305" for tool in body.get("tools", [])):
                 from .http_search import handle_search
 
                 result = await handle_search(self, key, session, body, headers, query,
-                                             request_id, request_context)
+                                             request_id, request_context, offered=set(catalog))
             else:
                 result = await self.gateway.handle(protocol, {**body, "model": body["model"] if http_pool else session.target.alias}, routing_headers, query,
                     request_id=request_id, request_context=request_context, **kwargs)
@@ -563,23 +565,34 @@ class NativeMessages:
             raise
 
         choice = body.get("tool_choice", {"type": "auto"})
-        offered = {tool["name"] for tool in body.get("tools", []) if tool.get("type", "custom") == "custom"}
+        offered = {name for name, tool in catalog.items() if tool.get("type", "custom") == "custom"}
+        rejection = None
+
+        def reject(reason, message):
+            nonlocal rejection
+            rejection = reason
+            raise GatewayError(502, "invalid_http_tool_turn", "HTTP 后继" + message)
 
         def observe_block(block):
             if not isinstance(block, dict):
-                raise GatewayError(502, "invalid_http_tool_turn", "HTTP 后继内容块格式错误")
+                reject("invalid_block", "内容块格式错误")
             if block.get("type") != "tool_use":
                 return
             call_id, name = block.get("id"), block.get("name")
-            if (not isinstance(call_id, str) or not call_id or call_id in session.pending
-                    or not isinstance(name, str) or name not in offered or choice["type"] == "none"
-                    or (choice["type"] == "tool" and choice["name"] in offered and name != choice["name"])):
-                raise GatewayError(502, "invalid_http_tool_turn", "HTTP 后继工具 ID 缺失、重复或工具未授权")
+            if not isinstance(call_id, str) or not call_id:
+                reject("missing_id", "工具 ID 缺失或无效")
+            if call_id in session.pending:
+                reject("duplicate_id", "工具 ID 重复")
+            if not isinstance(name, str) or name not in offered:
+                reject("unoffered_tool", "工具未授权：不在本轮客户端工具目录中")
+            if (choice["type"] == "none" or (choice["type"] == "tool" and choice["name"] in offered
+                                            and name != choice["name"])):
+                reject("tool_choice", "工具未授权：不符合本轮 tool_choice")
             session.pending.add(call_id)
 
         def require_calls():
             if not session.pending:
-                raise GatewayError(502, "invalid_http_tool_turn", "HTTP 后继工具轮没有客户端调用")
+                reject("empty_turn", "工具轮没有客户端调用")
 
         if result.stream is None:
             reply = result.body or {}
@@ -636,10 +649,11 @@ class NativeMessages:
                     renderer = self.codec.stream_renderer(body["model"])
                     for frame in renderer.feed(Event("error", status=getattr(exc, "status", 502),
                             code=getattr(exc, "code", "upstream_stream_failed"),
-                            text="HTTP 后继流中断；本回合未重放，请检查上游状态")):
+                            text=f"{exc.message}；本回合未重放" if rejection else "HTTP 后继流中断；本回合未重放，请检查上游状态")):
                         yield frame
                 logging.getLogger(__name__).warning(
-                    "native_http_stream_failed request_id=%s; no replay", request_id)
+                    "native_http_stream_failed request_id=%s reason=%s; no replay", request_id,
+                    rejection or type(exc).__name__)
             finally:
                 try:
                     await upstream.aclose()
@@ -744,9 +758,10 @@ class NativeMessages:
                         validate_search(tool)
                     except SearchError as exc:
                         raise GatewayError(400, "unsupported_server_tool", str(exc)) from exc
+            catalog = offered_tools(body)
             choice = body.get("tool_choice", {"type": "auto"})
             if (not isinstance(choice, dict) or choice.get("type") not in {"auto", "none", "any", "tool"}
-                    or (choice.get("type") == "tool" and choice.get("name") not in {t["name"] for t in tools})):
+                    or (choice.get("type") == "tool" and choice.get("name") not in catalog)):
                 raise ValueError("不支持的tool_choice或未知工具名称")
             # 未改写的 JSON：字符转义最多 6 倍，分隔符最多 2 倍，浮点数最短 3 字节、
             # 重编码最多 24 字节。只用实际收包长度排除必然合规的小包，不信 Content-Length。
@@ -774,7 +789,7 @@ class NativeMessages:
                     or len(set(ids)) != len(ids)):
                 raise GatewayError(400, "invalid_tool_result", "工具ID须为唯一的非空字符串")
             result_ids = set(ids)
-        if _readonly_snapshot(history, result_ids, tools, choice):
+        if _readonly_snapshot(history, result_ids, catalog, choice):
             # 快照只读，既不消费也不占用主会话的结果。
             body = {**body, "tools": [], "tool_choice": {"type": "none"}}
             results = []
