@@ -43,6 +43,14 @@ def recorded(world, receipt, *, task=None, internal=None, included=False):
     return task, execution, run
 
 
+def test_canonical_token_fields_win_over_mixed_camelcase_aliases(world):
+    _, service, _, org, _, _ = world
+    recorded(world, {'usage': {'input_tokens': 10, 'inputTokens': 7,
+                              'output_tokens': 3, 'outputTokens': 5}})
+    usage = organization_usage(service, org.id)
+    assert usage['reported_tokens'] == {'input_tokens': 10, 'output_tokens': 3}
+
+
 def test_independent_receipts_attribute_internal_work_without_registering_agents(world):
     platform, service, _, org, role, agent = world
     task, _, _ = recorded(world, {'cost_usd': 1.25, 'usage': {'input_tokens': 10, 'output_tokens': 4}},
