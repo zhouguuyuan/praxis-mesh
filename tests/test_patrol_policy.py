@@ -40,11 +40,24 @@ def test_progress_recovery_and_normal_running_is_stable(tmp_path):
                         now=now, stale_after=3600)
         assert first == second
         assert first[planner.id]["progress"] == {"completed": 0, "total": 1, "completion_rate": 0.0}
+        assert first[planner.id]['priority'] == 'normal'
+        assert first[planner.id]['action'] == 'review_progress'
+        assert first[planner.id]['status_counts'] == {'running': 1}
         assert first[planner.id]['members'][0]['task_id'] == member.id
+        assert first[planner.id]['members'][0]['execution_id'] == member_execution.id
         assert first[planner.id]['members'][0]['checkpoint_counts'] == {'completed_steps': 1, 'pending_actions': 0}
         assert "private_checkpoint" not in json.dumps(first, ensure_ascii=False)
         assert "must-not-leak" not in json.dumps(first, ensure_ascii=False)
+        assert "activity_at" not in json.dumps(first, ensure_ascii=False)
         assert member.id not in first  # ordinary running is silent
+
+        # A checkpoint heartbeat changes activity time, not the stable patrol payload.
+        platform.organization.checkpoint(member_execution.id, member_lease.token, {
+            "private_checkpoint": "must-not-leak", "completed_steps": ["must-not-leak"], "pending_actions": []
+        })
+        after_checkpoint = decide(platform.store.connection, planner.id, [planner.id, member.id],
+                                  now=time.time(), stale_after=3600)
+        assert after_checkpoint == first
 
         # A new claim sees the prior checkpoint, but patrol still emits only stable status facts.
         platform.organization.release(member_lease.id, member_lease.token)
@@ -72,6 +85,11 @@ def test_timeout_dependency_and_side_task_privacy(tmp_path):
         timed = decide(platform.store.connection, planner.id, [planner.id, member.id],
                        now=100, stale_after=10)
         assert timed[member.id]["kind"] == "stalled"
+        assert timed[member.id]["priority"] == "attention"
+        assert timed[member.id]["action"] == "review_progress"
+        assert timed[member.id]["execution_id"] == member_execution.id
+        assert timed[planner.id]["priority"] == "attention"
+        assert timed[planner.id]["action"] == "review_progress"
 
         # A side task is not in the supplied scope and cannot influence or appear in the result.
         side = platform.organization.create_task(member_lease.role_id, member.workspace_id,
@@ -81,6 +99,7 @@ def test_timeout_dependency_and_side_task_privacy(tmp_path):
         encoded = json.dumps(scoped, ensure_ascii=False)
         assert side.id not in encoded
         assert "SIDE_SECRET" not in encoded
+        assert "activity_at" not in encoded
 
         # Dependency state is scoped and actionable, without copying its public summary or goal.
         source = platform.organization.create_task(member_lease.role_id, member.workspace_id,
@@ -95,9 +114,12 @@ def test_timeout_dependency_and_side_task_privacy(tmp_path):
         platform.organization.finish(member_execution.id, member_lease.token, 'done', {'交付': 'checked'})
         current = platform.organization.claim(member_lease.id, member_lease.token, source.id)
         platform.organization.finish(current.id, member_lease.token, 'done', {'交付': 'checked'})
-        platform.organization.claim(member_lease.id, member_lease.token, dependent.id)
+        dependent_execution = platform.organization.claim(member_lease.id, member_lease.token, dependent.id)
         ready = decide(platform.store.connection, planner.id, [source.id, dependent.id], now=time.time(), stale_after=3600)
         assert ready[dependent.id]['kind'] == 'dependency_ready'
+        assert ready[dependent.id]['priority'] == 'normal'
+        assert ready[dependent.id]['action'] == 'verify_dependency'
+        assert ready[dependent.id]['execution_id'] == dependent_execution.id
         assert ready[dependent.id]['dependency_ids'] == [source.id]
     finally:
         platform.close()

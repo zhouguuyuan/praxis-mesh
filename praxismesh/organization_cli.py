@@ -152,6 +152,11 @@ def configure(commands):
     execution_list = execution.add_parser("list")
     execution_list.add_argument("--task-id")
     execution_list.add_argument("--agent-id")
+    plan = execution.add_parser("decompose", help="分解有头 Super 当前任务，自动登记巡检，不运行模型",
+        epilog="Example: praxismesh org execution decompose execution-1 1 --request-id phase1 --parts parts.json")
+    _execution(plan)
+    plan.add_argument("--request-id", required=True, help="稳定的批次 ID，重试不重复创建")
+    plan.add_argument("--parts", type=Path, required=True, help="JSON 数组文件，每项含 role_id、goal 和 acceptance 数组")
     batch = execution.add_parser("dispatch-batch", help="同轮并行派发 1–4 个独立叶子；必须明确 --execute")
     _execution(batch)
     batch.add_argument("--jobs", type=Path, required=True, help="JSON 数组文件；每项含 key、goal、acceptance，可选独占 files（默认只读）")
@@ -507,6 +512,8 @@ def dispatch(args, platform):
                                        priority=args.priority, human=args.human, dependencies=args.dependency)
         return service.claim(args.appointment_id, args.token, task_id=args.task_id)
     if action == "execution":
+        if operation == "decompose":
+            return platform.patrol.decompose(args.execution_id, args.token, args.request_id, _json_value(args.parts))
         if operation == "dispatch-batch":
             if not args.execute:
                 raise PermissionError("execution dispatch-batch 需要明确 --execute")

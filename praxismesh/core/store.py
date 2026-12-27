@@ -82,20 +82,23 @@ class Store:
         if stat.S_IMODE(self.home.stat().st_mode) & 0o077:
             raise PermissionError("PraxisMesh 数据目录必须是私有目录（仅所有者可访问）；不会自动 chmod 用户数据")
         self.path = self.home / "platform.sqlite3"
-        if self.path.is_symlink():
-            raise ValueError("平台数据库不能是符号链接")
-        # 在 SQLite 打开前限制新文件权限；不改变调用方 umask。
-        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        os.close(fd)
-        if stat.S_IMODE(self.path.stat().st_mode) & 0o077:
-            raise PermissionError("PraxisMesh 数据库必须是私有文件（仅所有者可访问）；不会自动 chmod 用户数据")
-        self.connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        self.connection.row_factory = sqlite3.Row
-        self.connection.execute("PRAGMA foreign_keys=ON")
-        # WAL 切换与 DDL 只由初始化者执行；并发入口不能各自在新连接抢 journal 锁。
+        # 文件创建、WAL 切换与 DDL 只由初始化者执行。
         lock_fd = os.open(self.home / "initialize.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            # 只创建新文件。自行 open/close 已有数据库会释放本进程其他 SQLite 连接的 POSIX 锁。
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                if self.path.is_symlink():
+                    raise ValueError("平台数据库不能是符号链接") from None
+            else:
+                os.close(fd)
+            if stat.S_IMODE(self.path.stat().st_mode) & 0o077:
+                raise PermissionError("PraxisMesh 数据库必须是私有文件（仅所有者可访问）；不会自动 chmod 用户数据")
+            self.connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+            self.connection.row_factory = sqlite3.Row
+            self.connection.execute("PRAGMA foreign_keys=ON")
             version = self.connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, 3, 4, 5, 6, 7, 8):
                 raise ValueError(f"不支持数据库版本 {version}；请使用匹配版本，不能自动降级")
@@ -117,7 +120,8 @@ class Store:
                         db.execute("CREATE TABLE IF NOT EXISTS task_dependencies(task_id TEXT NOT NULL REFERENCES tasks(id), source_task_id TEXT NOT NULL REFERENCES tasks(id), summary TEXT NOT NULL, PRIMARY KEY(task_id,source_task_id), CHECK(task_id != source_task_id))")
                     migrate(db, version)
         except BaseException:
-            self.close()
+            if hasattr(self, 'connection'):
+                self.close()
             raise
         finally:
             os.close(lock_fd)

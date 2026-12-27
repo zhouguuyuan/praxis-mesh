@@ -182,9 +182,16 @@ def create_server(home=None, *, workspace_id: str, role_id: str, execution_id=No
             """只读宿主预绑定任务的最新未读巡检数据；不是授权，无互发。"""
             with platform() as api:
                 scoped_execution(api, active=True)
-                return api.patrol.wait(execution_id, token, timeout=0)
+                return api.patrol.wait(execution_id, token, timeout=0, listening=True)
 
         if enable_execution:
+            @server.tool()
+            async def task_decompose(request_id: str, parts: list[dict[str, Any]]) -> dict[str, Any]:
+                """分解当前正式任务并自动登记巡检。每项含 role_id、goal、acceptance 数组，可选 dependencies 等；同批重试沿用 request_id。不会启动模型。"""
+                with platform() as api:
+                    scoped_execution(api, active=True)
+                    return api.patrol.decompose(execution_id, token, request_id, parts)
+
             @server.tool()
             async def patrol_ack(message_id: str) -> dict[str, Any]:
                 """确认已接收本任务的指定巡检通知，不代表任务验收。"""

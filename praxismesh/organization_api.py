@@ -58,7 +58,13 @@ class PatrolSchedule(PatrolMembers):
     enabled: StrictBool = False
 
 
+class DecompositionInput(TokenInput):
+    request_id: str = Field(min_length=1, max_length=200)
+    parts: list[dict] = Field(min_length=1, max_length=199)
+
+
 class PatrolWait(TokenInput):
+    listening: StrictBool = False
     timeout: float = Field(default=30, ge=0, le=60, allow_inf_nan=False)
 
 
@@ -285,6 +291,11 @@ def install_organization_api(app, platform, *, resolver=None, services=None):
                 return jsonable_encoder(getattr(OrganizationEvolution(service.organization), method)(*args, **kwargs))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "组织演化与当前职责状态冲突；请核对名称和归属，不自动重试") from exc
+
+    @router.post('/executions/{execution_id}/decompose')
+    def decompose(execution_id: str, body: DecompositionInput):
+        with platform() as service:
+            return service.patrol.decompose(execution_id, **body.model_dump())
 
     @router.post('/patrol/{planner_id}/schedule', status_code=201)
     def schedule_patrol(planner_id: str, body: PatrolSchedule):

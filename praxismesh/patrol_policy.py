@@ -4,6 +4,16 @@ from collections import Counter, defaultdict
 HEADED_SUPER = 'headed-super'
 _ACCEPTED = {'done', 'succeeded'}
 _ERRORS = {'failed', 'blocked', 'cancelled', 'unknown'}
+_ACTIONS = {
+    'task_attention': 'review_receipts',
+    'dependency_blocked': 'verify_dependency',
+    'acceptance_pending': 'review_receipts',
+    'lease_expired': 'review_progress',
+    'leaf_attention': 'review_receipts',
+    'leaf_acceptance_pending': 'review_receipts',
+    'stalled': 'review_progress',
+    'dependency_ready': 'verify_dependency',
+}
 
 
 def _attention(member, dependencies, stale):
@@ -66,16 +76,17 @@ def decide(db, planner_id, task_ids, *, now, stale_after):
 
     mail, progress, issues = {}, [], []
     completed = 0
+    status_counts = Counter(row['status'] for row in rows)
     for row in rows:
         task, status = row['id'], row['status']
-        member = {'task_id': task, 'status': status}
+        member = {'task_id': task, 'status': status, 'execution_id': row['execution_id']}
         progress.append(member)
         if status in _ACCEPTED:
             completed += 1
             continue
         if row['execution_id']:
             member.update(agent_id=row['agent_id'], agent_status=row['work_status'],
-                          checkpoint_present=bool(row['checkpoint_present']), activity_at=row['activity'],
+                          checkpoint_present=bool(row['checkpoint_present']),
                           lease_expired=row['lease_status'] != 'active' or row['expires_at'] <= now)
             counts = {key: row[key] for key in ('completed_steps', 'pending_actions', 'artifacts')
                       if row[key] is not None}
@@ -90,15 +101,29 @@ def decide(db, planner_id, task_ids, *, now, stale_after):
             kind, summary, detail = attention
             issues.append({'task_id': task, 'kind': kind, **detail})
             if recipient:
-                mail[task] = {'kind': kind, 'summary': summary, **detail}
+                mail[task] = {'kind': kind, 'priority': 'attention', 'action': _ACTIONS[kind],
+                              'execution_id': row['execution_id'], 'summary': summary, **detail}
         elif sources[task] and recipient:
-            mail[task] = {'kind': 'dependency_ready', 'summary': '同组前置任务已验收，请核对依赖交付',
+            mail[task] = {'kind': 'dependency_ready', 'priority': 'normal',
+                          'action': _ACTIONS['dependency_ready'], 'execution_id': row['execution_id'],
+                          'summary': '同组前置任务已验收，请核对依赖交付',
                           'dependency_ids': list(sources[task])}
 
     total = len(members)
+    issue_kinds = {issue['kind'] for issue in issues}
+    if 'dependency_blocked' in issue_kinds:
+        planner_action = _ACTIONS['dependency_blocked']
+    elif issue_kinds & {'task_attention', 'acceptance_pending', 'leaf_attention',
+                        'leaf_acceptance_pending'}:
+        planner_action = 'review_receipts'
+    else:
+        planner_action = 'review_progress'
     mail[planner_id] = {'kind': 'planner.progress',
+                        'priority': 'attention' if issues else 'normal',
+                        'action': planner_action,
                         'summary': f'成员任务已验收 {completed}/{total}，{len(issues)} 项需关注',
                         'progress': {'completed': completed, 'total': total, 'completion_rate': completed / total},
+                        'status_counts': dict(status_counts),
                         'issues': issues, 'members': progress}
     if planner_id in leaves:
         mail[planner_id]['leaf_counts'] = leaf_counts(planner_id)

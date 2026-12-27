@@ -1,12 +1,27 @@
 """数据库迁移与领域事件共用显式事务，失败不能留下半成品。"""
 import os
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
 from praxismesh.core import organization_schema
 from praxismesh.core.store import _SCHEMA, Store
 from praxismesh.workspaces import WorkspaceManager
+
+
+def test_second_host_preserves_live_wal_locks_when_cli_exits(tmp_path):
+    home = tmp_path / 'data'
+    with Store(home) as first:
+        with Store(home):
+            pass
+        subprocess.run([sys.executable, '-c', 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); '
+                        'db.execute("PRAGMA user_version").fetchone(); db.close()', str(first.path)], check=True)
+        with first.transaction() as db:
+            first.emit(db, 'still.open')
+        with Store(home) as reader:
+            assert reader.connection.execute("SELECT count(*) FROM events WHERE kind='still.open'").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize('wide', ['directory', 'database'])

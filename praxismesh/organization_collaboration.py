@@ -5,6 +5,7 @@ import json
 
 from .core.store import Store, encode, new_id
 from .tasks import text
+from .patrol_policy import HEADED_SUPER
 
 _ACCEPTANCE = '通过关联回复给出有来源的专业意见或明确说明证据不足'
 
@@ -83,6 +84,9 @@ class OrganizationCollaboration:
                 db, target_role.id, task.workspace_id, content, (_ACCEPTANCE,),
                 encode({'source_task_id': task.id, 'request_id': request_id, 'kind': 'organizational_request'}),
                 ('仅处理显式请求；区分事实、判断与未知；不获得额外原生权限。',), 0, False, ())
+            if (mode == 'collaboration' and service.patrol_factory and execution.run_id is None
+                    and HEADED_SUPER in service.get_agent(execution.agent_id).capabilities):
+                service.patrol_factory().enroll(task.id, [target.id])
             identity = new_id('message')
             db.execute("INSERT INTO organization_messages VALUES(?,?,?,?,?,'request',?,?,?,NULL,'unread',?)",
                        (identity, role.organization_id, target_role.id, target.id, execution.agent_id,

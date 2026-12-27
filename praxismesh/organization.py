@@ -1,7 +1,8 @@
 """组织核心：事务化任职、角色队列、可恢复执行、离线消息与有来源记忆。"""
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+import logging
 import json
 import math
 import time
@@ -10,6 +11,12 @@ from .core.models import Agent
 from .core.organization import Organization, Role, Appointment, Execution, Message, Memory, normalize_directive_targets
 from .core.store import Store, encode, new_id
 from .tasks import TaskManager, text, texts
+from .patrol_policy import HEADED_SUPER
+
+
+@dataclass(frozen=True)
+class HeadedClaim(Execution):
+    patrol: dict
 
 
 class TaskUnavailableError(ValueError):
@@ -21,6 +28,8 @@ class OrganizationService:
         self.store, self.clock, self.cleanup = store, clock, cleanup
         self.tasks = TaskManager(store, cleanup=cleanup)
         self.memory_retrieval = None
+        self.patrol_factory = None
+        self.on_patrol_claim = None
 
     def _row(self, table, identity):
         row = self.store.connection.execute(f"SELECT * FROM {table} WHERE id=?", (identity,)).fetchone()
@@ -689,7 +698,7 @@ class OrganizationService:
         dependencies = texts(dependencies, 'dependencies')
         if type(priority) is not int or type(human) is not bool or not isinstance(context, str):
             raise ValueError('priority/human/context 类型无效')
-        with self.store.transaction() as db:
+        with self.store.atomic() as db:
             return self._create_task(db, role_id, workspace_id, goal, acceptance, context, constraints, priority, human, dependencies)
 
     def _create_task(self, db, role_id, workspace_id, goal, acceptance, context, constraints, priority, human, dependencies):
@@ -767,7 +776,22 @@ class OrganizationService:
             db.execute("UPDATE tasks SET status='running',updated_at=? WHERE id=?", (now, task_id))
             db.execute("UPDATE agents SET work_status='working' WHERE id=?", (agent.id,))
             Store.emit(db, 'execution.claimed', workspace_id=agent.workspace_id, task_id=task_id, payload={'execution_id': identity, 'agent_id': agent.id, 'role_id': appointment.role_id, 'token': token})
-        return self.get_execution(identity)
+        execution = self.get_execution(identity)
+        if HEADED_SUPER in agent.capabilities and self.patrol_factory is not None and not execution.run_id:
+            from .patrol import PROTOCOL
+            path = f'/api/executions/{identity}/patrol'
+            descriptor = {'protocol': PROTOCOL, 'wait': path + '/wait', 'ack': path + '/ack',
+                          'listening': True, 'delivery': 'inbox'}
+            if self.on_patrol_claim is not None:
+                try:
+                    self.on_patrol_claim(execution)
+                    descriptor['delivery'] = 'watch'
+                except Exception:
+                    # 认领已提交；不能把监听失败报告成任务未认领。
+                    logging.getLogger(__name__).exception('巡检监听未启动，已认领的执行保留收件箱')
+                    descriptor['delivery'] = 'watch_failed'
+            return HeadedClaim(**vars(execution), patrol=descriptor)
+        return execution
 
     def checkpoint(self, execution_id, token, data):
         if not isinstance(data, dict) or len(encode(data)) > 256_000:
@@ -1077,7 +1101,10 @@ class OrganizationService:
                 elif (record['role_id'] in (None, role.id) and record['task_id'] in (None, task.id)
                       and record['workspace_id'] in (None, task.workspace_id)):
                     directives.append(record)
-            return {'organization': asdict(self.get(role.organization_id)), 'role': asdict(role), 'agent': asdict(agent), 'appointment': asdict(appointment), 'task': asdict(task), 'execution': asdict(execution), 'instructions': instructions, 'directives': directives, 'dependencies': self.tasks.dependencies(task.id), 'recovery': {'checkpoint': execution.checkpoint, 'effects': [dict(row) for row in self.store.connection.execute('SELECT * FROM execution_effects WHERE task_id=?', (task.id,))]}, 'inbox': [asdict(message) for message in self.inbox(role.id, task.slice_id)]}
+            context = {'organization': asdict(self.get(role.organization_id)), 'role': asdict(role), 'agent': asdict(agent), 'appointment': asdict(appointment), 'task': asdict(task), 'execution': asdict(execution), 'instructions': instructions, 'directives': directives, 'dependencies': self.tasks.dependencies(task.id), 'recovery': {'checkpoint': execution.checkpoint, 'effects': [dict(row) for row in self.store.connection.execute('SELECT * FROM execution_effects WHERE task_id=?', (task.id,))]}, 'inbox': [asdict(message) for message in self.inbox(role.id, task.slice_id)]}
+            if self.patrol_factory and HEADED_SUPER in agent.capabilities and execution.run_id is None:
+                context['patrol'] = self.patrol_factory().wait(execution_id, token, timeout=0, listening=True)
+            return context
 
     def get_directive(self, identity):
         record = self._row('directives', identity)

@@ -55,6 +55,7 @@ class Platform:
         self.tasks = TaskManager(self.store, cleanup=self._cleanup_execution)
         from .organization import OrganizationService
         self.organization = OrganizationService(self.store, cleanup=self._cleanup_execution)
+        self.organization.patrol_factory = lambda: self.patrol
         self._runtime_registry = runtime_registry
         self._runtime_factory = runtime_registry.create if runtime_registry is not None else runtime_factory
         self._context_index = context_index

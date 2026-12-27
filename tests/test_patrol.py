@@ -1,6 +1,5 @@
 """真实组织、定时调度和客户端收件；只使用临时数据库及本地合成 Agent。"""
 import asyncio
-from contextlib import suppress
 import json
 import sys
 import time
@@ -172,8 +171,10 @@ def test_busy_host_rechecks_before_waking_and_keeps_rejected_unread(group):
 
 def test_actual_acp_session_wakes_after_tick_only(group, tmp_path):
     acp = pytest.importorskip('acp')
-    p, boss, member, _ = group
-    p.patrol.schedule(boss.task_id, [member.task_id], enabled=True)
+    p, previous, member, _ = group
+    org = p.organization
+    org.release(previous.appointment_id, previous.token)
+    role = p.tasks.get(member.task_id).owner_role_id
     script = tmp_path / 'agent.py'
     script.write_text('''import asyncio
 from pathlib import Path
@@ -198,21 +199,20 @@ asyncio.run(run_agent(Echo()))
                                            env={'PYTHONPATH': os.environ.get('PYTHONPATH', '')}) as (conn, _):
             await conn.initialize(protocol_version=acp.PROTOCOL_VERSION)
             session = await conn.new_session(cwd=str(tmp_path), mcp_servers=[])
-            watcher = asyncio.create_task(p.patrol.watch_acp(boss.id, boss.token, turn_lock=asyncio.Lock(),
-                                          connection=conn, session_id=session.session_id))
-            try:
+            async with p.patrol.host(turn_lock=asyncio.Lock(), connection=conn, session_id=session.session_id) as host:
+                lease = org.acquire(previous.agent_id, p.tasks.get(previous.task_id).owner_role_id)
+                boss = org.claim(lease.id, lease.token, previous.task_id)
+                assert host.execution_id == boss.id
+                p.patrol.decompose(boss.id, boss.token, 'first', [dict(role_id=role, goal='next', acceptance=['ok'])])
                 await asyncio.sleep(0)
                 assert not (tmp_path / 'received').exists()
                 tick(p)
                 expected = read(p, boss)
                 while read(p, boss):
-                    if watcher.done():
-                        await watcher
+                    if host.watch_task.done():
+                        await host.watch_task
                     await asyncio.sleep(.05)
                 assert json.loads((tmp_path / 'received').read_text().splitlines()[-1]) == expected
-            finally:
-                watcher.cancel()
-                with suppress(asyncio.CancelledError):
-                    await watcher
+            assert host.watch_status == 'stopped'
 
     asyncio.run(asyncio.wait_for(run(), 10))
