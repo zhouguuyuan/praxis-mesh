@@ -465,3 +465,18 @@ def test_trigger_history_returns_the_latest_records_first(fixture):
     keys = [row["event_key"] for row in service.triggers("busy")]
     assert keys == [f"manual:request-{number}" for number in range(104, 4, -1)]
     assert [row["event_key"] for row in service.triggers("busy", limit=1)] == ["manual:request-104"]
+
+
+def test_reclaimed_workspace_rejects_new_jobs_and_enablement(fixture):
+    store, service, _, _, workspace_id, _ = fixture
+    service.create_job("before", workspace_id=workspace_id, callback="platform-task")
+    with store.transaction() as db:
+        db.execute("UPDATE workspaces SET status='recycled' WHERE id=?", (workspace_id,))
+    with pytest.raises(ValueError, match="reclaimed"):
+        service.create_job("after", workspace_id=workspace_id, callback="platform-task")
+    with pytest.raises(ValueError, match="reclaimed"):
+        service.set_enabled("before", True)
+    assert service.job("before")["enabled"] is False
+    assert store.connection.execute(
+        "SELECT COUNT(*) FROM automation_jobs WHERE workspace_id=?", (workspace_id,)
+    ).fetchone()[0] == 1
