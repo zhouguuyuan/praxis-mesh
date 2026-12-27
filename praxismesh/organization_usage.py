@@ -34,8 +34,13 @@ def _amount(value):
 def _tokens(value):
     if not isinstance(value, dict):
         return {}
-    return {target: value[key] for key, target in _TOKEN_FIELDS.items()
-            if key in value and type(value[key]) is int and value[key] >= 0}
+    result = {}
+    for key, target in _TOKEN_FIELDS.items():
+        # Canonical fields come first in _TOKEN_FIELDS; camelCase aliases fill only
+        # targets still missing so a mixed receipt never silently overrides them.
+        if target not in result and key in value and type(value[key]) is int and value[key] >= 0:
+            result[target] = value[key]
+    return result
 
 
 def _receipt(result):
