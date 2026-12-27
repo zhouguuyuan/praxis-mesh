@@ -155,8 +155,11 @@ class AutomationService:
             raise ValueError("Only interval jobs may set due times")
         encoded = payload_json(config if config is not None else {})
         with self.store.transaction() as db:
-            if not db.execute("SELECT id FROM workspaces WHERE id=?", (workspace_id,)).fetchone():
+            workspace = db.execute("SELECT status FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+            if workspace is None:
                 raise ValueError("Workspace is not registered")
+            if workspace["status"] == "recycled":
+                raise ValueError("Workspace was reclaimed; attach the project again before creating automation jobs")
             if db.execute("SELECT id FROM automation_jobs WHERE id=?", (job_id,)).fetchone():
                 raise ValueError("job id already exists; restart must not duplicate jobs or overwrite configuration")
             db.execute("INSERT INTO automation_jobs(id,workspace_id,callback,trigger_kind,config_json,"
@@ -188,6 +191,10 @@ class AutomationService:
             raise ValueError("enabled must be an explicit bool")
         job = self.job(job_id)
         with self.store.transaction() as db:
+            workspace = db.execute("SELECT status FROM workspaces WHERE id=?",
+                                   (job["workspace_id"],)).fetchone()
+            if enabled and (workspace is None or workspace["status"] == "recycled"):
+                raise ValueError("Workspace was reclaimed; attach the project again before enabling automation jobs")
             db.execute("UPDATE automation_jobs SET enabled=?,updated_at=? WHERE id=?",
                        (int(enabled), finite(self.clock(), "clock"), job_id))
             self.store.emit(db, "automation.job_enabled" if enabled else "automation.job_disabled",
