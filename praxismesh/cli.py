@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from .patrol import DEFAULT_INTERVAL_SECONDS as PATROL_INTERVAL
 from .sdk import Platform
 
 
@@ -300,12 +301,12 @@ def parser():
         "schedule",
         help="登记巡检信箱计划；不启动服务或模型",
         description="登记巡检信箱计划；成员任务可重复指定。",
-        epilog="Example:\n  praxismesh patrol schedule planner --member member-a --member member-b --interval 60 --stale-after 1800 --enable",
+        epilog="Example:\n  praxismesh patrol schedule planner --member member-a --member member-b --enable",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     patrol_schedule.add_argument("planner_task_id")
     patrol_schedule.add_argument("--member", action="append", required=True, help="成员任务 ID；至少一次，可重复")
-    patrol_schedule.add_argument("--interval", type=int, default=60)
+    patrol_schedule.add_argument("--interval", type=int, default=PATROL_INTERVAL, help="巡检间隔（秒），默认 %(default)s")
     patrol_schedule.add_argument("--stale-after", type=int, default=1800)
     patrol_schedule.add_argument("--enable", action="store_true")
     patrol_add = patrol.add_parser(

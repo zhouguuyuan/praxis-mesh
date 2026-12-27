@@ -84,6 +84,16 @@ def test_schedule_fenced_delivery_acceptance_and_stop(group):
     assert not closed['job']['enabled'] and not closed['unread']
 
 
+def test_default_patrol_only_runs_again_after_ten_minutes(group):
+    p, boss, member, _ = group
+    job = p.patrol.schedule(boss.task_id, [member.task_id], enabled=True)['job']
+    start = job['next_due_at']
+    for seconds, expected in ((0, 1), (60, 0), (599, 0), (600, 1)):
+        triggers = p.automation(clock=lambda: start + seconds).tick(callback='task_patrol')
+        assert len(triggers) == expected
+        assert all(t['state'] == 'dispatched' for t in triggers)
+
+
 def test_not_for_bound_runtime_or_other_organization(group):
     p, boss, member, _ = group
     workspace = p.tasks.get(boss.task_id).workspace_id
@@ -109,7 +119,9 @@ def test_http_and_mcp_share_pending_notice(group):
                     headers={'Authorization': 'Bearer test-token'}) as client:
         path = '/api/patrol/' + boss.task_id
         payload = {'members': [member.task_id], 'enabled': True}
-        assert client.post(path + '/schedule', json=payload).status_code == 201
+        response = client.post(path + '/schedule', json=payload)
+        assert response.status_code == 201
+        assert response.json()['job']['interval_seconds'] == 600
         tick(p)
         assert client.get(path).json()['unread'] == 1
         box = '/api/executions/' + boss.id + '/patrol/'

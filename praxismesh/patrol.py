@@ -12,6 +12,7 @@ from .core.store import new_id, encode
 from .patrol_policy import HEADED_SUPER, decide
 
 CALLBACK = 'task_patrol'
+DEFAULT_INTERVAL_SECONDS = 600
 _SCHEMA = '''CREATE TABLE IF NOT EXISTS patrol_members (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id), planner_id TEXT NOT NULL REFERENCES tasks(id),
     message_id TEXT UNIQUE, payload_json TEXT, posted_at REAL, acknowledged_at REAL,
@@ -47,7 +48,7 @@ class Patrol:
         self.api.organization._workspace(org, workspace)
         return workspace
 
-    def schedule(self, planner_id, members, *, interval_seconds=60, stale_after=1800, enabled=False):
+    def schedule(self, planner_id, members, *, interval_seconds=DEFAULT_INTERVAL_SECONDS, stale_after=1800, enabled=False):
         if type(enabled) is not bool or type(interval_seconds) is not int or interval_seconds < 1:
             raise ValueError('enabled 须为布尔值，interval_seconds 须为正整数')
         if type(stale_after) is not int or stale_after < 1:

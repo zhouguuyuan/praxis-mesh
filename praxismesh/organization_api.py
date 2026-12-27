@@ -8,6 +8,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from .patrol import DEFAULT_INTERVAL_SECONDS as PATROL_INTERVAL
+
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -51,7 +53,7 @@ class PatrolMembers(Input):
 
 
 class PatrolSchedule(PatrolMembers):
-    interval_seconds: int = Field(default=60, ge=1, strict=True)
+    interval_seconds: int = Field(default=PATROL_INTERVAL, ge=1, strict=True)
     stale_after: int = Field(default=1800, ge=1, strict=True)
     enabled: StrictBool = False
 

@@ -15,7 +15,7 @@ praxismesh patrol status "$planner"
 praxismesh automation disable "patrol-$planner"  # 暂停；恢复用 enable
 ```
 
-持续运行 `praxismesh automation worker --patrol-only`，到期扫描和已排队消费均只处理巡检，**不要省略过滤参数**。默认目录可用[用户服务示例](../examples/systemd/praxismesh-patrol.service)；安装后 `systemctl --user daemon-reload && systemctl --user enable --now praxismesh-patrol.service`，停止用 `disable --now`。安装包本身不启动服务。默认每 60 秒检查一次，1800 秒无进展提示停滞。`status` 返回最近触发、成员与未读数，`dispatched` 不等于宿主已读；首次巡检的 Task/Run 不计入成员，后续共用该引用，每轮各有 Trigger。规划者终结后立即拒收，下次巡检关闭计划。
+持续运行 `praxismesh automation worker --patrol-only`，到期扫描和已排队消费均只处理巡检，**不要省略过滤参数**。默认目录可用[用户服务示例](../examples/systemd/praxismesh-patrol.service)；安装后 `systemctl --user daemon-reload && systemctl --user enable --now praxismesh-patrol.service`，停止用 `disable --now`。安装包本身不启动服务。启用后首次到期立即巡检，随后默认每 10 分钟（600 秒）巡检一次，30 分钟无进展提示停滞。worker 的轮询间隔只影响到期检测延迟。`status` 返回最近触发、成员与未读数，`dispatched` 不等于宿主已读；首次巡检的 Task/Run 不计入成员，后续共用该引用，每轮各有 Trigger。规划者终结后立即拒收，下次巡检关闭计划。
 
 - 规划者收到成员任务验收数/总数、状态、当前 Agent、检查点计数、叶子进度及异常。只有 `done/succeeded` 的成员任务算完成，不把叶子成功当验收。成员只收到自身相关的依赖就绪、停滞、叶子异常或待验收提示。未认领的依赖阻塞报给规划者。不会转发私有检查点、目标、工具输出，也不更改任务、任职或执行权限。
 - 每个任务保留最新有效通知，同内容不重复唤醒；变化替代旧通知，问题消失撤信。未读可跨重启；只确认当前 ID，过期确认不会吃掉新信。投递是数据而非指令。避免多个消费者同时驱动同一会话，不能保证外部模型调用恰好一次。

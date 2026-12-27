@@ -23,7 +23,8 @@ def test_patrol_commands_across_independent_cli_invocations(tmp_path, capsys):
         assert main(['--data-home', str(home), *args]) == 0
         return json.loads(capsys.readouterr().out)
 
-    result = cli('patrol', 'schedule', planner.id, '--member', a.id, '--interval', '60', '--stale-after', '900')
+    result = cli('patrol', 'schedule', planner.id, '--member', a.id, '--stale-after', '900')
+    assert result['job']['interval_seconds'] == 600
     assert not result['job']['enabled'] and result['job']['config']['stale_after'] == 900
     assert cli('automation', 'tick', '--patrol-only') == []
     cli('patrol', 'add', planner.id, '--member', b.id)
