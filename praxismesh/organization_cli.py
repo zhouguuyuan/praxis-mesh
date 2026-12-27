@@ -229,6 +229,7 @@ def configure(commands):
         else:
             item.add_argument("query", nargs="?", default="")
     invalidate = memory.add_parser("invalidate")
+    invalidate.add_argument("organization_id")
     invalidate.add_argument("id")
     override = actions.add_parser("override", help="Revoke an old human Directive with optional explicit replacement, never overwrite original text")
     override.add_argument("id")
@@ -417,7 +418,7 @@ def dispatch(args, platform):
                             slice_id=args.slice_id, reply_to=args.reply_to)
     if action == "memory":
         if operation == "invalidate":
-            return service.invalidate_memory(args.id)
+            return service.invalidate_memory(args.organization_id, args.id)
         if operation == "search":
             return service.memories(args.organization_id, args.scope, args.owner_id, query=args.query)
         return service.remember(args.organization_id, args.scope, args.owner_id, args.content,

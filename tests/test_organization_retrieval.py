@@ -146,7 +146,7 @@ def test_invalidated_or_superseded_or_migrated_memory_is_never_trusted_from_old_
     assert [item.id for item in service.memories(org.id, 'role', target.id, query='滑点')] == [current.id]
     bridge.index(org.id, 'role', target.id, [current.id])
     assert [item.id for item in service.memories(org.id, 'role', target.id, query='friction')] == [current.id]
-    service.invalidate_memory(current.id)
+    service.invalidate_memory(org.id, current.id)
     assert service.memories(org.id, 'role', target.id, query='friction') == []
 
 

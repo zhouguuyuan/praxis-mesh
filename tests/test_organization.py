@@ -120,8 +120,18 @@ def test_five_layer_constraints_and_memory_provenance(organization):
     context = s.build_context(execution.id, lease.token)
     assert {m['scope'] for m in context['instructions']} == {'organization', 'workspace', 'role', 'task', 'agent'}
     assert all(m['kind'] != 'knowledge' for m in context['instructions'])
-    assert s.invalidate_memory(replacement.id).valid == 0
+    assert s.invalidate_memory(o.id, replacement.id).valid == 0
     assert s.memories(o.id, 'role', r.id, 'SQLite') == []
+
+
+def test_memory_invalidation_requires_the_owning_organization(organization):
+    _, s, _, o, r, _, _ = organization
+    memory = s.remember(o.id, 'role', r.id, 'Scoped conclusion', 'test:scoped')
+    other = s.create('Other organization')
+    with pytest.raises(ValueError, match='does not belong'):
+        s.invalidate_memory(other.id, memory.id)
+    assert s._row('organization_memories', memory.id)['valid'] == 1
+    assert s.invalidate_memory(o.id, memory.id).valid == 0
 
 
 def test_intake_deduplicates_routes_and_does_not_promote_questions(organization):

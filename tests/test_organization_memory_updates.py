@@ -44,7 +44,7 @@ def test_stale_replacement_cannot_fork_active_memory_or_instructions(world, scop
 def test_explicitly_invalidated_memory_requires_new_record_not_stale_replacement(world):
     _, service, org, role, _, _, _ = world
     original = service.remember(org.id, "role", role.id, "Withdrawn conclusion", "experiment:old")
-    service.invalidate_memory(original.id)
+    service.invalidate_memory(org.id, original.id)
     with pytest.raises(ValueError, match="invalid or superseded"):
         service.remember(org.id, "role", role.id, "Stale-page revision", "experiment:stale", supersedes=original.id)
     assert service.memories(org.id, "role", role.id) == []

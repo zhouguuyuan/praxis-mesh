@@ -121,7 +121,10 @@ def test_http_role_memory_versioning_and_organization_boundary(setup):
     other = post(client, "/organizations", {"name": "Another organization"})
     denied = client.get(f"/api/organizations/{other['id']}/memories", params={"scope": "role", "owner_id": role["id"]})
     assert denied.status_code == 400
-    post(client, f"/organization-memories/{current['id']}/invalidate")
+    wrong = client.post(f"/api/organizations/{other['id']}/memories/{current['id']}/invalidate", json={})
+    assert wrong.status_code == 400
+    assert wrong.json()["detail"] == "Memory does not belong to this organization"
+    post(client, f"/organizations/{org['id']}/memories/{current['id']}/invalidate")
     assert client.get(f"/api/organizations/{org['id']}/memories", params={"scope": "role", "owner_id": role["id"]}).json()["memories"] == []
 
 
