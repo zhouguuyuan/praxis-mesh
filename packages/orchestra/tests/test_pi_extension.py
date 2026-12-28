@@ -17,8 +17,8 @@ from orchestra.pi_executor import parse_pi_events
 @pytest.mark.parametrize('flags', [[], ['-nc'], ['--no-context-files']])
 def test_pi_parallel_sub_receipts_and_session_identity(tmp_path, flags):
     requests = []
-    batches = [['read $(false)', 'denied', 'broken', 'exit'],
-               ['unknown-count', 'tool-error', 'unknown-cleanup', 'wrong-alias']]
+    batches = [['read $(false)', 'denied', 'broken', 'exit', 'ok'],
+               ['unknown-count', 'tool-error', 'unknown-cleanup', 'wrong-alias', 'ok']]
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -74,7 +74,7 @@ assert sys.argv[1:] == ['sub', '--harness', 'pi', '--host-channel', 'gateway', '
 with open('called', 'a') as log:
     print(task, file=log)
 for _ in range(80):
-    if len(pathlib.Path('called').read_text().splitlines()) == 4:
+    if len(pathlib.Path('called').read_text().splitlines()) == int(os.environ['BATCH_SIZE']):
         break
     time.sleep(.025)
 else:
@@ -89,7 +89,7 @@ if task == 'denied':
 receipt = dict(status='success', native_exit_code=0, native_cli='pi', worker='pi', stop_reason='stop',
       exit_code=0, descendants_at_exit=False, native_protocol='pi-json', provider='orchestra',
       target_id=None, requested_model='agentos-subordinate', requested_alias='agentos-subordinate',
-      tool_errors=0, extra='RAW-MARKER', response='content from sub' if task == 'read $(false)' else 'RAW-MARKER')
+      tool_errors=0, extra='RAW-MARKER', response='content from sub' if task in ('read $(false)', 'ok') else 'RAW-MARKER')
 if task == 'unknown-count': del receipt['tool_errors']
 if task == 'tool-error': receipt['tool_errors'] = 1
 if task == 'unknown-cleanup': del receipt['descendants_at_exit']
@@ -107,6 +107,7 @@ sys.exit(int(task == 'exit'))
             if flags:
                 env['EXPECTED_NO_CONTEXT'] = '1'
             for batch in batches:
+                env['BATCH_SIZE'] = str(len(batch))
                 run = subprocess.run(['pi', '--mode', 'json', '--no-session', *flags, '-p', 'same first question'], cwd=project,
                                      env=env, text=True, capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
                 assert run.returncode == 0 and 'done' in run.stdout, (run.stdout, run.stderr)
@@ -126,7 +127,7 @@ sys.exit(int(task == 'exit'))
                 ends = {e['toolCallId']: e for e in events if e['type'] == 'tool_execution_end'}
                 assert {key for key, end in ends.items() if end['isError']} == failed
                 for i, task in enumerate(batch):
-                    if task != 'read $(false)':
+                    if task not in ('read $(false)', 'ok'):
                         assert 'RAW-MARKER' in str(ends[f'sub{i}']['result']['details'])
                 (project / 'called').unlink()
         finally:
@@ -147,6 +148,7 @@ sys.exit(int(task == 'exit'))
     for tasks, (_, body) in zip(batches, requests[1::2], strict=True):
         results = {r['tool_use_id']: r for r in body['messages'][-1]['content'] if r['type'] == 'tool_result'}
         assert 'RAW-MARKER' not in str(body)
+        assert not results['sub4'].get('is_error') and 'content from sub' in str(results['sub4'])
         if 'broken' in tasks:
             assert not results['sub0'].get('is_error') and 'content from sub' in str(results['sub0'])
             for key in ['sub1', 'sub2', 'sub3']:

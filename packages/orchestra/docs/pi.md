@@ -44,7 +44,7 @@ PraxisMesh 的 `runtime_for("orchestra", home, harness="pi", host_channel="gatew
 
 ## 派发边界
 
-`orchestra_sub` 的 `task` 写目标、只读范围或独占文件、验收命令、预算；可选 `timeout` 为 1–3600 秒，默认 600 秒，仍受 CLI 策略约束。Pi 可以在同一轮并行发多个调用，每会话最多四个在途；它会等本轮工具返回，不是后台任务队列或跨会话总量限制。CLI 从 stdin 读取任务；正文不能为空或全为空白，按 UTF-8 计入 `--sub-only` 追加的契约后最多 2 MiB。收到 `invalid_prompt` 时检查输入管道和正文长度，任务未启动。工具与下列 Bash 调用二选一：
+`orchestra_sub` 的 `task` 写目标、只读范围或独占文件、验收命令、预算；可选 `timeout` 为 1–3600 秒，默认 600 秒，仍受 CLI 策略约束。Super 根据独立任务数量和实时资源决定并发数，扩展不设在途数量上限。Pi 同轮并行执行并等待工具返回，不提供后台队列。实际能否启动仍取决于机器资源和网关准入。CLI 从 stdin 读取任务；正文不能为空或全为空白，按 UTF-8 计入 `--sub-only` 追加的契约后最多 2 MiB。收到 `invalid_prompt` 时检查输入管道和正文长度，任务未启动。工具与下列 Bash 调用二选一：
 
 ```bash
 orchestra sub --harness pi --host-channel gateway --cwd "$PWD" <<'TASK'
