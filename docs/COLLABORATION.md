@@ -48,6 +48,22 @@ printf '{"session":"%s"}' "$session" | praxismesh coordinate leave
 - `tell` 只发给同一空间在线同事，`queued` 不是已读。相同未确认消息合并，最多积压 32 封；`offline`、`expired`、`full` 退出 2。接收方 `pulse` 取最旧 8 封，下一次用 `ack:[消息ID]` 确认交给宿主，非业务完成。离线或超时后信箱不再可用，后续心跳清理。不是跨机器、保密或离线邮件系统。
 - Exclusive：默认独占。Shared：`claim` 传 `mode:"shared"`，允许多人声明同一文件，**声明不是编辑许可**。每次具体编辑前 `begin` 传 owner、单元素 paths 和 shared 模式，只有 `claimed` 才继续；收到 `ticket` 时先核对文件版本，在成功、失败或取消后都用 `end` 传 owner 和该 ticket 退出短窗口。冲突时不得抢写。已有独占不会隐式降级；整文件覆盖或派工先 `claim` 升级独占。旧客户端把共享目标当独占，不能绕过保留。各端建议统一升级。
 
+### 看懂协作回调
+
+`pulse.matches` 先按证据排序再取前 6 人：对方独占了我关注的路径（`reason:exclusive`）、主题相同（`topic`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）。每人最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
+
+若命中共享写入，`closed_windows` 按 `paths` 顺序列出对方在这次共享认领中结束的编辑窗口数，非共享位置为 `null`。即使对方尚未交接或修改进度，计数改变也会触发 Pi 的匹配变化提示。**窗口结束不代表文件已改**（取消、拒绝也会关闭），准备编辑时仍需核对版本。计数不记录修改内容，升级前的关闭次数不回填。
+
+```bash
+praxismesh coordinate status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(len(s["peers"]), "在线", s.get("feedback"))'
+```
+
+`feedback` 统计当前工作区最近 30 个自然分钟桶（含当前分钟）；无样本为 `null`，有样本时只列非零项。`first_bucket_at` 为最早有样本的分钟起点，`as_of` 是查询时刻。统计与操作同事务提交，不存正文、路径或参与者标识，后续计数时清除过期桶。
+
+- `pulses`、`matched_pulses`、`truncated_pulses`：成功心跳、带匹配的心跳、因人数超限截断的心跳；不是人数、已读或实际模型提示次数。
+- `conflicts` 是被拒绝的认领或进入请求数，一次请求碰到多人仍只计一次。`shared_begins` / `shared_ends` 分别计开窗和主动关窗；跨窗口、过期会导致两者不同。
+- `mail_queued` 只计新入队；`mail_acked` 只计收件方实际确认删除的消息；`mail_discarded` 是下线或超时清理时仍未确认的消息。不能将同一时段的收发比当作送达率，也不能推断模型采纳或业务完成。
+
 ### Pi 单次启用（可选，源码检出）
 
 从已登记的目标目录启动，`repo` 指向可信的 PraxisMesh 源码根目录。所有要互相保护的会话都要接入。不会给已运行会话注入代码。

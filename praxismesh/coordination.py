@@ -39,6 +39,16 @@ def _file(cwd, root, raw):
     return workplace.text(path.as_posix(), 1024)
 
 
+def _install_shared(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS workspace_shared (
+        claim_id TEXT NOT NULL REFERENCES workspace_claims(id) ON DELETE CASCADE,
+        path TEXT NOT NULL, ticket TEXT UNIQUE, closed_windows INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(claim_id,path))''')
+    # Upgrade under BEGIN IMMEDIATE, preserving existing claims and in-flight tickets.
+    if not db.execute("SELECT 1 FROM pragma_table_info('workspace_shared') WHERE name='closed_windows'").fetchone():
+        db.execute('ALTER TABLE workspace_shared ADD COLUMN closed_windows INTEGER NOT NULL DEFAULT 0')
+
+
 def _shared(db, wid):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='workspace_shared' AND type='table'").fetchone():
         return {}
@@ -140,6 +150,7 @@ class Coordination:
                 shared = _shared(db, wid)
                 items = [_public(r, now, shared, people) for r in rows]
                 return dict(status='ok', workspace_id=wid, peers=list(people.values()),
+                            feedback=workplace.feedback(db, wid, now),
                             active=[i for i in items if i['state'] == 'active'],
                             recent=sorted((i for i in items if i['state'] != 'active'),
                                           key=lambda i: i['released_at'] or i['expires_at'], reverse=True)[:20])
@@ -147,13 +158,10 @@ class Coordination:
             db.execute(_SCHEMA)
             db.execute('DELETE FROM workspace_claims WHERE workspace_id=? AND COALESCE(released_at,expires_at)<=?',
                        (wid, now - RECENT))
+            _install_shared(db)
             if action in workplace.FIELDS:
                 return workplace.interact(db, wid, action, payload, paths, now, TTL)
             digest = workplace.digest(payload.get('owner'))
-            # Legacy clients still see *all* shared paths as exclusive; mixed versions fail safe.
-            db.execute('''CREATE TABLE IF NOT EXISTS workspace_shared (
-                claim_id TEXT NOT NULL REFERENCES workspace_claims(id) ON DELETE CASCADE,
-                path TEXT NOT NULL, ticket TEXT UNIQUE, PRIMARY KEY(claim_id,path))''')
             people = workplace.directory(db, wid, now)
             shared = _shared(db, wid)
             row = db.execute('SELECT * FROM workspace_claims WHERE workspace_id=? AND owner_digest=?',
@@ -165,8 +173,10 @@ class Coordination:
                 note = current['note']
             if action == 'end':
                 ticket = workplace.text(payload.get('ticket'), 64)
-                count = db.execute('UPDATE workspace_shared SET ticket=NULL WHERE claim_id=? AND ticket=?',
-                                   (current['id'], ticket)).rowcount
+                count = db.execute('UPDATE workspace_shared SET ticket=NULL,closed_windows=closed_windows+1 '
+                                   'WHERE claim_id=? AND ticket=?', (current['id'], ticket)).rowcount
+                if count:
+                    workplace.count(db, wid, now, shared_ends=1)
                 return dict(status='ended' if count else 'expired')
             ticket = None
             if action in ('claim', 'begin'):
@@ -192,6 +202,7 @@ class Coordination:
                 conflicts = _conflicts(db, wid, digest, now, topic, requested, sharing, action == 'begin',
                                        shared, people)
                 if conflicts:
+                    workplace.count(db, wid, now, conflicts=1)
                     return dict(status='conflict', conflicts=conflicts)
                 claim_id = current['id'] if current else new_id('claim')
                 db.execute('INSERT INTO workspace_claims VALUES(?,?,?,?,?,?,?,NULL,0) '
@@ -203,6 +214,7 @@ class Coordination:
                 db.executemany('INSERT INTO workspace_shared(claim_id,path) VALUES(?,?)',
                                [(claim_id, p) for p in sharing - mine.keys()])
                 if action == 'begin' and requested <= sharing:
+                    workplace.count(db, wid, now, shared_begins=1)
                     ticket = new_id('edit')
                     db.execute('UPDATE workspace_shared SET ticket=? WHERE claim_id=? AND path=?',
                                (ticket, claim_id, next(iter(requested))))

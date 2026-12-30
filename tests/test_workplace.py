@@ -5,8 +5,9 @@ from threading import Barrier
 
 import pytest
 
-from praxismesh.coordination import TTL
+from praxismesh.coordination import TTL, _SCHEMA
 from praxismesh.sdk import Platform
+from praxismesh.workplace import digest
 
 
 @pytest.fixture
@@ -61,6 +62,86 @@ def test_observe_and_targeted_mail_survive_turn_but_not_session(office, tmp_path
     monkeypatch.setattr('praxismesh.coordination.time.time', lambda: letter['created_at'] + TTL + 10)
     assert not exchange(root, 'status', {})['peers']
     assert exchange(root, 'tell', msg)['status'] == 'expired'
+
+
+def test_public_guide_does_not_hide_topic_or_write_paths(office):
+    api, root = office
+    exchange = api.coordination.exchange
+    reads = ['a', 'b', 'c']
+    for i in range(6):
+        owner = f'{i + 100:032x}'
+        exchange(root, 'pulse', {'session': f'{i + 200:032x}', 'owner': owner, 'busy': False})
+        exchange(root, 'claim', {'owner': owner, 'paths': ['guide.md'], 'mode': 'shared'})
+    topic = exchange(root, 'pulse', {**B, 'interest': 'same-task', 'busy': False})
+    writer = exchange(root, 'pulse', {**C, 'paths': reads, 'busy': False})
+    exchange(root, 'claim', {'owner': C['owner'], 'paths': ['z.py']})
+    payload = {**A, 'paths': [*reads, 'guide.md', 'z.py'], 'interest': 'same-task', 'busy': False}
+    result = exchange(root, 'pulse', payload)
+    assert result['match_count'] == 8 and len(result['matches']) == 6
+    first, second, *others = result['matches']
+    assert first['peer'] == writer['id'] and first['reason'] == 'exclusive'
+    assert first['paths'] == ['z.py', 'a', 'b']
+    assert second['peer'] == topic['id'] and second['reason'] == 'topic'
+    assert all(m['reason'] == 'shared' for m in others)
+    assert exchange(root, 'pulse', payload)['matches'] == result['matches']
+    assert exchange(root, 'status', {})['feedback']['counts']['truncated_pulses'] == 2
+
+
+def test_upgrade_with_open_ticket_and_callback_counts(office):
+    api, root = office
+    exchange = api.coordination.exchange
+    assert exchange(root, 'status', {})['feedback'] is None
+    db = api.store.connection
+    db.execute('''CREATE TABLE workspace_shared (claim_id TEXT NOT NULL REFERENCES workspace_claims(id)
+                  ON DELETE CASCADE, path TEXT NOT NULL, ticket TEXT UNIQUE, PRIMARY KEY(claim_id,path))''')
+    wid = api.workspaces.list()[0].id
+    db.execute(_SCHEMA)
+    db.execute('''INSERT INTO workspace_claims VALUES(?,?, 'existing','','["g.md"]','',unixepoch()+180,NULL,0)''',
+               (wid, digest(B['owner'])))
+    db.execute("INSERT INTO workspace_shared VALUES('existing','g.md','open')")
+    assert exchange(root, 'status', {})['active'][0]['shared'] == ['g.md']
+    payload = {**A, 'paths': ['g.md'], 'busy': False}
+    before, = exchange(root, 'pulse', payload)['matches']
+    assert before['closed_windows'] == [0]
+    assert exchange(root, 'begin', {'owner': A['owner'], 'paths': ['g.md'], 'mode': 'shared'})['status'] == 'conflict'
+    end = {'owner': B['owner'], 'ticket': 'open'}
+    assert exchange(root, 'end', end)['status'] == 'ended'
+    assert exchange(root, 'end', end)['status'] == 'expired'
+    after, = exchange(root, 'pulse', payload)['matches']
+    assert after == {**before, 'closed_windows': [1]}
+    assert exchange(root, 'status', {})['feedback']['counts'] == {
+        'pulses': 2, 'matched_pulses': 2, 'shared_ends': 1, 'conflicts': 1}
+
+
+def test_feedback_counts_actual_mail_transitions_not_attempts(office, monkeypatch, tmp_path):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    exchange(root, 'pulse', {**A, 'busy': False})
+    to = exchange(root, 'pulse', {**B, 'busy': False})['id']
+    msg = {'session': A['session'], 'to': to, 'text': 'private body'}
+    mid = exchange(root, 'tell', msg)['id']
+    assert exchange(root, 'tell', msg)['id'] == mid
+    exchange(root, 'pulse', {**A, 'busy': False, 'ack': [mid]})
+    exchange(root, 'pulse', {**B, 'busy': False, 'ack': [mid, mid]})
+    exchange(root, 'tell', msg)
+    exchange(root, 'leave', {'session': B['session']})
+    to = exchange(root, 'pulse', {**B, 'busy': False})['id']
+    exchange(root, 'tell', {**msg, 'to': to})
+    now += TTL
+    exchange(root, 'pulse', {**A, 'busy': False})
+    feedback = exchange(root, 'status', {})['feedback']
+    assert feedback['counts'] == {'pulses': 6, 'mail_queued': 3, 'mail_acked': 1, 'mail_discarded': 2}
+    assert 'private body' not in str(feedback) and to not in str(feedback)
+    other = tmp_path / 'elsewhere'
+    other.mkdir()
+    api.workspaces.attach(other)
+    assert exchange(other, 'status', {})['feedback'] is None
+    now += 1800
+    assert exchange(root, 'status', {})['feedback'] is None
+    exchange(root, 'pulse', {**A, 'busy': False})
+    assert api.store.connection.execute('SELECT count(*) FROM workplace_counts').fetchone()[0] == 1
 
 
 def test_shared_edit_windows_and_exclusive_upgrade_are_atomic(office):

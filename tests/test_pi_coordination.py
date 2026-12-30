@@ -30,6 +30,8 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     guide.write_text('original\n')
     peer = {'session': 'd' * 32, 'owner': 'e' * 32, 'paths': ['guide.md'], 'busy': False}
     other_id = platform.coordination.exchange(project, 'pulse', peer)['id']
+    shared = {'owner': peer['owner'], 'paths': ['guide.md'], 'mode': 'shared'}
+    assert platform.coordination.exchange(project, 'claim', shared)['status'] == 'claimed'
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -75,7 +77,11 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls.append(('read', {'path': 'guide.md'}))
                 elif turn == 2:
                     # The anchor still matches: only the observed file version can catch this stale edit.
-                    guide.write_text('original\npeer change\n')
+                    with Platform(data_home) as other:
+                        edit = other.coordination.exchange(project, 'begin', shared)
+                        guide.write_text('original\npeer change\n')
+                        assert other.coordination.exchange(project, 'end', {
+                            'owner': peer['owner'], 'ticket': edit['ticket']})['status'] == 'ended'
                     # A second client contends for Pi's file. The next note update must tell the holder.
                     with Platform(data_home) as other:
                         result = other.coordination.exchange(project, 'claim',
@@ -199,6 +205,9 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert 'sampled_at' in json.dumps(requests[0])
     assert 'fixture-incoming' in json.dumps(requests[1])
     assert other_id in json.dumps(requests[1])
+    # No manual note or release: a matching peer's short edit window alone changes the next callback.
+    assert '"closed_windows":[0]' in str(requests[1])
+    assert '"closed_windows":[1]' in str(requests[2])
     assert '文件未读或已变化' in json.dumps(requests[2], ensure_ascii=False)
     assert guide.read_text() == 'revised\npeer change\n'
     reply, = platform.coordination.exchange(project, 'pulse', peer)['inbox']
@@ -213,9 +222,12 @@ export default function fixtureProvider(pi: ExtensionAPI) {
 
     status = platform.coordination.exchange(project, "status", {})
     platform.close()
-    assert [item["paths"] for item in status["active"]] == [["busy.txt"]]
-    assert status["active"][0]["note"] == "fixture-busy"
-    assert status['active'][0]['contentions'] == 2
+    assert sorted(item['paths'] for item in status['active']) == [['busy.txt'], ['guide.md']]
+    busy, = [item for item in status['active'] if item['paths'] == ['busy.txt']]
+    assert busy['note'] == 'fixture-busy' and busy['contentions'] == 2
+    counts = status['feedback']['counts']
+    assert counts['mail_acked'] == 1 and counts['mail_queued'] == 2
+    assert counts['shared_ends'] == counts['shared_begins'] == 3
     handoff, = status['recent']
     assert handoff['paths'] == ['free.txt', 'guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
