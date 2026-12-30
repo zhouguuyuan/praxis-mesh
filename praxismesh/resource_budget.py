@@ -394,7 +394,7 @@ def _read_proc_cpu_totals(cpu_ids: Optional[set[int]] = None) -> tuple[int, int,
         count += 1
     if wanted is not None and count == 0:
         return 0, 0, max(1, len(wanted))
-    return busy, total, max(1, count - (0 if wanted is not None else 1))
+    return busy, total, max(1, count)
 
 
 def cpu_busy_units(cpu_ids: Optional[set[int]] = None) -> float:

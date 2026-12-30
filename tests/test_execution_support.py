@@ -51,6 +51,21 @@ def test_snapshot_keeps_existing_locked_lease_visible_without_creating_new_pool(
     assert budget.snapshot(tmp_path, _resources)['active_leases'] == []
 
 
+def test_proc_cpu_totals_counts_aggregate_and_noncontiguous_cpu_rows(monkeypatch):
+    stat = "\n".join([
+        "cpu  10 20 30 40 5 6 7 8 9 10",
+        "cpu0 1 2 3 4 0 1 1 0 0 0",
+        "cpu2 5 6 7 8 1 2 3 0 0 0",
+    ])
+    monkeypatch.setattr(Path, 'read_text', lambda *args, **kwargs: stat)
+
+    assert budget._read_proc_cpu_totals() == (31, 44, 2)
+    assert budget._read_proc_cpu_totals({2}) == (23, 32, 1)
+
+    stat = stat.splitlines()[0]
+    assert budget._read_proc_cpu_totals() == (81, 126, 1)
+
+
 def test_cpu_busy_counter_uses_non_iowait_delta_and_keeps_nonzero_on_fast_read(monkeypatch):
     budget._CPU_BUSY_CACHE.clear()
     readings = iter([(10, 100, 2), (30, 140, 2), (30, 140, 2)])
