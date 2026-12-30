@@ -164,6 +164,9 @@ def interact(db, wid, action, payload, paths, now, ttl):
     owner = digest(payload.get('owner'))
     if owner == session:
         raise ValueError('session 和 owner 不能复用')
+    if db.execute('SELECT 1 FROM workplace_peers WHERE workspace_id=? AND owner_digest=? AND id!=?',
+                  (wid, owner, peer)).fetchone():
+        raise ValueError('owner 已绑定其他在线会话')
     interest = text(payload.get('interest', ''), 96).strip().casefold()
     busy = payload.get('busy', True)
     ack = payload.get('ack', [])

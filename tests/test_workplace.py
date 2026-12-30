@@ -23,6 +23,41 @@ def office(tmp_path, monkeypatch):
 A, B, C = ({'session': str(i) * 32, 'owner': c * 32} for i, c in enumerate('abc'))
 
 
+def test_sync_post_action_snapshot_conflict_mail_and_rollback(office):
+    api, root = office
+
+    def sync(identity, **payload):
+        return api.coordination.exchange(root, 'sync', {**identity, **payload})
+
+    claim = dict(action='claim', paths=['api.py'], topic='v2')
+    a = sync(A, operation=claim)
+    assert a['status'] == 'claimed' and a['lease']['id'] == a['operation']['id'] == a['active'][0]['id']
+    assert a['active'][0]['peer'] == a['id'] and a['observation']['status'] == 'fresh'
+    b = sync(B, operation=dict(action='tell', to=a['id'], text='question'))
+    assert b['status'] == 'queued' and b['operation']['id'] != b['id']
+    letter, = sync(A, operation=dict(action='renew', note='pending'))['inbox']
+    assert letter['sender'] == b['id'] and letter['id'] == b['operation']['id']
+    with pytest.raises(ValueError):
+        sync(A, ack=[letter['id']], operation=dict(action='tell', to=b['id'], text=''))
+    with pytest.raises(ValueError):
+        sync(A, ack=[1], operation=dict(action='release'))
+    with pytest.raises(ValueError):
+        sync(A, operation=dict(action='release', owner=B['owner']))
+    reply = sync(A, operation=dict(action='tell', to=b['id'], text='answer'))
+    assert reply['inbox'] == [letter] and reply['lease']
+    conflict = sync(B, operation=claim, paths=['api.py'])
+    assert conflict['status'] == 'conflict' and not conflict['lease']
+    assert conflict['operation']['conflicts'][0]['id'] == a['lease']['id']
+    assert conflict['matches'][0]['note'] == 'pending' and conflict['inbox'][0]['text'] == 'answer'
+    final = sync(A, ack=[letter['id']], operation=dict(action='release', note='verify'))
+    assert not final['active'] and not final['inbox'] and not final['lease']
+    assert final['recent'][0]['note'] == 'verify'
+    got = sync(B, watch=[a['lease']['id']], ack=[conflict['inbox'][0]['id']], operation=claim)
+    assert got['watched'][0]['state'] == 'released' and got['inbox'][0]['handoff']['note'] == 'verify'
+    assert got['status'] == 'claimed' and got['feedback']['counts']['syncs'] == 7
+    assert all(secret not in json.dumps(got) for secret in (*A.values(), *B.values()))
+
+
 def test_observe_and_targeted_mail_survive_turn_but_not_session(office, tmp_path, monkeypatch):
     api, root = office
     exchange = api.coordination.exchange

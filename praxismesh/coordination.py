@@ -92,28 +92,42 @@ def _conflicts(db, wid, digest, now, topic, requested, sharing, editing, shared,
     return conflicts
 
 
+def _brief(entries):
+    return [dict(item, files=len(item['paths']), paths=[p[:120] for p in item['paths'][:3]],
+                 shared_count=len(item['shared']), shared=[p[:120] for p in item['shared'][:3]]) for item in entries]
+
+
+def _snapshot(db, wid, now, *, watch=None):
+    rows = db.execute('SELECT * FROM workspace_claims WHERE workspace_id=? '
+                      'AND COALESCE(released_at,expires_at)>? ORDER BY expires_at DESC,id',
+                      (wid, now - RECENT)) if _installed(db) else []
+    people = workplace.directory(db, wid, now)
+    shared = _shared(db, wid)
+    items = [_public(r, now, shared, people) for r in rows]
+    active = [i for i in items if i['state'] == 'active']
+    recent = sorted((i for i in items if i['state'] != 'active'),
+                    key=lambda i: i['released_at'] or i['expires_at'], reverse=True)
+    peers = list(people.values())
+    result = dict(status='ok', workspace_id=wid, feedback=workplace.feedback(db, wid, now))
+    if watch is None:
+        return dict(result, peers=peers, active=active, recent=recent[:20])
+
+    return dict(result, peers=peers[:32], active_count=len(active), recent_count=len(recent),
+                active=_brief(active[:12]), recent=_brief(recent[:4]),
+                watched=_brief(i for i in items if i['id'] in watch))
+
+
 class Coordination:
     def __init__(self, workspaces):
         self.workspaces = workspaces
 
-    def exchange(self, cwd, action: str, payload: dict) -> dict:
-        result = self._exchange(cwd, action, payload)
-        # Never wait on host sampling or admission.lock inside a SQLite transaction.
-        if action == 'pulse' and payload.get('busy', True):
-            from .workplace_resources import observe
-            result['observation'] = observe()
-        return result
-
-    def _exchange(self, cwd, action, payload):
+    @staticmethod
+    def _prepare(cwd, root, action, payload):
         fields = {**workplace.FIELDS, 'status': set(), 'claim': {'owner', 'topic', 'paths', 'note', 'mode'},
                   'begin': {'owner', 'paths', 'mode'}, 'end': {'owner', 'ticket'},
                   'renew': {'owner', 'note'}, 'release': {'owner', 'note'}}
         if not isinstance(action, str) or action not in fields or not isinstance(payload, dict) or payload.keys() - fields[action]:
             raise ValueError('协调操作或字段无效')
-        cwd = Path(cwd).expanduser().resolve(strict=True)
-        if not cwd.is_dir():
-            raise ValueError('cwd 必须是目录')
-        root = self.workspaces.project_root(cwd)
         mode = payload.get('mode', 'exclusive')
         if mode not in ('exclusive', 'shared'):
             raise ValueError('写入模式为 exclusive 或 shared；只观察请用 pulse')
@@ -135,30 +149,62 @@ class Coordination:
         if action == 'claim' and not (topic or paths):
             raise ValueError('claim 至少提供 topic 或 paths')
 
+        return action, payload, paths, mode, note, topic
+
+    def exchange(self, cwd, action: str, payload: dict, *, workspace_id=None) -> dict:
+        cwd = Path(cwd).expanduser().resolve(strict=True)
+        if not cwd.is_dir():
+            raise ValueError('cwd 必须是目录')
+        root = self.workspaces.project_root(cwd)
+        operation = watch = None
+        if action == 'sync':
+            if not isinstance(payload, dict):
+                raise ValueError('sync 需要 JSON 对象')
+            payload = payload.copy()
+            watch = payload.pop('watch', [])
+            if not isinstance(watch, list) or len(watch) > 32:
+                raise ValueError('watch 是至多 32 个认领 ID 的数组')
+            watch = {workplace.text(i, 64) for i in watch}
+            if 'operation' in payload:
+                op = payload.pop('operation')
+                if not isinstance(op, dict) or 'owner' in op or 'session' in op:
+                    raise ValueError('operation 只使用顶层身份')
+                op = op.copy()
+                kind = op.pop('action', None)
+                if kind not in ('tell', 'claim', 'renew', 'release', 'begin', 'end'):
+                    raise ValueError('operation.action 无效')
+                identity = 'session' if kind == 'tell' else 'owner'
+                op[identity] = payload.get(identity)
+                operation = self._prepare(cwd, root, kind, op)
+        request = self._prepare(cwd, root, 'pulse' if action == 'sync' else action, payload)
+
         # Serialize the entire compare-and-extend decision, not just the final INSERT.
         with self.workspaces.store.transaction(immediate=action != 'status') as db:
             workspace = db.execute('SELECT id,kind,status FROM workspaces WHERE root=?', (str(root),)).fetchone()
             if not workspace or workspace['status'] != 'active' or workspace['kind'] == 'external':
                 raise ValueError('需要已激活的非外部工作空间；请先核对 workspace list / workspace attach')
             wid = workspace['id']
+            if workspace_id is not None and workspace_id != wid:
+                raise ValueError('工作空间根目录与请求不符')
             now = time.time()
             if action == 'status':
-                rows = db.execute('SELECT * FROM workspace_claims WHERE workspace_id=? '
-                                  'AND COALESCE(released_at,expires_at)>? ORDER BY expires_at DESC',
-                                  (wid, now - RECENT)) if _installed(db) else []
-                people = workplace.directory(db, wid, now)
-                shared = _shared(db, wid)
-                items = [_public(r, now, shared, people) for r in rows]
-                return dict(status='ok', workspace_id=wid, peers=list(people.values()),
-                            feedback=workplace.feedback(db, wid, now),
-                            active=[i for i in items if i['state'] == 'active'],
-                            recent=sorted((i for i in items if i['state'] != 'active'),
-                                          key=lambda i: i['released_at'] or i['expires_at'], reverse=True)[:20])
+                return _snapshot(db, wid, now)
 
             db.execute(_SCHEMA)
             db.execute('DELETE FROM workspace_claims WHERE workspace_id=? AND COALESCE(released_at,expires_at)<=?',
                        (wid, now - RECENT))
             _install_shared(db)
+            result = self._run(db, wid, now, request, operation, watch)
+
+        # Never wait on host sampling or admission.lock inside a SQLite transaction.
+        if action in ('pulse', 'sync') and payload.get('busy', True):
+            from .workplace_resources import observe
+            result['observation'] = observe()
+        return result
+
+    @staticmethod
+    def _run(db, wid, now, request, operation, watch):
+        def apply(action, payload, paths, mode, note, topic):
             if action in workplace.FIELDS:
                 return workplace.interact(db, wid, action, payload, paths, now, TTL)
             digest = workplace.digest(payload.get('owner'))
@@ -233,3 +279,20 @@ class Coordination:
             db.execute('UPDATE workspaces SET touched_at=? WHERE id=?', (now, wid))
             return dict(status=status, id=claim_id, ticket=ticket, expires_at=now if action == 'release' else now + TTL,
                         contentions=current['contentions'] if current else 0)
+
+        if watch is None:
+            return apply(*request)
+        # Apply claim changes before matching. Tell needs a registered sender, even on first contact.
+        kind = operation[0] if operation else None
+        outcome = apply(*operation) if operation and kind != 'tell' else None
+        result = apply(*request)
+        if kind == 'tell':
+            outcome = apply(*operation)
+        workplace.count(db, wid, now, syncs=1)
+        result.update(_snapshot(db, wid, now, watch=watch))
+        if outcome:
+            if 'conflicts' in outcome:
+                conflicts = outcome['conflicts']
+                outcome.update(conflict_count=len(conflicts), conflicts=_brief(conflicts[:32]))
+            result.update(status=outcome['status'], operation=dict(action=kind, **outcome))
+        return result

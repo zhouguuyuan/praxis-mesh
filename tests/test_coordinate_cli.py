@@ -65,6 +65,27 @@ def test_coordinate_cli_claim_conflict_status_release_and_reclaim(tmp_path, monk
     assert owner_b not in output
 
 
+def test_sync_conflict_keeps_inbox_on_stdout(tmp_path, monkeypatch, capsys):
+    home, cwd = tmp_path / 'home', tmp_path / 'project'
+    cwd.mkdir()
+    assert main(['--data-home', str(home), 'workspace', 'attach', str(cwd)]) == 0
+    read_result(capsys)
+    a = dict(owner='a' * 32, session='b' * 32, busy=False)
+    b = dict(owner='c' * 32, session='d' * 32, busy=False)
+    claim = dict(action='claim', paths=['a.py'])
+    assert run_coordinate(monkeypatch, home, cwd, 'sync', a) == 0
+    recipient = read_result(capsys)[0]['id']
+    assert run_coordinate(monkeypatch, home, cwd, 'sync', dict(b, operation=claim)) == 0
+    read_result(capsys)
+    tell = dict(action='tell', to=recipient, text='coordinate first')
+    assert run_coordinate(monkeypatch, home, cwd, 'sync', dict(b, operation=tell)) == 0
+    read_result(capsys)
+    assert run_coordinate(monkeypatch, home, cwd, 'sync', dict(a, operation=claim)) == 2
+    reply, stdout = read_result(capsys)
+    assert reply['status'] == 'conflict' and reply['operation']['conflict_count'] == 1
+    assert reply['inbox'][0]['text'] == tell['text'] and a['owner'] not in stdout
+
+
 def test_coordinate_cli_rejects_invalid_json_without_echoing_input(tmp_path, monkeypatch, capsys):
     home = tmp_path / "state"
     cwd = tmp_path / "project"

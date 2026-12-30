@@ -68,6 +68,7 @@ def parser():
     examples = {
         'status': '', 'claim': ',"paths":["a.md"],"mode":"shared"', 'renew': '', 'release': '',
         'begin': ',"paths":["a.md"],"mode":"shared"', 'end': ',"ticket":"edit_..."',
+        'sync': ',"session":"$session","interest":"issue-42","operation":{"action":"claim","paths":["a.md"]}',
         'pulse': ',"session":"$session","paths":["a.md"],"interest":"issue-42"',
         'tell': ',"to":"peer_...","text":"接口已更新，请复核","wake":true', 'leave': '',
     }
@@ -75,7 +76,11 @@ def parser():
         key = 'session' if action in {'tell', 'leave'} else 'owner'
         example = '{"' + key + '":"$' + key + '"' + extra + '}'
         prefix = '' if action == 'status' else 'printf \'%s\\n\' "' + example.replace('"', '\\"') + '" | '
-        command = coordinate.add_parser(action, formatter_class=argparse.RawDescriptionHelpFormatter,
+        description = ('上报在场、关注和 ack，可附一个 operation（claim/renew/release/begin/end/tell）。'
+                       '一次返回操作状态、inbox、租约、匹配、工作区摘要和忙时资源。冲突等退出 2 仍读 stdout。'
+                       if action == 'sync' else None)
+        command = coordinate.add_parser(action, description=description, help=description,
+                                        formatter_class=argparse.RawDescriptionHelpFormatter,
                                         epilog=f'Examples (session、owner 分别使用独立随机 32 位小写 hex):\n'
                                                f'  {prefix}praxismesh coordinate {action} --cwd .')
         command.add_argument("--cwd", type=Path, default=Path("."), help="协调范围目录，默认当前目录")

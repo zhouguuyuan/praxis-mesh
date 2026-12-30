@@ -90,6 +90,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         result = other.coordination.exchange(project, 'claim',
                                                              {'owner': 'b' * 32, 'paths': ['free.txt']})
                         assert result['status'] == 'conflict'
+                        recipient, = [p for p in other.coordination.exchange(project, 'status', {})['peers'] if p['busy']]
+                        assert other.coordination.exchange(project, 'tell', dict(
+                            session=peer['session'], to=recipient['id'], text='fixture-piggyback'))['status'] == 'queued'
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
                              ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]})]
                 elif turn == 3:
@@ -214,6 +217,10 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     # No manual note or release: a matching peer's short edit window alone changes the next callback.
     assert '"closed_windows":[0]' in str(requests[1])
     assert '"closed_windows":[1]' in str(requests[2])
+    tool_reply, = [block for message in requests[2]['messages'] for block in message['content']
+                   if isinstance(block, dict) and block.get('tool_use_id') == 'tool-2-0']
+    assert 'fixture-piggyback' in str(tool_reply) and 'renewed' in str(tool_reply) and 'sampled_at' in str(tool_reply)
+    assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
     assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])
     assert '文件未读或已变化' in json.dumps(requests[2], ensure_ascii=False)
@@ -234,7 +241,7 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     busy, = [item for item in status['active'] if item['paths'] == ['busy.txt']]
     assert busy['note'] == 'fixture-busy' and busy['contentions'] == 2
     counts = status['feedback']['counts']
-    assert counts['mail_acked'] == 1 and counts['mail_queued'] == 2
+    assert counts['mail_acked'] == 2 and counts['mail_queued'] == 3 and counts['syncs'] > 0
     assert counts['shared_ends'] == counts['shared_begins'] == 3
     assert counts['handoff_queued'] == counts['handoff_acked'] == 1
     handoff, = [item for item in status['recent'] if 'free.txt' in item['paths']]

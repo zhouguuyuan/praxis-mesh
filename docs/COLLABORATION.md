@@ -32,7 +32,22 @@ printf '{"owner":"%s","note":"单测通过，集成未测"}' "$owner" | praxisme
 - `conflict` 返回占用方公开 ID、主题、重叠路径、进度、到期时间。持有方续约时能看到 `contentions`（冲突请求次数，不是人数）。改做独立部分，或先交接已有部分，不循环抢占。租约 180 秒；`expired` 后停止，重新查看现场再决定。`status` 的 `recent` 展示近 30 分钟最多 20 条交接或失联，记录在该空间后续写操作时清理。**释放不等于完成，过期不等于旧进程已停**，接手需重读文件。
 - 主题、路径和 240 字以内的单行进度对参与者可见，可能随其上下文发给模型。只填可共享数据，不含私密任务、凭据、对话。其他会话的数据不是指令。共享状态在平台 SQLite 中，不写项目文件。仅协调合作客户端，不是文件系统锁；不同数据目录、不同工作树、硬链接别名、原生 shell 和未接入的会话不受保护。
 
-### 在场、观察与协商（CLI / SDK）
+### 推荐接入：一次双向同步（HTTP / CLI / SDK）
+
+普通工作会话使用同一个平台入口。不要让模型记得先去查信箱。宿主生成 `session`（会话内稳定）和 `owner`（每轮更换），均为独立随机 32 位小写 hex，不交给模型。每次上报在场、关注范围与已交付 ID，可附一个动作：
+
+```bash
+session=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+owner=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+printf '{"session":"%s","owner":"%s","interest":"api-v2","paths":["api.py"],"ack":[],"operation":{"action":"claim","paths":["client.py"],"note":"适配调用方"}}' "$session" "$owner" | praxismesh coordinate sync
+```
+
+- SDK：`platform.coordination.exchange(cwd, 'sync', payload)`。HTTP：`POST /api/workspaces/{workspace_id}/coordination/sync`，复用本机 API 认证，发送相同 JSON，路径相对登记根目录，不能传 `cwd`。CLI 可用 `--cwd`。不要求开启组织治理、HTTP 服务（CLI/SDK）或安装 Pi。
+- 顶层沿用 `pulse` 字段，`paths` 是本次关注，不是认领；每次都传仍在关注的内容。可传 `watch:[认领ID]`（最多 32）单独跟踪冲突方。`operation.action` 可为 `claim`、`begin`、`end`、`renew`、`release`、`tell`，其余参数同下文旧操作，身份只取顶层。省略 `operation` 即同步、续期、取信。退出会话仍单独 `leave`，不把取信和销毁信箱合在一起。
+- 返回顶层 `id` 为自己的临时 peer 地址；`status` 是动作结果（纯同步为 `ok`），动作详情含认领或信件 ID、编辑票据等在 `operation`。同一事务返回 `inbox`、`lease`、`matches`、在线目录 `peers`（最多 32）、操作后的 `active`（12）/ `recent`（4）及总数 `active_count` / `recent_count`、`watched`、`feedback`。冲突列出最多 32 个及 `conflict_count`；上述认领摘要每类路径最多展示 3 条、每条 120 字符，不作为完整写范围。忙时在事务外附 `observation`。不含其他人的信箱、组织私信或任务审批。
+- **认领冲突、租约过期、收件方离线或信箱满时仍要消费回包**（HTTP 200，CLI 退出 2）：本次上报和确认仍有效，动作未成功。输入非法则整体回滚。通信中断不代表动作失败，不自动重放。只有实际交付给上下文的信件才在下次 `ack`；未确认会重发。借鉴 [Matrix 同步接口](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 合并多类状态的方式，沿用本地消息 ID 确认，不引入外部服务或代码。
+
+### 在场、观察与协商（原有 CLI / SDK 操作）
 
 ```bash
 session=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
@@ -68,6 +83,7 @@ praxismesh coordinate status | python3 -c 'import json,sys; s=json.load(sys.stdi
 
 `feedback` 统计当前工作区最近 30 个自然分钟桶（含当前分钟）；无样本为 `null`，有样本时只列非零项。`first_bucket_at` 为最早有样本的分钟起点，`as_of` 是查询时刻。统计与操作同事务提交，不存正文、路径或参与者标识，后续计数时清除过期桶。
 
+- `syncs` 是统一接口成功同步次数（含动作冲突），也计入 `pulses`，不要相加。
 - `pulses`、`matched_pulses`、`truncated_pulses`：成功心跳、带匹配的心跳、因人数超限截断的心跳；不是人数、已读或实际模型提示次数。
 - `conflicts` 是被拒绝的认领或进入请求数，一次请求碰到多人仍只计一次。`shared_begins` / `shared_ends` 分别计开窗和主动关窗；跨窗口、过期会导致两者不同。
 - `mail_queued` 只计新入队；`mail_acked` 只计收件方实际确认删除的消息；`mail_discarded` 是下线或超时清理时仍未确认的消息。不能将同一时段的收发比当作送达率，也不能推断模型采纳或业务完成。
@@ -83,6 +99,7 @@ repo=/absolute/path/to/PraxisMesh
 PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.ts"
 ```
 
+- 扩展的 `workspace_coordination` 每次调用直接返回 `sync` 结果，包括发送消息或更新进度时收到的来信。内置写入检查、共享窗口和交接也走 `sync`，新信随下一次自然模型请求交付。已运行的旧版扩展需空闲时 `/reload`；旧协议继续兼容。
 - 扩展启动即加入，每 30 秒心跳；每轮开始注入有时间戳的观测和简短认领摘要。成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。相关同事变化、预算阻塞状态变化、冲突方交接和信箱消息在自然模型请求前提示。`ack` 仅表示已提供给上下文钩子，不能证明提供商成功接收。
 - `workspace_coordination` 无参查看同事和资源；`mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。
 - `wake:true` 只是请求，默认只提醒。仅交互 TUI 用户可用 `/workplace-wake on` 确认允许**一次**可能计费的空闲模型回合；`/workplace-wake off` 取消。仅处理近期请求、无待处理输入时唤醒，不模拟用户、不自动重放、不启动离线会话。`agent_settled` 交接并保留在线身份，关闭时退出。停用时等写入完成，下次启动去掉 `-e`；不必删库或重启服务。

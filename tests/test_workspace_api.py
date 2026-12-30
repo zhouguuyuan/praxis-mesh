@@ -19,6 +19,29 @@ def scope(tmp_path):
         yield client, home, root, response.json()["id"]
 
 
+def test_coordination_sync_uses_registered_workspace_and_same_sdk_inbox(scope):
+    client, home, root, workspace = scope
+    url = f'/api/workspaces/{workspace}/coordination/sync'
+    person = dict(session='a' * 32, owner='b' * 32, busy=False)
+    assert client.post(url, headers={'Authorization': ''}, json=person).status_code == 401
+    for invalid in ([person], {**person, 'cwd': str(root)}, {**person, 'operation': {'action': 'leave'}}):
+        rejected = client.post(url, json=invalid)
+        assert rejected.status_code == 400 and person['owner'] not in rejected.text
+    response = client.post(url, json={**person, 'operation': {'action': 'claim', 'paths': ['main.py']}})
+    assert response.status_code == 200 and response.headers['cache-control'] == 'no-store'
+    current = response.json()
+    assert current['status'] == 'claimed' and current['workspace_id'] == workspace
+    assert 'observation' not in current and person['session'] not in response.text
+    assert client.post(url, json={**person, 'session': 'f' * 32}).status_code == 400
+    with Platform(home) as api:
+        other = dict(session='c' * 32, owner='d' * 32, busy=False)
+        sent = api.coordination.exchange(root, 'sync', {**other, 'operation': {
+            'action': 'tell', 'to': current['id'], 'text': 'from-sdk'}})
+    result = client.post(url, json={**person, 'operation': {'action': 'renew', 'note': 'working'}}).json()
+    assert result['inbox'][0]['id'] == sent['operation']['id'] and result['active'][0]['note'] == 'working'
+    assert not client.post(url, json={**person, 'ack': [sent['operation']['id']]}).json()['inbox']
+
+
 def test_recycle_requires_explicit_apply_and_never_deletes_user_files(scope):
     client, home, root, workspace = scope
     (root / "uncommitted.txt").write_text("user work")

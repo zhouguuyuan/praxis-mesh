@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 import secrets
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -400,6 +400,13 @@ def create_app(home: str | Path | None = None, *, token: str | None = None,
             raise HTTPException(422, "kind 须为 temporary/persistent/external")
         with platform() as service:
             return _data(service.workspaces.attach(body.path, kind=body.kind))
+
+    @app.post("/api/workspaces/{workspace_id}/coordination/sync")
+    def coordination_sync(workspace_id: str, body: Annotated[object, Body()]):
+        # Validate inside Coordination: structured validation errors must not echo session keys.
+        with platform() as service:
+            workspace = service.workspaces.get(workspace_id)
+            return service.coordination.exchange(workspace.root, 'sync', body, workspace_id=workspace_id)
 
     @app.post("/api/workspaces/{workspace_id}/status")
     def workspace_status(workspace_id: str, body: WorkspaceStatusInput):
