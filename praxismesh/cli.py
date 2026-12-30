@@ -22,6 +22,23 @@ def output(value):
     print(json.dumps(value, default=_json, ensure_ascii=False, indent=2))
 
 
+def _coordinate_payload(action):
+    if action == "status":
+        return {}
+    if sys.stdin.isatty():
+        raise ValueError('请从 stdin 管道提供 JSON；示例见 coordinate --help')
+    raw = sys.stdin.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+        raise ValueError("coordinate stdin 超过 256K 字符")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("coordinate stdin 必须是单个合法 JSON 对象") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("coordinate stdin 必须是单个 JSON 对象")
+    return payload
+
+
 def _onboarding_options(command):
     command.add_argument("--agent-task", action="store_true", help="创建或复用一次项目专属说明任务；不自动调用模型")
     command.add_argument("--runtime", help="显式执行一次项目说明任务，可能消费所选 Runtime 的额度；不自动重试")
@@ -36,6 +53,21 @@ def parser():
     from .organization_cli import configure as configure_organization
     configure_organization(commands)
     commands.add_parser("status")
+    coordinate = commands.add_parser(
+        "coordinate",
+        help="通过协调服务认领、续期、释放或查看临时资源；不自动登记 Workspace",
+        description="在已登记的工作空间内协调写入。除 status 外从 stdin 读取 JSON。冲突或过期退出 2，见 stdout。",
+        epilog=("Examples (owner 每轮随机生成，不跨会话共享；note 是公开进度):\n"
+                "  owner=$(python3 -c 'import secrets; print(secrets.token_hex(16))')\n"
+                "  printf '{\"owner\":\"%s\",\"topic\":\"issue-42\",\"paths\":[\"src/a.py\"]}' \"$owner\" | praxismesh coordinate claim\n"
+                "  praxismesh coordinate status --cwd .\n"
+                "  printf '{\"owner\":\"%s\",\"note\":\"tests pending\"}' \"$owner\" | praxismesh coordinate renew\n"
+                "  printf '{\"owner\":\"%s\"}' \"$owner\" | praxismesh coordinate release"),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    ).add_subparsers(dest="action", required=True)
+    for action in ("status", "claim", "renew", "release"):
+        command = coordinate.add_parser(action)
+        command.add_argument("--cwd", type=Path, default=Path("."), help="协调范围目录，默认当前目录")
     from .compute_cli import configure as configure_compute
     configure_compute(commands)
     runtimes = commands.add_parser("runtimes", help="自动发现本机 Agent 和已部署 Runtime，不启动模型")
@@ -387,6 +419,9 @@ def dispatch(args, platform):
         return {"version": __import__("praxismesh").__version__, "data_home": str(platform.store.home),
                 "workspaces": len(platform.workspaces.list()), "capabilities": platform.capabilities(),
                 "production_deployment": "not_inspected", "this_command_model_calls": 0}
+    if args.command == "coordinate":
+        payload = _coordinate_payload(args.action)
+        return platform.coordination.exchange(args.cwd, args.action, payload)
     if args.command == "runtimes":
         rows = platform.runtime_capabilities()
         return [row for row in rows if row["installed"] is True] if args.installed else rows
@@ -820,6 +855,8 @@ def main(argv=None):
             result = dispatch(args, platform)
             if result is not None:
                 output(result)
+            if args.command == "coordinate":
+                return 2 if result.get("status") in {"conflict", "expired"} else 0
             execution_command = args.command in {"organization", "org"} and args.org_action == "execution"
             if execution_command and args.org_operation == "dispatch-batch" and not result["all_succeeded"]:
                 return 2

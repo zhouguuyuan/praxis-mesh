@@ -52,6 +52,8 @@ class Platform:
             raise ValueError("runtime_factory 与 runtime_registry 只选一个执行来源")
         self.store = Store(home)
         self.workspaces = WorkspaceManager(self.store, on_recycled=self._workspace_recycled)
+        from .coordination import Coordination
+        self.coordination = Coordination(self.workspaces)
         self.tasks = TaskManager(self.store, cleanup=self._cleanup_execution)
         from .organization import OrganizationService
         self.organization = OrganizationService(self.store, cleanup=self._cleanup_execution)

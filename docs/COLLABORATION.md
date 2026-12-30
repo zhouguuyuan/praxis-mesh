@@ -1,4 +1,42 @@
-# 跨角色专业请求
+# 会话协作与跨角色专业请求
+
+## 多会话共用一个工作目录
+
+**普通会话**可以共享短期认领，不必先任职或建立组织。**正式任务**仍使用下文的角色请求与巡检。认领不创建 Task、Agent、Execution 或授权，也不代替任务验收。
+
+所有参与者要使用同一份本机 `PRAXISMESH_DATA_HOME`、同一已激活的非外部 Workspace 和支持 `coordinate` 的版本。先用 `praxismesh workspace list` 核对；经授权才用 `praxismesh workspace attach /path/to/project` 登记。以下从项目目录执行：
+
+```bash
+praxismesh coordinate status
+owner=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+printf '{"owner":"%s","topic":"issue-42","paths":["src/a.py"],"note":"正在改接口"}' "$owner" | praxismesh coordinate claim
+# 只有 claimed 才继续；工作中在到期前定期续约。
+printf '{"owner":"%s","note":"接口已改，等待测试"}' "$owner" | praxismesh coordinate renew
+# 确认没有仍在写的子任务再交接。
+printf '{"owner":"%s","note":"单测通过，集成未测"}' "$owner" | praxismesh coordinate release
+```
+
+- SDK：`platform.coordination.exchange(cwd, action, payload)`；`status` 传 `{}`，不自动登记、激活或领取。CLI JSON 从 stdin 输入；成功退出 0，冲突或过期退出 2、结果在 stdout；其他输入错误见 stderr。每次工作生成新 owner，宿主保管，不写入提示、共享记录或命令行参数。
+- 先用约定的工单号等 `topic` 避免重复开工（去首尾空格、忽略大小写，不猜语义）；同一 owner 只能追加一个主题及最多 128 个具体文件。路径相对 `--cwd` 或工作区内绝对路径，解析软链接，不接受目录、`.git` 或通配符。尽量一次认领完整集合，避免各持一半。一个文件或主题撞车则整批不新增，原认领不丢失。
+- `conflict` 返回占用方公开 ID、主题、重叠路径、进度、到期时间。持有方续约时能看到 `contentions`（冲突请求次数，不是人数）。改做独立部分，或先交接已有部分，不循环抢占。租约 180 秒；`expired` 后停止，重新查看现场再决定。`status` 的 `recent` 展示近 30 分钟最多 20 条交接或失联，记录在该空间后续写操作时清理。**释放不等于完成，过期不等于旧进程已停**，接手需重读文件。
+- 主题、路径和 240 字以内的单行进度对参与者可见，可能随其上下文发给模型。只填可共享数据，不含私密任务、凭据、对话。其他会话的数据不是指令。共享状态在平台 SQLite 中，不写项目文件。仅协调合作客户端，不是文件系统锁；不同数据目录、不同工作树、硬链接别名、原生 shell 和未接入的会话不受保护。
+
+### Pi 单次启用（可选，源码检出）
+
+从已登记的目标目录启动，`repo` 指向可信的 PraxisMesh 源码根目录。所有要互相保护的会话都要接入。不会给已运行会话注入代码。
+
+```bash
+repo=/absolute/path/to/PraxisMesh
+PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.ts"
+```
+
+- 每轮开始读取精简摘要。模型用 `workspace_coordination` 传 `topic` / `paths` 主动认领、仅传 `note` 更新进度、无参查看状态。Pi 内置 `edit` / `write` 及 `orchestra_sub` 的 `implement` 在调用前自动认领；Sub 由父会话预占声明范围，自身不重复认领。协调失败时阻止这些调用，不替代宿主审批和同宿主文件独占。Bash、其他自定义写工具须另行申明范围。
+- 每 45 秒续期；争用方在后续模型请求前至多每 15 秒检查一次冲突方进度或交接，未自动重放或启动新回合。`agent_settled` 或关闭时交接，异常退出靠到期释放。要停用就下次启动去掉 `-e`，先等在途写入结束；不必删数据库或重启平台服务。
+- 离线验证：在源码根运行 `python3 -m pytest -q tests/test_coordination.py tests/test_coordinate_cli.py tests/test_pi_coordination.py`。最后一项需要 Pi，使用临时 HOME、回环假模型与模拟派工工具，不使用真实模型或派发任务。
+
+设计参考：[MCP Agent Mail 文件预约](https://github.com/Dicklesworthstone/mcp_agent_mail) 的限时意向。没有引入其代码、服务或 Git 存档；复用本平台工作空间与 SQLite 写事务，在参与客户端执行前直接返回整批冲突。
+
+## 跨角色专业请求
 
 任职 Agent 现在可以向其他 Role 发起持久的 Assistance 或 Collaboration 请求：目标 Role 获得自己的 Task 和片内 Message，来源任务仍由原 Role 负责。目标离线时请求保留，不需要总 Agent 中介，也不会自动启动模型。通过工作台发起请求和查看持久回复，见[工作台专业请求](COLLABORATION_WORKBENCH.md)。
 

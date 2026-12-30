@@ -52,10 +52,7 @@ class WorkspaceManager:
     def list(self) -> list[Workspace]:
         return [Workspace(**dict(row)) for row in self.store.connection.execute("SELECT * FROM workspaces ORDER BY created_at,id")]
 
-    def attach(self, path: str | Path, kind: str = "temporary", *, external_policy: str = "deny",
-               exact_root: bool = False) -> Workspace:
-        if kind not in KINDS or external_policy not in POLICIES:
-            raise ValueError("工作空间类型或外部访问策略无效")
+    def project_root(self, path: str | Path) -> Path:
         root = discover_root(path)
         if not (root / ".git").exists() and not any((root / marker).is_file() for marker in MARKERS):
             # 无项目标记的子目录仍应匹配既有项目，不能每个 cwd 新建一个工作空间。
@@ -63,6 +60,13 @@ class WorkspaceManager:
                        if root.is_relative_to(Path(row[0]))]
             if parents:
                 root = max(parents, key=lambda item: len(item.parts))
+        return root
+
+    def attach(self, path: str | Path, kind: str = "temporary", *, external_policy: str = "deny",
+               exact_root: bool = False) -> Workspace:
+        if kind not in KINDS or external_policy not in POLICIES:
+            raise ValueError("工作空间类型或外部访问策略无效")
+        root = self.project_root(path)
         if exact_root and root != Path(path).expanduser().resolve(strict=True):
             raise WorkspaceBoundaryError(f"指定目录不是项目根，请明确选择：{root}")
         if root in (Path.home(), Path(root.anchor)):
@@ -118,6 +122,9 @@ class WorkspaceManager:
             if row is None:
                 raise ValueError("仅允许当前空间正在执行的确定性维护 Run 避免自我阻塞，不豁免其他任务")
             exempt = row[0]
+        from .coordination import has_active_claim
+        if has_active_claim(db, workspace_id):
+            return True
         return db.execute("SELECT 1 FROM tasks WHERE workspace_id=? AND id!=? "
                           "AND status NOT IN ('succeeded','done','failed','cancelled') LIMIT 1", (workspace_id, exempt)).fetchone() is not None
 
