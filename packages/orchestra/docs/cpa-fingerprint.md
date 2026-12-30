@@ -39,8 +39,9 @@ model_pool_priorities:
 
 ## 触发、开销与验收
 
-- 启动时的健康账号不触发。先观察到明确 300 分钟窗口已用 100%，再取得更新、完整、未过期且所有窗口低于准入上限的官方读数，才领取一次检测。重置时间仅用于安排刷新，过期推算的 0% 不算恢复。`POST /admin/quota/refresh` 本身不发起推理。
-- 每次恢复只检测一轮，并行发 3 次 `prefix/gpt-6.3-astra` Responses 请求，消耗该账号推理额度，不切模型。取得 3 份有效样本、评分为 `scored` 且以 ≥ 0.95 的概率命中 `gpt-5.6-luna` 时立即隔离，不复测。概率是参考库内分类置信度，不是上游模型身份证明。
-- `GET /admin/cpa-fingerprint` 查看 `running`、`accounts` 的 `restricted` 和 `last_probe`。`inconclusive` 表示证据不足，`error` 请检查探针环境、库和本机 CPA 可用性；`interrupted` 表示已领取但尚无终态。领取先写入账本同目录的 `cpa-fingerprint-state.json`，中断不重发同一事件。既有隔离不因检测失败或单轮 Astra 结果自动解除。不要手工填写额度边沿。
+- 普通健康账号启动时不触发。先观察到明确 300 分钟窗口已用 100%，再取得更新、完整、未过期且所有窗口低于准入上限的官方读数，才领取一次检测。重置时间仅用于安排刷新，过期推算的 0% 不算恢复。`POST /admin/quota/refresh` 本身不发起推理。
+- 已隔离账号（含旧版隔离）即使没用完额度也会复检：距上轮领取满 5 小时后，在后台刷新取得合格官方读数时检测一次。旧记录从上次完成时间算，无历史时间则首次合格时检测。已耗尽的账号仍须等真实恢复；同一次恢复不叠加定时复检。普通账号不做定时复检。
+- 每次只检测一轮，并行发 3 次 `prefix/gpt-6.3-astra` Responses 请求，消耗该账号推理额度，不切模型。取得 3 份有效样本、评分为 `scored` 且以 ≥ 0.95 的概率命中 `gpt-5.6-luna` 时立即隔离，不复测。概率是参考库内分类置信度，不是上游模型身份证明。
+- `GET /admin/cpa-fingerprint` 查看 `running`、`accounts` 的 `restricted` 和 `last_probe`。`inconclusive` 表示证据不足，`error` 请检查探针环境、库和本机 CPA 可用性；`interrupted` 表示已领取但尚无终态。领取先写入账本同目录的 `cpa-fingerprint-state.json`，中断不重发同一事件。隔离账号连续两轮以相同样本和置信度标准命中 `gpt-6.3-astra` 才恢复。首轮 `astra_streak=1` 跨重启保留，旧版 `last_probe=astra` 单独不计。下一轮中断、出错、结果不确定或命中 Luna 都清零并保留隔离。第二次连续命中后 `restricted=false`，清除 `source` 和计数，后续选路回到普通池，仍受额度与冷却限制。不要手工填写额度边沿或计数。
 - `GET /admin/quota` 的 `account_pools` 应显示受限账号只在 5.6 专用池，两条 Astra 和普通 6 Luna 均不包含它们。`GET /admin/sub-admission` 检查顺序；专用池无可用账号时跳过。优先级只调整两个 CPA Luna 目标，不抢占原有更高优先级的非 CPA 目标。
-- 可复现回归（不消费额度）：`python -m pytest -q tests/test_cpa_fingerprint.py tests/test_cpa_live_recovery.py tests/test_cpa_account_aggregation.py`。生产自动触发须另观察一次自然恢复，不能用手动改状态替代。
+- 可复现回归（不消费额度）：`python -m pytest -q tests/test_cpa_fingerprint.py tests/test_cpa_live_recovery.py tests/test_cpa_account_aggregation.py`。生产恢复验收须观察同一账号两轮通过后从专用池返回普通池，不能用手动改状态替代。

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 import time
 from unittest.mock import AsyncMock
@@ -257,6 +258,156 @@ def test_queue_uses_latest_snapshot(cfg, tmp_path):
         await w.task
         assert calls == ["p", "r"]
         assert w.due(time.time()) == {"q"}
+
+    asyncio.run(run())
+
+
+def _seed_restricted_state(directory, *, version=2, streak=0, last_probe="degraded"):
+    if version == 1:
+        accounts = {f"{GROUP}\x1f{ASTRA}\x1fp": {"status": "degraded"}}
+    else:
+        row = {"restricted": True, "source": "confirmed", "last_probe": last_probe}
+        if streak:
+            row["astra_streak"] = streak
+        accounts = {"p": row}
+    (directory / "cpa-fingerprint-state.json").write_text(
+        json.dumps({"version": version, "accounts": accounts}), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("version", [1, 2], ids=["legacy", "confirmed"])
+def test_two_independent_astra_rounds_clear_restriction_after_restart(cfg, tmp_path, version):
+    _seed_restricted_state(tmp_path, version=version, last_probe="astra")
+    worker = CpaFingerprintWorker(cfg, tmp_path)
+    worker._round = AsyncMock(return_value=ASTRA)
+
+    async def run():
+        observe(worker, 100)
+        observe(worker, 0)
+        await worker.task
+        assert worker.restricted("p")
+        assert worker.rows["p"]["astra_streak"] == 1
+        assert worker.rows["p"]["source"] == ("legacy" if version == 1 else "confirmed")
+        saved = json.loads(worker.path.read_text())
+        assert saved["accounts"]["p"]["astra_streak"] == 1
+
+        restarted = CpaFingerprintWorker(cfg, tmp_path)
+        assert restarted.restricted("p")
+        assert restarted.rows["p"]["astra_streak"] == 1
+        restarted._round = AsyncMock(return_value=ASTRA)
+        observe(restarted, 100)
+        observe(restarted, 0)
+        await restarted.task
+        assert not restarted.restricted("p")
+        assert "source" not in restarted.rows["p"]
+        assert restarted.rows["p"].get("astra_streak", 0) == 0
+
+    asyncio.run(run())
+
+
+def test_idle_restricted_rechecks_only_when_due_and_admissible(cfg, tmp_path, monkeypatch):
+    _seed_restricted_state(tmp_path)
+    worker = CpaFingerprintWorker(cfg, tmp_path)
+    worker._round = AsyncMock(side_effect=[ASTRA, ASTRA, LUNA])
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+
+    async def run():
+        nonlocal now
+        assert worker.due(now) == {"p"}
+        for bad in [{"week": 100}, {"age": 300}, {"complete": False}, {"unavailable": True}]:
+            observe(worker, 10, **bad)
+        assert worker.task is None
+        observe(worker, 10)
+        await worker.task
+        assert worker.restricted("p")
+        now += 17999
+        assert not worker.due(now)
+        observe(worker, 10)
+        assert not worker.pending and worker.task.done()
+        now += 1
+        assert worker.due(now) == {"p"}
+        observe(worker, 10)
+        await worker.task
+        assert not CpaFingerprintWorker(cfg, tmp_path).restricted("p")
+        now += 18000
+        assert not worker.due(now)
+        observe(worker, 100)
+        now += 1
+        observe(worker, 0)
+        await worker.task
+        assert worker.restricted("p")
+        assert worker._round.await_count == 3
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("bad", [None, ValueError(), LUNA], ids=["inconclusive", "error", "luna"])
+def test_non_astra_result_breaks_astra_streak(cfg, tmp_path, bad):
+    _seed_restricted_state(tmp_path, streak=0)
+    worker = CpaFingerprintWorker(cfg, tmp_path)
+    worker._round = AsyncMock(side_effect=[ASTRA, bad])
+
+    async def run():
+        observe(worker, 100)
+        observe(worker, 0)
+        await worker.task
+        assert worker.rows["p"]["astra_streak"] == 1
+        assert worker.restricted("p")
+
+        observe(worker, 100)
+        observe(worker, 0)
+        await worker.task
+        assert worker.restricted("p")
+        assert worker.rows["p"].get("astra_streak", 0) == 0
+
+    asyncio.run(run())
+
+
+def test_interrupted_probe_breaks_astra_streak(cfg, tmp_path):
+    _seed_restricted_state(tmp_path, streak=1, last_probe="astra")
+    worker = CpaFingerprintWorker(cfg, tmp_path)
+    started = asyncio.Event()
+
+    async def interrupted(_prefix, _key):
+        started.set()
+        await asyncio.Future()
+
+    worker._round = interrupted
+
+    async def run():
+        observe(worker, 100)
+        observe(worker, 0)
+        await started.wait()
+        await worker.close()
+        row = json.loads(worker.path.read_text())["accounts"]["p"]
+        assert row["restricted"]
+        assert row.get("astra_streak", 0) == 0
+        assert row["last_probe"] == "interrupted"
+        assert not CpaFingerprintWorker(cfg, tmp_path).due(time.time())
+
+    asyncio.run(run())
+
+
+def test_second_astra_switches_routing_out_of_restricted_pool(cfg, tmp_path):
+    _seed_restricted_state(tmp_path, streak=1, last_probe="astra")
+
+    async def run():
+        gw = Gateway(cfg, tmp_path / "ledger.db")
+        worker = gw.cpa_fingerprint
+        worker._round = AsyncMock(return_value=ASTRA)
+        request = GatewayRequest(model_alias=SUB, session_id="streak", protocol="anthropic")
+        try:
+            assert gw.router.select(request).provider.id == "restricted"
+            observe(worker, 100)
+            observe(worker, 0)
+            await worker.task
+            assert not worker.restricted("p")
+            assert gw.router.select(request).provider.id == "normal"
+            assert "p" in gw._cpa_accounts(cfg.providers["astra"], ASTRA)
+            assert "p" not in gw._cpa_accounts(cfg.providers["restricted"], LUNA)
+        finally:
+            await gw.aclose()
 
     asyncio.run(run())
 

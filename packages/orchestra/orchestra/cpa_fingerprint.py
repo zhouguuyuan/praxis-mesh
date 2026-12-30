@@ -18,6 +18,7 @@ ASTRA = "gpt-6.3-astra"
 LUNA = "gpt-5.6-luna"
 SUB = "agentos-subordinate"
 GROUP = "codex"
+PRIMARY_WINDOW_S = 5 * 3600
 PREFIX = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 log = logging.getLogger(__name__)
 
@@ -145,8 +146,16 @@ class CpaFingerprintWorker:
             finally:
                 Path(f.name).unlink(missing_ok=True)
 
+    @staticmethod
+    def _due(row, now):
+        if row.get("exhausted"):
+            return (row.get("reset") or 0) <= now
+        # 隔离账号可能一直用不完额度。领取时间先落盘，中断或重启不重复探测。
+        last = row.get("started_at") or row.get("finished_at") or 0
+        return row.get("restricted", False) and now >= last + PRIMARY_WINDOW_S
+
     def due(self, now):
-        return {p for p, r in self.rows.items() if r.get("exhausted") and (r.get("reset") or 0) <= now}
+        return {p for p, row in self.rows.items() if self._due(row, now)}
 
     def delay(self, interval):
         now = time.time()
@@ -170,7 +179,7 @@ class CpaFingerprintWorker:
             w = windows.get("primary")
             if (
                 not w
-                or w.duration_s != 18000
+                or w.duration_s != PRIMARY_WINDOW_S
                 or w.status != "ok"
                 or not w.observed_at
                 or not 0 <= now - w.observed_at <= stale_after
@@ -191,7 +200,9 @@ class CpaFingerprintWorker:
                 or w.observed_at < (row.get("reset") or 0)
             ):
                 continue
-            if key and row.get("exhausted") and w.observed_at > row["observed_at"]:
+            if key and self._due(row, w.observed_at) and (
+                not row.get("exhausted") or w.observed_at > row["observed_at"]
+            ):
                 self.pending[prefix] = w.observed_at
             if not row.get("exhausted"):
                 row.update(exhausted=False, observed_at=w.observed_at)
@@ -208,14 +219,25 @@ class CpaFingerprintWorker:
                 if time.time() - observed > stale_after:
                     continue
                 # 先持久化本周期的领取，重启时不重复消费。未领取的账号仍保持待检测。
-                row.update(exhausted=False, reset=None, observed_at=observed, last_probe="interrupted")
+                first_pass = row.pop("astra_streak", 0) == 1 and row.get("last_probe") == "astra"
+                row.update(
+                    exhausted=False, reset=None, observed_at=observed,
+                    started_at=time.time(), last_probe="interrupted",
+                )
                 self._save()
                 try:
                     prediction = await self._round(prefix, key)
                     if prediction == LUNA:
                         row.update(restricted=True, source="confirmed", last_probe="degraded")
+                    elif prediction == ASTRA:
+                        row["last_probe"] = "astra"
+                        if first_pass:
+                            row["restricted"] = False
+                            row.pop("source", None)
+                        elif row.get("restricted"):
+                            row["astra_streak"] = 1
                     else:
-                        row["last_probe"] = "astra" if prediction == ASTRA else "inconclusive"
+                        row["last_probe"] = "inconclusive"
                 except (OSError, RuntimeError, ValueError, TypeError) as exc:
                     row["last_probe"] = "error"
                     log.warning("指纹检测失败，保留原路由限制：%s", type(exc).__name__)
