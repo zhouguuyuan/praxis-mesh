@@ -10,6 +10,9 @@ def configure(commands):
     compute = commands.add_parser('compute', help='共享计算池；基准、运行和剖析使用独立 MachinePilot')
     actions = compute.add_subparsers(dest='action', required=True)
     actions.add_parser('status', help='只读 CPU、内存、压力及租约，不需要 MachinePilot')
+    observe = actions.add_parser('observe', help='共享限时资源摘要；不代替计算准入',
+                                 epilog='Examples: praxismesh compute observe --watch')
+    observe.add_argument('--watch', action='store_true', help='前台每 30 秒更新；每行一条 JSON，Ctrl+C 停止')
     for name in ('run', 'profile', 'bench'):
         job = actions.add_parser(name)
         job.add_argument('--threads', type=int, default=1, help='总 CPU 单元，固定宽度')

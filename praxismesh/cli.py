@@ -55,8 +55,8 @@ def parser():
     commands.add_parser("status")
     coordinate = commands.add_parser(
         "coordinate",
-        help="通过协调服务认领、续期、释放或查看临时资源；不自动登记 Workspace",
-        description="在已登记的工作空间内协调写入。除 status 外从 stdin 读取 JSON。冲突或过期退出 2，见 stdout。",
+        help="工作空间在线目录、协商信箱与分级写入认领；不自动登记 Workspace",
+        description="在已激活的工作空间内协作。除 status 外从 stdin 读取 JSON。冲突、过期、离线或信箱满退出 2，见 stdout。",
         epilog=("Examples (owner 每轮随机生成，不跨会话共享；note 是公开进度):\n"
                 "  owner=$(python3 -c 'import secrets; print(secrets.token_hex(16))')\n"
                 "  printf '{\"owner\":\"%s\",\"topic\":\"issue-42\",\"paths\":[\"src/a.py\"]}' \"$owner\" | praxismesh coordinate claim\n"
@@ -65,8 +65,19 @@ def parser():
                 "  printf '{\"owner\":\"%s\"}' \"$owner\" | praxismesh coordinate release"),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     ).add_subparsers(dest="action", required=True)
-    for action in ("status", "claim", "renew", "release"):
-        command = coordinate.add_parser(action)
+    examples = {
+        'status': '', 'claim': ',"paths":["a.md"],"mode":"shared"', 'renew': '', 'release': '',
+        'begin': ',"paths":["a.md"],"mode":"shared"', 'end': ',"ticket":"edit_..."',
+        'pulse': ',"session":"$session","paths":["a.md"],"interest":"issue-42"',
+        'tell': ',"to":"peer_...","text":"接口已更新，请复核","wake":true', 'leave': '',
+    }
+    for action, extra in examples.items():
+        key = 'session' if action in {'tell', 'leave'} else 'owner'
+        example = '{"' + key + '":"$' + key + '"' + extra + '}'
+        prefix = '' if action == 'status' else 'printf \'%s\\n\' "' + example.replace('"', '\\"') + '" | '
+        command = coordinate.add_parser(action, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                        epilog=f'Examples (session、owner 分别使用独立随机 32 位小写 hex):\n'
+                                               f'  {prefix}praxismesh coordinate {action} --cwd .')
         command.add_argument("--cwd", type=Path, default=Path("."), help="协调范围目录，默认当前目录")
     from .compute_cli import configure as configure_compute
     configure_compute(commands)
@@ -779,6 +790,11 @@ def main(argv=None):
         if args.command == 'compute':
             from .compute import AdmissionError, host_status
             from .compute_cli import machinepilot
+            if args.action == 'observe':
+                from .workplace_resources import watch
+                for observation in watch(args.watch):
+                    print(json.dumps(observation, ensure_ascii=False), flush=True)
+                return 0 if observation['status'] == 'fresh' else 2
             if args.action == 'status':
                 output(host_status())
                 return 0
@@ -856,7 +872,7 @@ def main(argv=None):
             if result is not None:
                 output(result)
             if args.command == "coordinate":
-                return 2 if result.get("status") in {"conflict", "expired"} else 0
+                return 2 if result.get("status") in {"conflict", "expired", "offline", "full"} else 0
             execution_command = args.command in {"organization", "org"} and args.org_action == "execution"
             if execution_command and args.org_operation == "dispatch-batch" and not result["all_succeeded"]:
                 return 2

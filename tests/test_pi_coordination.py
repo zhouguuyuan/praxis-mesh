@@ -26,6 +26,10 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     )
     assert claim["status"] == "claimed"
 
+    guide = project / 'guide.md'
+    guide.write_text('original\n')
+    peer = {'session': 'd' * 32, 'owner': 'e' * 32, 'paths': ['guide.md'], 'busy': False}
+    other_id = platform.coordination.exchange(project, 'pulse', peer)['id']
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -57,18 +61,33 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     "usage": {"input_tokens": 1, "output_tokens": 0},
                 },
             )
-            if turn <= 2:
+            if turn <= 4:
                 if turn == 1:
+                    with Platform(data_home) as other:
+                        exchange = other.coordination.exchange
+                        recipient, = [p for p in exchange(project, 'status', {})['peers'] if p['busy']]
+                        result = exchange(project, 'tell', {'session': peer['session'], 'to': recipient['id'],
+                                                           'text': 'fixture-incoming', 'wake': True})
+                        assert result['status'] == 'queued'
                     calls = [('write', {'path': path, 'content': f'fixture-{path}\n'})
                              for path in ('busy.txt', 'free.txt')]
                     calls.append(('orchestra_sub', {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
-                else:
+                    calls.append(('read', {'path': 'guide.md'}))
+                elif turn == 2:
+                    # The anchor still matches: only the observed file version can catch this stale edit.
+                    guide.write_text('original\npeer change\n')
                     # A second client contends for Pi's file. The next note update must tell the holder.
                     with Platform(data_home) as other:
                         result = other.coordination.exchange(project, 'claim',
                                                              {'owner': 'b' * 32, 'paths': ['free.txt']})
                         assert result['status'] == 'conflict'
-                    calls = [('workspace_coordination', {'note': 'tests pending'})]
+                    calls = [('workspace_coordination', {'note': 'tests pending'}),
+                             ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]})]
+                elif turn == 3:
+                    calls = [('read', {'path': 'guide.md'}),
+                             ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'})]
+                else:
+                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -95,7 +114,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                 send("content_block_stop", index=0)
             send(
                 "message_delta",
-                delta={"stop_reason": "tool_use" if turn <= 2 else "end_turn"},
+                delta={"stop_reason": "tool_use" if turn <= 4 else "end_turn"},
                 usage={"output_tokens": 1},
             )
             send("message_stop")
@@ -176,7 +195,14 @@ export default function fixtureProvider(pi: ExtensionAPI) {
             thread.join()
 
     assert run.returncode == 0, (run.stdout, run.stderr)
-    assert len(requests) == 3
+    assert len(requests) == 5
+    assert 'sampled_at' in json.dumps(requests[0])
+    assert 'fixture-incoming' in json.dumps(requests[1])
+    assert other_id in json.dumps(requests[1])
+    assert '文件未读或已变化' in json.dumps(requests[2], ensure_ascii=False)
+    assert guide.read_text() == 'revised\npeer change\n'
+    reply, = platform.coordination.exchange(project, 'pulse', peer)['inbox']
+    assert reply['text'] == 'fixture-reply'
     assert '已发生 1 次冲突' in json.dumps(requests[2], ensure_ascii=False)
     assert all(request["model"] == "fixture-model" for request in requests)
     assert "fixture-busy" in json.dumps(requests[0])
@@ -191,5 +217,6 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert status["active"][0]["note"] == "fixture-busy"
     assert status['active'][0]['contentions'] == 2
     handoff, = status['recent']
-    assert handoff['paths'] == ['free.txt'] and handoff['state'] == 'released'
+    assert handoff['paths'] == ['free.txt', 'guide.md'] and handoff['state'] == 'released'
+    assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
     assert handoff['note'] == 'tests pending' and handoff['contentions'] == 1
