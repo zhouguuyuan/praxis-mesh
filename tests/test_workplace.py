@@ -64,6 +64,97 @@ def test_observe_and_targeted_mail_survive_turn_but_not_session(office, tmp_path
     assert exchange(root, 'tell', msg)['status'] == 'expired'
 
 
+def test_release_routes_to_current_readers_and_topic_subscribers_only(office, tmp_path):
+    api, root = office
+    exchange = api.coordination.exchange
+    paths = ['a', 'b', 'c', 'api.py']
+    reader = {**B, 'paths': ['api.py', 'guide.md']}
+    subscriber = {**C, 'interest': ' API ', 'paths': ['client.py']}
+    guide = {'owner': 'd' * 32, 'session': '3' * 32, 'paths': ['guide.md']}
+    idle = {'owner': 'e' * 32, 'session': '4' * 32, 'interest': 'api', 'busy': False}
+    other = tmp_path / 'other'
+    other.mkdir()
+    api.workspaces.attach(other)
+    exchange(other, 'pulse', subscriber)
+    for peer in (reader, subscriber, guide, idle):
+        exchange(root, 'pulse', peer)
+    src = {'owner': A['owner']}
+    cid = exchange(root, 'claim', {**src, 'paths': paths, 'topic': 'api', 'note': 'draft'})['id']
+    exchange(root, 'claim', {**src, 'paths': ['guide.md'], 'mode': 'shared'})
+    links = [m['downstream'] for m in exchange(root, 'pulse', A)['matches'] if 'downstream' in m]
+    assert links == [{'reason': 'interest', 'paths': []}, {'reason': 'exclusive_read', 'paths': ['api.py']}]
+    assert exchange(root, 'release', {**src, 'note': 'review pending'})['status'] == 'released'
+    assert exchange(root, 'release', src)['status'] == 'expired'
+    # A new claim in between heartbeats must neither erase the event nor appear released.
+    replacement = exchange(root, 'claim', {'owner': 'f' * 32, 'paths': ['api.py']})
+    result = exchange(root, 'pulse', reader)
+    assert result['matches'][0]['claim'] == replacement['id']
+    msg, = result['inbox']
+    assert msg['sender'] == 'workplace' and not msg['wake']
+    assert msg['handoff'] == dict(claim=cid, topic='api', note='review pending', state='released', **links[1])
+    topic, = exchange(root, 'pulse', subscriber)['inbox']
+    assert topic['handoff'] == {**msg['handoff'], **links[0]}
+    for peer in (guide, idle, A):
+        assert not exchange(root, 'pulse', peer)['inbox']
+    assert not exchange(other, 'pulse', subscriber)['inbox']
+    assert exchange(root, 'pulse', {**subscriber, 'ack': [msg['id']]})['inbox'] == [topic]
+    assert exchange(root, 'pulse', reader)['inbox'] == [msg]
+    assert not exchange(root, 'pulse', {**reader, 'owner': '5' * 32, 'ack': [msg['id']] * 2})['inbox']
+    assert not exchange(root, 'pulse', {**subscriber, 'owner': '6' * 32})['inbox']
+    counts = exchange(root, 'status', {})['feedback']['counts']
+    assert counts['handoff_queued'] == 2 and counts['handoff_acked'] == counts['handoff_discarded'] == 1
+    assert not any(k.startswith('mail_') for k in counts)
+
+
+def test_release_uses_current_audience_not_displayed_matches(office):
+    api, root = office
+    exchange = api.coordination.exchange
+    src = {'owner': A['owner']}
+    exchange(root, 'claim', {**src, 'topic': 'v2', 'paths': ['api']})
+    readers = [dict(session=f'{i+10:032x}', owner=f'{i+100:032x}', interest='v2', paths=['api']) for i in range(8)]
+    for reader in readers:
+        exchange(root, 'pulse', reader)
+    assert len(exchange(root, 'pulse', A)['matches']) == 6
+    withdrawn = {**readers.pop(), 'interest': '', 'paths': []}
+    exchange(root, 'pulse', withdrawn)
+    exchange(root, 'release', src)
+    assert not exchange(root, 'pulse', withdrawn)['inbox']
+    for reader in readers:
+        event, = exchange(root, 'pulse', reader)['inbox']
+        assert event['handoff']['reason'] == 'interest' and event['handoff']['paths'] == ['api']
+    assert exchange(root, 'status', {})['feedback']['counts']['handoff_queued'] == 7
+
+
+def test_handoff_is_bounded_and_never_displaces_direct_mail(office, monkeypatch):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    reader = {**B, 'paths': ['api']}
+    to = exchange(root, 'pulse', reader)['id']
+    exchange(root, 'pulse', {**A, 'busy': False})
+    for i in range(5):
+        src = {'owner': f'{100+i:032x}'}
+        exchange(root, 'claim', {**src, 'paths': ['api']})
+        exchange(root, 'release', src)
+    assert len(exchange(root, 'pulse', reader)['inbox']) == 4
+    for i in range(32):
+        msg = {'session': A['session'], 'to': to, 'text': str(i)}
+        assert exchange(root, 'tell', msg)['status'] == 'queued'
+    assert exchange(root, 'tell', {**msg, 'text': 'overflow'})['status'] == 'full'
+    assert [m['text'] for m in exchange(root, 'pulse', reader)['inbox']] == list(map(str, range(8)))
+    now += TTL
+    exchange(root, 'pulse', reader)
+    counts = exchange(root, 'status', {})['feedback']['counts']
+    assert counts['handoff_full'] == 1 and counts['handoff_discarded'] == 4 and counts['mail_discarded'] == 32
+    exchange(root, 'claim', {'owner': A['owner'], 'paths': ['api']})
+    now += TTL - 1
+    exchange(root, 'pulse', reader)
+    now += 1
+    assert exchange(root, 'release', {'owner': A['owner']})['status'] == 'expired'
+    assert not exchange(root, 'pulse', reader)['inbox']
+
+
 def test_public_guide_does_not_hide_topic_or_write_paths(office):
     api, root = office
     exchange = api.coordination.exchange

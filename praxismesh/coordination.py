@@ -223,6 +223,8 @@ class Coordination:
                 db.execute('UPDATE workspace_claims SET note=?,expires_at=?,released_at=? WHERE id=?',
                            (note, now if action == 'release' else now + TTL,
                             now if action == 'release' else None, claim_id))
+                if action == 'release' and people:
+                    workplace.handoff(db, wid, digest, current, note, now)
             status = {'claim': 'claimed', 'begin': 'claimed', 'release': 'released', 'renew': 'renewed'}[action]
             if (not current or action == 'release' or current['note'] != note or
                     (status == 'claimed' and (current['topic'] != topic or current['paths'] != sorted(paths)

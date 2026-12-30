@@ -68,6 +68,57 @@ def directory(db, wid, now):
             for r in db.execute('SELECT * FROM workplace_peers WHERE workspace_id=? AND expires_at>?', (wid, now))}
 
 
+# Peer addresses are always generated with the peer_ prefix. Only the platform
+# can originate an advisory; never infer the message type from user text.
+_ADVISORY = 'workplace'
+
+
+def _dependency(topic, exclusive, interest, observed):
+    paths = sorted(exclusive.intersection(observed))
+    subscribed = bool(topic and topic == interest)
+    if subscribed or paths:
+        return dict(reason='interest' if subscribed else 'exclusive_read', paths=paths[:3])
+
+
+def handoff(db, wid, owner, claim, note, now):
+    """Snapshot the audience at explicit release, independent of pulse display limits."""
+    exclusive = set(claim['paths']).difference(claim['shared'])
+    queued = full = 0
+    for peer in db.execute('SELECT id,interest,observed FROM workplace_peers WHERE workspace_id=? '
+                           'AND owner_digest!=? AND busy=1 AND expires_at>?', (wid, owner, now)):
+        link = _dependency(claim['topic'], exclusive, peer['interest'], json.loads(peer['observed']))
+        if not link:
+            continue
+        recipient = peer['id']
+        if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=? AND sender=?',
+                      (recipient, _ADVISORY)).fetchone()[0] >= 4:
+            full += 1
+            continue
+        body = encode(dict(claim=claim['id'], topic=claim['topic'], note=note, state='released', **link))
+        db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,0,?)',
+                   (new_id('msg'), recipient, _ADVISORY, body, now))
+        queued += 1
+    if queued or full:
+        count(db, wid, now, handoff_queued=queued, handoff_full=full)
+
+
+def _removed(db, wid, now, rows, event):
+    totals = {}
+    for sender, in rows:
+        kind = ('handoff_' if sender == _ADVISORY else 'mail_') + event
+        totals[kind] = totals.get(kind, 0) + 1
+    if totals:
+        count(db, wid, now, **totals)
+
+
+def _message(row):
+    item = dict(id=row['id'], sender=row['sender'], text=row['body'], wake=bool(row['wake']),
+                created_at=row['created_at'])
+    if row['sender'] == _ADVISORY:
+        item.update(text='关联认领已释放，不代表已完成、文件已修改或可写。', handoff=json.loads(row['body']))
+    return item
+
+
 def _tell(db, wid, sender, payload, now):
     to = text(payload.get('to'), 64)
     body = text(payload.get('text'), 240).strip()
@@ -80,7 +131,8 @@ def _tell(db, wid, sender, payload, now):
                           (to, sender, body, wake)).fetchone()
     if previous:
         return dict(status='queued', id=previous['id'])
-    if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=?', (to,)).fetchone()[0] >= 32:
+    if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=? AND sender!=?',
+                  (to, _ADVISORY)).fetchone()[0] >= 32:
         return dict(status='full')
     mid = new_id('msg')
     db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,?,?)', (mid, to, sender, body, wake, now))
@@ -92,20 +144,18 @@ def interact(db, wid, action, payload, paths, now, ttl):
     install(db)
     session = digest(payload.get('session'))
     expired = db.execute('DELETE FROM workplace_mail WHERE recipient IN '
-                         '(SELECT id FROM workplace_peers WHERE workspace_id=? AND expires_at<=?)',
-                         (wid, now)).rowcount
-    if expired:
-        count(db, wid, now, mail_discarded=expired)
+                         '(SELECT id FROM workplace_peers WHERE workspace_id=? AND expires_at<=?) RETURNING sender',
+                         (wid, now))
+    _removed(db, wid, now, expired, 'discarded')
     db.execute('DELETE FROM workplace_peers WHERE workspace_id=? AND expires_at<=?', (wid, now))
-    row = db.execute('SELECT id FROM workplace_peers WHERE workspace_id=? AND session_digest=?',
+    row = db.execute('SELECT id,owner_digest FROM workplace_peers WHERE workspace_id=? AND session_digest=?',
                      (wid, session)).fetchone()
     if action != 'pulse' and not row:
         return dict(status='expired')
     peer = row['id'] if row else new_id('peer')
     if action == 'leave':
-        pending = db.execute('DELETE FROM workplace_mail WHERE recipient=?', (peer,)).rowcount
-        if pending:
-            count(db, wid, now, mail_discarded=pending)
+        pending = db.execute('DELETE FROM workplace_mail WHERE recipient=? RETURNING sender', (peer,))
+        _removed(db, wid, now, pending, 'discarded')
         db.execute('DELETE FROM workplace_peers WHERE id=?', (peer,))
         return dict(status='left')
     if action == 'tell':
@@ -123,10 +173,19 @@ def interact(db, wid, action, payload, paths, now, ttl):
         ON CONFLICT(workspace_id,session_digest) DO UPDATE SET owner_digest=excluded.owner_digest,
         busy=excluded.busy,interest=excluded.interest,observed=excluded.observed,expires_at=excluded.expires_at''',
                (wid, session, peer, owner, busy, interest, encode(sorted(paths)), now + ttl))
-    acknowledged = db.executemany('DELETE FROM workplace_mail WHERE recipient=? AND id=?',
-                                  [(peer, text(i, 64)) for i in ack]).rowcount
-    inbox = [dict(id=r['id'], sender=r['sender'], text=r['body'], wake=bool(r['wake']), created_at=r['created_at'])
-             for r in db.execute('SELECT * FROM workplace_mail WHERE recipient=? ORDER BY created_at LIMIT 8', (peer,))]
+    if ack:
+        slots = ','.join('?' for _ in ack)
+        acknowledged = db.execute(f'DELETE FROM workplace_mail WHERE recipient=? AND id IN ({slots}) RETURNING sender',
+                                  (peer, *(text(i, 64) for i in ack)))
+        _removed(db, wid, now, acknowledged, 'acked')
+    # A final heartbeat may ack the previous turn. Never carry unconsumed automatic
+    # observations into an unrelated turn; direct messages still follow the session.
+    if row and row['owner_digest'] != owner:
+        stale = db.execute('DELETE FROM workplace_mail WHERE recipient=? AND sender=? RETURNING sender',
+                           (peer, _ADVISORY))
+        _removed(db, wid, now, stale, 'discarded')
+    inbox = [_message(r) for r in db.execute('SELECT * FROM workplace_mail WHERE recipient=? '
+                                             'ORDER BY sender=?,created_at,rowid LIMIT 8', (peer, _ADVISORY))]
     # Heartbeat also renews this turn's claim. Never resurrect an expired one.
     lease = db.execute('UPDATE workspace_claims SET expires_at=? WHERE workspace_id=? AND owner_digest=? '
                        'AND released_at IS NULL AND expires_at>? RETURNING id,contentions',
@@ -135,7 +194,7 @@ def interact(db, wid, action, payload, paths, now, ttl):
         db.execute('UPDATE workspaces SET touched_at=? WHERE id=?', (now, wid))
     related = _matches(db, wid, now, owner, paths, interest)
     count(db, wid, now, pulses=1, matched_pulses=int(bool(related['matches'])),
-          truncated_pulses=int(related['match_count'] > len(related['matches'])), mail_acked=acknowledged)
+          truncated_pulses=int(related['match_count'] > len(related['matches'])))
     return dict(status='ok', id=peer, inbox=inbox, lease=dict(lease) if lease else None, **related)
 
 
@@ -152,8 +211,11 @@ def _matches(db, wid, now, owner, paths, interest):
         shared.setdefault(key, {})[path] = closed
     mine = claims.pop(owner, None)
     topics = {interest} - {''}
+    mine_exclusive = set()
     if mine:
-        paths.update(json.loads(mine['paths_json']))
+        claimed = json.loads(mine['paths_json'])
+        mine_exclusive = set(claimed).difference(shared.get(owner, {}))
+        paths.update(claimed)
         if mine['topic']:
             topics.add(mine['topic'])
     matches = []
@@ -174,10 +236,14 @@ def _matches(db, wid, now, owner, paths, interest):
         item = dict(peer=other.get('id'), claim=claim['id'] if claim else None,
                     topic=topic or other.get('interest'), note=claim['note'] if claim else '',
                     paths=visible, claimed=bool(writing), reason=reason)
+        if mine and other.get('busy'):
+            link = _dependency(mine['topic'], mine_exclusive, other['interest'], observed[key])
+            if link:
+                item['downstream'] = link
         # The visible path order is also the order of the counters; null = not a shared writer.
         if any(p in windows for p in visible):
             item['closed_windows'] = [windows.get(p) for p in visible]
         matches.append(item)
     order = {'exclusive': 0, 'topic': 1, 'shared': 2, 'read': 3}
-    matches.sort(key=lambda m: (order[m['reason']], m['peer'] or m['claim']))
+    matches.sort(key=lambda m: (order[m['reason']], 'downstream' not in m, m['peer'] or m['claim']))
     return dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])

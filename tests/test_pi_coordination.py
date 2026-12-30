@@ -26,6 +26,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     )
     assert claim["status"] == "claimed"
 
+    (project / 'api.txt').write_text('contract')
+    upstream = {'owner': 'c' * 32}
+    assert platform.coordination.exchange(project, 'claim', {**upstream, 'paths': ['api.txt']})['status'] == 'claimed'
     guide = project / 'guide.md'
     guide.write_text('original\n')
     peer = {'session': 'd' * 32, 'owner': 'e' * 32, 'paths': ['guide.md'], 'busy': False}
@@ -74,7 +77,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('write', {'path': path, 'content': f'fixture-{path}\n'})
                              for path in ('busy.txt', 'free.txt')]
                     calls.append(('orchestra_sub', {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
-                    calls.append(('read', {'path': 'guide.md'}))
+                    calls.extend(('read', {'path': p}) for p in ('guide.md', 'api.txt'))
                 elif turn == 2:
                     # The anchor still matches: only the observed file version can catch this stale edit.
                     with Platform(data_home) as other:
@@ -90,6 +93,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
                              ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]})]
                 elif turn == 3:
+                    with Platform(data_home) as other:
+                        released = other.coordination.exchange(project, 'release', {**upstream, 'note': 'fixture-final-api'})
+                        assert released['status'] == 'released'
                     calls = [('read', {'path': 'guide.md'}),
                              ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'})]
                 else:
@@ -208,6 +214,8 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     # No manual note or release: a matching peer's short edit window alone changes the next callback.
     assert '"closed_windows":[0]' in str(requests[1])
     assert '"closed_windows":[1]' in str(requests[2])
+    assert 'fixture-final-api' not in str(requests[2])
+    assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])
     assert '文件未读或已变化' in json.dumps(requests[2], ensure_ascii=False)
     assert guide.read_text() == 'revised\npeer change\n'
     reply, = platform.coordination.exchange(project, 'pulse', peer)['inbox']
@@ -228,7 +236,8 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     counts = status['feedback']['counts']
     assert counts['mail_acked'] == 1 and counts['mail_queued'] == 2
     assert counts['shared_ends'] == counts['shared_begins'] == 3
-    handoff, = status['recent']
+    assert counts['handoff_queued'] == counts['handoff_acked'] == 1
+    handoff, = [item for item in status['recent'] if 'free.txt' in item['paths']]
     assert handoff['paths'] == ['free.txt', 'guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
     assert handoff['note'] == 'tests pending' and handoff['contentions'] == 1

@@ -45,8 +45,16 @@ printf '{"session":"%s"}' "$session" | praxismesh coordinate leave
 ```
 
 - `session` 是宿主持有的临时随机串，跨本次会话的各轮保持不变；`owner` 每轮更换。`pulse` 每次替换本轮关注范围（Observe），不占文件；按同路径、规范化主题匹配，最多返回 6 个相关同事，优先写入方。`interest` 不互斥，`claim.topic` 仍互斥。心跳续期当前已有认领，`lease=null` 不代表获得或恢复认领。空闲传 `busy:false`，不触发资源采样。每 180 秒内至少续一次，先交接再 `leave`。
-- `tell` 只发给同一空间在线同事，`queued` 不是已读。相同未确认消息合并，最多积压 32 封；`offline`、`expired`、`full` 退出 2。接收方 `pulse` 取最旧 8 封，下一次用 `ack:[消息ID]` 确认交给宿主，非业务完成。离线或超时后信箱不再可用，后续心跳清理。不是跨机器、保密或离线邮件系统。
+- `tell` 只发给同一空间在线同事，`queued` 不是已读。相同未确认消息合并，最多积压 32 封；`offline`、`expired`、`full` 退出 2。接收方 `pulse` 最多取 8 封，人工信件优先、同类先到先取，下一次用 `ack:[消息ID]` 确认交给宿主，非业务完成。离线或超时后信箱不再可用，后续心跳清理。不是跨机器、保密或离线邮件系统。
 - Exclusive：默认独占。Shared：`claim` 传 `mode:"shared"`，允许多人声明同一文件，**声明不是编辑许可**。每次具体编辑前 `begin` 传 owner、单元素 paths 和 shared 模式，只有 `claimed` 才继续；收到 `ticket` 时先核对文件版本，在成功、失败或取消后都用 `end` 传 owner 和该 ticket 退出短窗口。冲突时不得抢写。已有独占不会隐式降级；整文件覆盖或派工先 `claim` 升级独占。旧客户端把共享目标当独占，不能绕过保留。各端建议统一升级。
+
+### 跨文件交接：关注主题，不必争抢上游的认领
+
+例如 A 修改接口，B 只改调用方，C 验证兼容性。A 用 `workspace_coordination` 认领 `topic:"api-v2"` 和接口文件；B、C 各自认领自己的范围，用 `mode:"observe", topic:"api-v2"` 关注 A。A 交接前用 `note` 说明改了什么、哪些还没验证。即使 B、C 没读过 A 的文件，也能收到同一主题的释放提示。不要让三人都认领同一个主题。CLI 对应 `claim.topic` 和 `pulse.interest`，关注需随心跳保持。
+
+- 写入方在 `pulse.matches[].downstream` 看到可能受影响的忙碌会话：对方明确关注自己的认领主题（`interest`），或最近一次心跳报告的关注路径与自己的独占文件相交（`exclusive_read`，最多显示 3 条命中路径）。同级匹配优先展示这些人。后者只是相关性推断，不证明实际依赖。共同读取、只关注共享文档不自动发信。
+- 仅主动 `release` 在同一事务中按当时的在线忙碌会话重新匹配，不受 6 人展示上限影响。每位命中者最多一封，既不追溯历史，也不把租约超时当成交接。`pulse.inbox` 中 `sender:"workplace"` 是平台提示，不能直接回复；`wake:false`，`handoff` 含原因、命中路径、认领 ID、主题、释放时的进度与 `state:"released"`。这不是完成、变更或写入许可；接手前仍需核对现状、重新认领并验证。
+- 提示复用同一个 `ack`，每人独立积压上限 4 封，满时不再追加，不占人工信件的 32 个名额。换轮先处理确认再丢弃未确认的自动提示，人工信件仍保留。离线或过期时两类都清理。提示可能因关注未上报、换轮、积压或离线而错过；需要答复请主动 `tell`。不会自动打开模型回合或改变任务可执行状态。
 
 ### 看懂协作回调
 
@@ -64,6 +72,8 @@ praxismesh coordinate status | python3 -c 'import json,sys; s=json.load(sys.stdi
 - `conflicts` 是被拒绝的认领或进入请求数，一次请求碰到多人仍只计一次。`shared_begins` / `shared_ends` 分别计开窗和主动关窗；跨窗口、过期会导致两者不同。
 - `mail_queued` 只计新入队；`mail_acked` 只计收件方实际确认删除的消息；`mail_discarded` 是下线或超时清理时仍未确认的消息。不能将同一时段的收发比当作送达率，也不能推断模型采纳或业务完成。
 
+- `handoff_queued` / `handoff_acked` / `handoff_discarded` / `handoff_full` 分别计自动提示入队、宿主确认、未确认清理及队满未投递的封数；与人工 `mail_*` 分开，不代表接手或验证成功。
+
 ### Pi 单次启用（可选，源码检出）
 
 从已登记的目标目录启动，`repo` 指向可信的 PraxisMesh 源码根目录。所有要互相保护的会话都要接入。不会给已运行会话注入代码。
@@ -78,7 +88,7 @@ PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.
 - `wake:true` 只是请求，默认只提醒。仅交互 TUI 用户可用 `/workplace-wake on` 确认允许**一次**可能计费的空闲模型回合；`/workplace-wake off` 取消。仅处理近期请求、无待处理输入时唤醒，不模拟用户、不自动重放、不启动离线会话。`agent_settled` 交接并保留在线身份，关闭时退出。停用时等写入完成，下次启动去掉 `-e`；不必删库或重启服务。
 - 离线验证：在源码根分批运行 `python3 -m pytest -q tests/test_coordination.py tests/test_coordinate_cli.py tests/test_pi_coordination.py` 和 `python3 -m pytest -q tests/test_workplace.py tests/test_workplace_resources.py`。Pi 测试使用临时 HOME、回环假提供商与模拟派工工具，不使用真实模型或派发任务。
 
-设计参考：[MCP Agent Mail 文件预约](https://github.com/Dicklesworthstone/mcp_agent_mail) 的限时意向。没有引入其代码、服务或 Git 存档；复用本平台工作空间与 SQLite 写事务，在参与客户端执行前直接返回整批冲突。
+设计参考：[MCP Agent Mail 文件预约](https://github.com/Dicklesworthstone/mcp_agent_mail) 的限时意向。交接采用 [Beads 依赖类型](https://github.com/gastownhall/beads/blob/main/plugins/beads/skills/beads/resources/DEPENDENCIES.md) 区分 `related` 和 `blocks` 的思路：普通会话只提示关联，不建持久工单图、不自动解锁。没有引入外部代码、服务或 Git 存档；复用本平台工作空间与 SQLite 写事务，在参与客户端执行前直接返回整批冲突。
 
 ## 跨角色专业请求
 
