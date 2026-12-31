@@ -10,6 +10,7 @@ from .core.store import Store, encode, new_id
 
 TTL = 180
 RECENT = 1800
+MAX_FILES = 128
 _SCHEMA = """CREATE TABLE IF NOT EXISTS workspace_claims (
  workspace_id TEXT NOT NULL REFERENCES workspaces(id), owner_digest TEXT NOT NULL,
  id TEXT NOT NULL UNIQUE, topic TEXT NOT NULL, paths_json TEXT NOT NULL, note TEXT NOT NULL,
@@ -125,7 +126,7 @@ class Coordination:
     def _prepare(cwd, root, action, payload):
         fields = {**workplace.FIELDS, 'status': set(), 'claim': {'owner', 'topic', 'paths', 'note', 'mode'},
                   'begin': {'owner', 'paths', 'mode'}, 'end': {'owner', 'ticket'},
-                  'renew': {'owner', 'note'}, 'release': {'owner', 'note'}}
+                  'renew': {'owner', 'note'}, 'release': {'owner', 'note'}, 'yield': {'owner', 'paths', 'note'}}
         if not isinstance(action, str) or action not in fields or not isinstance(payload, dict) or payload.keys() - fields[action]:
             raise ValueError('协调操作或字段无效')
         mode = payload.get('mode', 'exclusive')
@@ -134,8 +135,8 @@ class Coordination:
         note = workplace.text(payload.get('note', ''), 240).strip()
         topic = workplace.text(payload.get('topic', ''), 96).strip().casefold()
         raw = payload.get('paths', [])
-        if not isinstance(raw, list) or len(raw) > 128:
-            raise ValueError('paths 必须是至多 128 个文件的数组')
+        if not isinstance(raw, list) or len(raw) > MAX_FILES:
+            raise ValueError(f'paths 必须是至多 {MAX_FILES} 个文件的数组')
         paths = set()
         for p in raw:
             try:
@@ -146,6 +147,8 @@ class Coordination:
                     raise
         if action == 'begin' and len(paths) != 1:
             raise ValueError('begin 只接受一个具体文件')
+        if action == 'yield' and not paths:
+            raise ValueError('yield 需要明确列出已停止写入的路径')
         if action == 'claim' and not (topic or paths):
             raise ValueError('claim 至少提供 topic 或 paths')
 
@@ -171,7 +174,7 @@ class Coordination:
                     raise ValueError('operation 只使用顶层身份')
                 op = op.copy()
                 kind = op.pop('action', None)
-                if kind not in ('tell', 'claim', 'renew', 'release', 'begin', 'end'):
+                if kind not in ('tell', 'claim', 'renew', 'release', 'yield', 'begin', 'end'):
                     raise ValueError('operation.action 无效')
                 identity = 'session' if kind == 'tell' else 'owner'
                 op[identity] = payload.get(identity)
@@ -241,8 +244,10 @@ class Coordination:
                         raise ValueError('同一轮只能持有一个主题；请先交接')
                     topic = topic or current['topic']
                     paths.update(current['paths'])
-                if len(paths) > 128:
-                    raise ValueError('单轮最多认领 128 个文件，请拆分交接')
+                if len(paths) > MAX_FILES:
+                    if watch is not None:
+                        return dict(status='full', reason='claim_capacity', limit=MAX_FILES, required=len(paths))
+                    raise ValueError(f'单轮最多认领 {MAX_FILES} 个文件，请拆分交接')
                 if any(parent.as_posix() in paths for p in paths for parent in Path(p).parents):
                     raise ValueError('同一文件不能同时用作目录')
                 conflicts = _conflicts(db, wid, digest, now, topic, requested, sharing, action == 'begin',
@@ -264,6 +269,21 @@ class Coordination:
                     ticket = new_id('edit')
                     db.execute('UPDATE workspace_shared SET ticket=? WHERE claim_id=? AND path=?',
                                (ticket, claim_id, next(iter(requested))))
+            elif action == 'yield':
+                claim_id = current['id']
+                if not paths.issubset(current['paths']):
+                    raise ValueError('yield 只能交接本轮仍持有的文件')
+                mine = shared.get(claim_id, {})
+                if any(mine.get(p) for p in paths):
+                    raise ValueError('不能交接仍处于共享编辑窗口的文件')
+                remaining = sorted(set(current['paths']) - paths)
+                db.executemany('DELETE FROM workspace_shared WHERE claim_id=? AND path=?',
+                               [(claim_id, p) for p in paths & mine.keys()])
+                db.execute('UPDATE workspace_claims SET paths_json=?,note=?,expires_at=? WHERE id=?',
+                           (encode(remaining), note, now + TTL, claim_id))
+                if people:
+                    workplace.handoff(db, wid, digest, current, note, now, yielded=paths)
+                workplace.count(db, wid, now, yielded_files=len(paths))
             else:
                 claim_id = current['id']
                 db.execute('UPDATE workspace_claims SET note=?,expires_at=?,released_at=? WHERE id=?',
@@ -271,8 +291,9 @@ class Coordination:
                             now if action == 'release' else None, claim_id))
                 if action == 'release' and people:
                     workplace.handoff(db, wid, digest, current, note, now)
-            status = {'claim': 'claimed', 'begin': 'claimed', 'release': 'released', 'renew': 'renewed'}[action]
-            if (not current or action == 'release' or current['note'] != note or
+            status = {'claim': 'claimed', 'begin': 'claimed', 'release': 'released',
+                      'yield': 'yielded', 'renew': 'renewed'}[action]
+            if (not current or action in ('release', 'yield') or current['note'] != note or
                     (status == 'claimed' and (current['topic'] != topic or current['paths'] != sorted(paths)
                                               or current['shared'] != sorted(sharing)))):
                 Store.emit(db, 'coordination.' + status, workspace_id=wid, payload={'id': claim_id})
@@ -288,7 +309,10 @@ class Coordination:
         result = apply(*request)
         if kind == 'tell':
             outcome = apply(*operation)
-        workplace.count(db, wid, now, syncs=1)
+        if result['lease']:
+            result['lease']['file_limit'] = MAX_FILES
+        full = outcome is not None and outcome.get('reason') == 'claim_capacity'
+        workplace.count(db, wid, now, syncs=1, claim_full=int(full))
         result.update(_snapshot(db, wid, now, watch=watch))
         if outcome:
             if 'conflicts' in outcome:

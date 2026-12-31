@@ -303,3 +303,66 @@ def test_shared_edit_windows_and_exclusive_upgrade_are_atomic(office):
         exchange(root, 'claim', {'owner': C['owner'], 'paths': ['x'], 'mode': 'observe'})
     with pytest.raises(ValueError):
         exchange(root, 'pulse', {**C, 'prompt': 'never'})
+
+
+def test_direct_mail_waits_for_ack_after_ttl_without_replacing_exclusive_match(office, monkeypatch):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    exchange(root, 'pulse', {**A, 'busy': False})
+    to = exchange(root, 'pulse', {**B, 'busy': False})['id']
+    exchange(root, 'pulse', {**C, 'busy': True})
+    exchange(root, 'claim', {'owner': C['owner'], 'paths': ['exclusive.py']})
+    sender = {**A, 'paths': ['exclusive.py'], 'busy': False}
+    msg = {'session': A['session'], 'to': to, 'text': 'please confirm', 'wake': False}
+    mid = exchange(root, 'tell', msg)['id']
+
+    now += TTL - 1
+    for peer in (sender, {**B, 'busy': False}, C):
+        assert not any('awaiting_ack' in m for m in exchange(root, 'pulse', peer)['matches'])
+    now += 1
+    first = exchange(root, 'pulse', sender)
+    by_peer = {match['peer']: match for match in first['matches']}
+    waiting = by_peer[to]
+    assert waiting['reason'] == 'awaiting_ack'
+    assert waiting['awaiting_ack'] == dict(count=1, recipient_busy=False, after_seconds=TTL)
+    assert msg['text'] not in str(waiting) and mid not in str(waiting)
+    exclusive = [m for m in first['matches'] if m['peer'] != to]
+    assert len(exclusive) == 1 and exclusive[0]['reason'] == 'exclusive'
+    assert exchange(root, 'sync', sender)['matches'] == first['matches']
+
+    third = exchange(root, 'pulse', {**C, 'paths': ['exclusive.py'], 'busy': True})
+    assert not any(m['reason'] == 'awaiting_ack' for m in third['matches'])
+    exchange(root, 'pulse', {**B, 'busy': False, 'ack': [mid]})
+    assert exchange(root, 'pulse', sender)['matches'] == exclusive
+
+
+def test_yield_only_notifies_busy_readers_of_yielded_paths(office):
+    api, root = office
+    exchange = api.coordination.exchange
+    yielded_reader = {**B, 'paths': ['part.py'], 'busy': True}
+    other_reader = {**C, 'paths': ['keep.py'], 'busy': True}
+    idle_reader = {'session': '7' * 32, 'owner': '8' * 32, 'paths': ['part.py'], 'busy': False}
+    subscriber = {'session': '9' * 32, 'owner': 'f' * 32, 'interest': 'work', 'busy': True}
+    for peer in (yielded_reader, other_reader, idle_reader, subscriber):
+        exchange(root, 'pulse', peer)
+    claim = exchange(root, 'claim', {
+        'owner': A['owner'], 'paths': ['part.py', 'keep.py'], 'topic': 'work', 'note': 'draft'})
+    assert claim['status'] == 'claimed'
+
+    result = exchange(root, 'yield', {'owner': A['owner'], 'paths': ['part.py']})
+    assert result['status'] == 'yielded'
+    delivered = exchange(root, 'pulse', yielded_reader)['inbox']
+    message, = delivered
+    assert message['sender'] == 'workplace'
+    assert message['handoff']['state'] == 'paths_released'
+    assert message['handoff']['paths'] == ['part.py']
+    assert not exchange(root, 'pulse', other_reader)['inbox']
+    assert not exchange(root, 'pulse', idle_reader)['inbox']
+    topic_view = exchange(root, 'pulse', subscriber)
+    assert not topic_view['inbox']
+    assert any(m['claim'] == claim['id'] and m['topic'] == 'work' for m in topic_view['matches'])
+
+    assert exchange(root, 'claim', {'owner': B['owner'], 'paths': ['part.py']})['status'] == 'claimed'
+    assert exchange(root, 'claim', {'owner': 'd' * 32, 'paths': ['keep.py']})['status'] == 'conflict'

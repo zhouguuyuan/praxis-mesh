@@ -102,7 +102,8 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('read', {'path': 'guide.md'}),
                              ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'})]
                 else:
-                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]})]
+                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]}),
+                             ('workspace_coordination', {'mode': 'yield', 'paths': ['free.txt']})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -244,7 +245,8 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert counts['mail_acked'] == 2 and counts['mail_queued'] == 3 and counts['syncs'] > 0
     assert counts['shared_ends'] == counts['shared_begins'] == 3
     assert counts['handoff_queued'] == counts['handoff_acked'] == 1
-    handoff, = [item for item in status['recent'] if 'free.txt' in item['paths']]
-    assert handoff['paths'] == ['free.txt', 'guide.md'] and handoff['state'] == 'released'
+    assert 'yielded' in str(requests[4]) and counts['yielded_files'] == 1
+    handoff, = [item for item in status['recent'] if 'guide.md' in item['paths']]
+    assert handoff['paths'] == ['guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
     assert handoff['note'] == 'tests pending' and handoff['contentions'] == 1

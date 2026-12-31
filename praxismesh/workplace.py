@@ -80,13 +80,14 @@ def _dependency(topic, exclusive, interest, observed):
         return dict(reason='interest' if subscribed else 'exclusive_read', paths=paths[:3])
 
 
-def handoff(db, wid, owner, claim, note, now):
-    """Snapshot the audience at explicit release, independent of pulse display limits."""
-    exclusive = set(claim['paths']).difference(claim['shared'])
+def handoff(db, wid, owner, claim, note, now, *, yielded=None):
+    """Partial handoff only addresses readers of the yielded exclusive paths, never the topic."""
+    exclusive = set(claim['paths'] if yielded is None else yielded).difference(claim['shared'])
+    topic = claim['topic'] if yielded is None else ''
     queued = full = 0
     for peer in db.execute('SELECT id,interest,observed FROM workplace_peers WHERE workspace_id=? '
                            'AND owner_digest!=? AND busy=1 AND expires_at>?', (wid, owner, now)):
-        link = _dependency(claim['topic'], exclusive, peer['interest'], json.loads(peer['observed']))
+        link = _dependency(topic, exclusive, peer['interest'], json.loads(peer['observed']))
         if not link:
             continue
         recipient = peer['id']
@@ -94,7 +95,8 @@ def handoff(db, wid, owner, claim, note, now):
                       (recipient, _ADVISORY)).fetchone()[0] >= 4:
             full += 1
             continue
-        body = encode(dict(claim=claim['id'], topic=claim['topic'], note=note, state='released', **link))
+        body = encode(dict(claim=claim['id'], topic=topic, note=note,
+                           state='released' if yielded is None else 'paths_released', **link))
         db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,0,?)',
                    (new_id('msg'), recipient, _ADVISORY, body, now))
         queued += 1
@@ -115,7 +117,9 @@ def _message(row):
     item = dict(id=row['id'], sender=row['sender'], text=row['body'], wake=bool(row['wake']),
                 created_at=row['created_at'])
     if row['sender'] == _ADVISORY:
-        item.update(text='关联认领已释放，不代表已完成、文件已修改或可写。', handoff=json.loads(row['body']))
+        handoff = json.loads(row['body'])
+        scope = '所列路径已交接，不代表整轮已释放' if handoff['state'] == 'paths_released' else '关联认领已释放'
+        item.update(text=scope + '，不代表已完成、文件已修改或可写。', handoff=handoff)
     return item
 
 
@@ -191,18 +195,23 @@ def interact(db, wid, action, payload, paths, now, ttl):
                                              'ORDER BY sender=?,created_at,rowid LIMIT 8', (peer, _ADVISORY))]
     # Heartbeat also renews this turn's claim. Never resurrect an expired one.
     lease = db.execute('UPDATE workspace_claims SET expires_at=? WHERE workspace_id=? AND owner_digest=? '
-                       'AND released_at IS NULL AND expires_at>? RETURNING id,contentions',
+                       'AND released_at IS NULL AND expires_at>? RETURNING id,contentions,json_array_length(paths_json) AS file_count',
                        (now + ttl, wid, owner, now)).fetchone()
     if lease:
         db.execute('UPDATE workspaces SET touched_at=? WHERE id=?', (now, wid))
-    related = _matches(db, wid, now, owner, paths, interest)
+    related = _matches(db, wid, now, owner, peer, paths, interest, ttl)
     count(db, wid, now, pulses=1, matched_pulses=int(bool(related['matches'])),
           truncated_pulses=int(related['match_count'] > len(related['matches'])))
     return dict(status='ok', id=peer, inbox=inbox, lease=dict(lease) if lease else None, **related)
 
 
-def _matches(db, wid, now, owner, paths, interest):
+def _matches(db, wid, now, owner, peer, paths, interest, ttl):
     peers = directory(db, wid, now)
+    # Only the sender sees their own outstanding mail. Keep the signal stable across
+    # heartbeats: old clients surface changes to matches, not the raw clock or counters.
+    pending = {r['recipient']: r['n'] for r in db.execute(
+        'SELECT recipient,count(*) AS n FROM workplace_mail JOIN workplace_peers ON recipient=workplace_peers.id '
+        'WHERE workspace_id=? AND sender=? AND created_at<=? GROUP BY recipient', (wid, peer, now - ttl))}
     claims = {r['owner_digest']: r for r in db.execute(
         'SELECT * FROM workspace_claims WHERE workspace_id=? AND released_at IS NULL AND expires_at>?', (wid, now))}
     observed = {r['owner_digest']: json.loads(r['observed']) for r in db.execute(
@@ -229,16 +238,20 @@ def _matches(db, wid, now, owner, paths, interest):
         writing = paths.intersection(json.loads(claim['paths_json'])) if claim else set()
         reading = paths.intersection(observed.get(key, [])) - writing
         topic_hit = bool(topics.intersection((topic, other.get('interest'))))
-        if not (writing or reading or topic_hit):
+        overdue = pending.get(other.get('id'))
+        if not (writing or reading or topic_hit or overdue):
             continue
         windows = shared.get(key, {})
         exclusive = writing - windows.keys()
         # Rank evidence before applying either limit. A common guide is not a code collision.
-        reason = ('exclusive' if exclusive else 'topic' if topic_hit else 'shared' if writing else 'read')
+        reason = ('exclusive' if exclusive else 'topic' if topic_hit else 'awaiting_ack' if overdue
+                  else 'shared' if writing else 'read')
         visible = (sorted(exclusive) + sorted(writing - exclusive) + sorted(reading))[:3]
         item = dict(peer=other.get('id'), claim=claim['id'] if claim else None,
                     topic=topic or other.get('interest'), note=claim['note'] if claim else '',
                     paths=visible, claimed=bool(writing), reason=reason)
+        if overdue:
+            item['awaiting_ack'] = dict(count=overdue, recipient_busy=other['busy'], after_seconds=ttl)
         if mine and other.get('busy'):
             link = _dependency(mine['topic'], mine_exclusive, other['interest'], observed[key])
             if link:
@@ -247,6 +260,6 @@ def _matches(db, wid, now, owner, paths, interest):
         if any(p in windows for p in visible):
             item['closed_windows'] = [windows.get(p) for p in visible]
         matches.append(item)
-    order = {'exclusive': 0, 'topic': 1, 'shared': 2, 'read': 3}
+    order = {'exclusive': 0, 'topic': 1, 'awaiting_ack': 2, 'shared': 3, 'read': 4}
     matches.sort(key=lambda m: (order[m['reason']], 'downstream' not in m, m['peer'] or m['claim']))
     return dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])

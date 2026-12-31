@@ -102,6 +102,45 @@ def test_renew_expire_handoff_and_stale_owner(project, monkeypatch):
     assert api.workspaces.set_status(ws.id, 'idle').status == 'idle'
 
 
+def test_partial_handoff_preserves_live_edit_ticket_and_rolls_back_invalid_sets(project):
+    api, _, root = project
+    exchange = api.coordination.exchange
+    spec = {'owner': A, 'mode': 'shared'}
+    exchange(root, 'claim', {**spec, 'paths': ['a.md', 'b.md']})
+    ticket = exchange(root, 'begin', {**spec, 'paths': ['b.md']})['ticket']
+    for paths in ([], ['a.md', 'missing'], ['a.md', 'b.md']):
+        with pytest.raises(ValueError):
+            exchange(root, 'yield', {'owner': A, 'paths': paths})
+    assert exchange(root, 'status', {})['active'][0]['shared'] == ['a.md', 'b.md']
+    assert exchange(root, 'yield', {'owner': A, 'paths': ['a.md']})['status'] == 'yielded'
+    assert exchange(root, 'claim', {'owner': B, 'paths': ['a.md']})['status'] == 'claimed'
+    assert exchange(root, 'end', {'owner': A, 'ticket': ticket})['status'] == 'ended'
+
+
+def test_full_sync_still_delivers_mail_and_yield_makes_room_without_losing_lease(project):
+    api, _, root = project
+    exchange = api.coordination.exchange
+
+    def sync(action, paths):
+        return exchange(root, 'sync', {'session': C, 'owner': A, 'busy': False,
+                                       'operation': {'action': action, 'paths': paths}})
+
+    first = sync('claim', [f'p{i}' for i in range(128)])
+    exchange(root, 'pulse', {'session': B, 'owner': 'd' * 32, 'busy': False})
+    exchange(root, 'tell', {'session': B, 'to': first['id'], 'text': 'handoff?'})
+    full = sync('begin', ['next'])
+    assert full['status'] == 'full' and full['operation']['reason'] == 'claim_capacity'
+    assert full['operation']['required'] == 129 and full['inbox'][0]['text'] == 'handoff?'
+    assert full['lease']['file_count'] == full['lease']['file_limit'] == 128
+    assert full['feedback']['counts']['claim_full'] == 1
+    yielded = sync('yield', ['p1'])
+    assert yielded['lease']['file_count'] == 127 and yielded['feedback']['counts']['yielded_files'] == 1
+    resumed = sync('claim', ['next'])
+    assert resumed['status'] == 'claimed' and resumed['lease'] == first['lease']
+    assert exchange(root, 'claim', {'owner': B, 'paths': ['p0']})['status'] == 'conflict'
+    assert exchange(root, 'claim', {'owner': B, 'paths': ['p1']})['status'] == 'claimed'
+
+
 def test_reject_external_and_unsafe_inputs(project, tmp_path):
     api, ws, root = project
     exchange = api.coordination.exchange
