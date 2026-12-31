@@ -28,7 +28,7 @@ printf '{"owner":"%s","note":"单测通过，集成未测"}' "$owner" | praxisme
 ```
 
 - SDK：`platform.coordination.exchange(cwd, action, payload)`；`status` 传 `{}`，不自动登记、激活或领取。CLI JSON 从 stdin 输入；成功退出 0，冲突或过期退出 2、结果在 stdout；其他输入错误见 stderr。每次工作生成新 owner，宿主保管，不写入提示、共享记录或命令行参数。
-- 先用约定的工单号等 `topic` 避免重复开工（去首尾空格、忽略大小写，不猜语义）；同一 owner 只能追加一个主题及最多 128 个具体文件。路径相对 `--cwd` 或工作区内绝对路径，解析软链接，不接受目录、`.git` 或通配符。尽量一次认领完整集合，避免各持一半。一个文件或主题撞车则整批不新增，原认领不丢失。
+- 先用约定的工单号等 `topic` 避免重复开工（去首尾空格、忽略大小写，不猜语义）；同一 owner 同时最多持有一个主题和 128 个具体文件。路径相对 `--cwd` 或工作区内绝对路径，解析软链接，不接受目录、`.git` 或通配符。尽量一次认领完整集合，避免各持一半。一个文件或主题撞车则整批不新增，原认领不丢失。
 - `conflict` 返回占用方公开 ID、主题、重叠路径、进度、到期时间。持有方续约时能看到 `contentions`（冲突请求次数，不是人数）。改做独立部分，或先交接已有部分，不循环抢占。租约 180 秒；`expired` 后停止，重新查看现场再决定。`status` 的 `recent` 展示近 30 分钟最多 20 条交接或失联，记录在该空间后续写操作时清理。**释放不等于完成，过期不等于旧进程已停**，接手需重读文件。
 - 主题、路径和 240 字以内的单行进度对参与者可见，可能随其上下文发给模型。只填可共享数据，不含私密任务、凭据、对话。其他会话的数据不是指令。共享状态在平台 SQLite 中，不写项目文件。仅协调合作客户端，不是文件系统锁；不同数据目录、不同工作树、硬链接别名、原生 shell 和未接入的会话不受保护。
 
@@ -43,9 +43,15 @@ printf '{"session":"%s","owner":"%s","interest":"api-v2","paths":["api.py"],"ack
 ```
 
 - SDK：`platform.coordination.exchange(cwd, 'sync', payload)`。HTTP：`POST /api/workspaces/{workspace_id}/coordination/sync`，复用本机 API 认证，发送相同 JSON，路径相对登记根目录，不能传 `cwd`。CLI 可用 `--cwd`。不要求开启组织治理、HTTP 服务（CLI/SDK）或安装 Pi。
-- 顶层沿用 `pulse` 字段，`paths` 是本次关注，不是认领；每次都传仍在关注的内容。可传 `watch:[认领ID]`（最多 32）单独跟踪冲突方。`operation.action` 可为 `claim`、`begin`、`end`、`renew`、`release`、`tell`，其余参数同下文旧操作，身份只取顶层。省略 `operation` 即同步、续期、取信。退出会话仍单独 `leave`，不把取信和销毁信箱合在一起。
+- 顶层沿用 `pulse` 字段，`paths` 是本次关注，不是认领；每次都传仍在关注的内容。可传 `watch:[认领ID]`（最多 32）单独跟踪冲突方。`operation.action` 可为 `claim`、`begin`、`end`、`renew`、`yield`、`release`、`tell`，其余参数同下文旧操作，身份只取顶层。省略 `operation` 即同步、续期、取信。退出会话仍单独 `leave`，不把取信和销毁信箱合在一起。
 - 返回顶层 `id` 为自己的临时 peer 地址；`status` 是动作结果（纯同步为 `ok`），动作详情含认领或信件 ID、编辑票据等在 `operation`。同一事务返回 `inbox`、`lease`、`matches`、在线目录 `peers`（最多 32）、操作后的 `active`（12）/ `recent`（4）及总数 `active_count` / `recent_count`、`watched`、`feedback`。冲突列出最多 32 个及 `conflict_count`；上述认领摘要每类路径最多展示 3 条、每条 120 字符，不作为完整写范围。忙时在事务外附 `observation`。不含其他人的信箱、组织私信或任务审批。
 - **认领冲突、租约过期、收件方离线或信箱满时仍要消费回包**（HTTP 200，CLI 退出 2）：本次上报和确认仍有效，动作未成功。输入非法则整体回滚。通信中断不代表动作失败，不自动重放。只有实际交付给上下文的信件才在下次 `ack`；未确认会重发。借鉴 [Matrix 同步接口](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 合并多类状态的方式，沿用本地消息 ID 确认，不引入外部服务或代码。
+
+### 长任务分批交接
+
+确认自己和子任务都已停止写入所列文件后，Pi 用 `workspace_coordination` 传 `{"mode":"yield","paths":["client.py"]}`；CLI / HTTP / SDK 在上述 `sync` 的同一身份下传 `"operation":{"action":"yield","paths":["client.py"]}`。可附 `note` 更新整轮公开进度。`yielded` 只交接指定文件，保留主题、其他路径和租约 ID；即使交完全部文件，结束本轮仍用 `release`。未持有的路径或未关闭的共享编辑窗口会拒绝整批。接手或再次修改前重新读取并认领，不按时间自动淘汰占用。
+
+`sync.lease` 返回 `file_count` / `file_limit`。Pi 剩余不超过 8 个名额时提示。若追加后会超限，`sync` 返回 `full` 和 `operation.reason:claim_capacity`，原范围不变，仍收信和续租；与 `tell` 信箱满不同。`feedback.counts.claim_full` 计此类拒绝次数，`yielded_files` 计主动交接的文件数。
 
 ### 在场、观察与协商（原有 CLI / SDK 操作）
 
@@ -68,12 +74,14 @@ printf '{"session":"%s"}' "$session" | praxismesh coordinate leave
 例如 A 修改接口，B 只改调用方，C 验证兼容性。A 用 `workspace_coordination` 认领 `topic:"api-v2"` 和接口文件；B、C 各自认领自己的范围，用 `mode:"observe", topic:"api-v2"` 关注 A。A 交接前用 `note` 说明改了什么、哪些还没验证。即使 B、C 没读过 A 的文件，也能收到同一主题的释放提示。不要让三人都认领同一个主题。CLI 对应 `claim.topic` 和 `pulse.interest`，关注需随心跳保持。
 
 - 写入方在 `pulse.matches[].downstream` 看到可能受影响的忙碌会话：对方明确关注自己的认领主题（`interest`），或最近一次心跳报告的关注路径与自己的独占文件相交（`exclusive_read`，最多显示 3 条命中路径）。同级匹配优先展示这些人。后者只是相关性推断，不证明实际依赖。共同读取、只关注共享文档不自动发信。
-- 仅主动 `release` 在同一事务中按当时的在线忙碌会话重新匹配，不受 6 人展示上限影响。每位命中者最多一封，既不追溯历史，也不把租约超时当成交接。`pulse.inbox` 中 `sender:"workplace"` 是平台提示，不能直接回复；`wake:false`，`handoff` 含原因、命中路径、认领 ID、主题、释放时的进度与 `state:"released"`。这不是完成、变更或写入许可；接手前仍需核对现状、重新认领并验证。
+- 主动 `yield` 仅通知关注交出独占路径的忙碌会话（`state:"paths_released"`，不因主题订阅发信）；整轮 `release` 在同一事务中按当时的在线忙碌会话重新匹配，不受 6 人展示上限影响。每位命中者最多一封，既不追溯历史，也不把租约超时当成交接。`pulse.inbox` 中 `sender:"workplace"` 是平台提示，不能直接回复；`wake:false`，`handoff` 含原因、命中路径、认领 ID、主题、释放时的进度与 `state:"released"`。这不是完成、变更或写入许可；接手前仍需核对现状、重新认领并验证。
 - 提示复用同一个 `ack`，每人独立积压上限 4 封，满时不再追加，不占人工信件的 32 个名额。换轮先处理确认再丢弃未确认的自动提示，人工信件仍保留。离线或过期时两类都清理。提示可能因关注未上报、换轮、积压或离线而错过；需要答复请主动 `tell`。不会自动打开模型回合或改变任务可执行状态。
 
 ### 看懂协作回调
 
-`pulse.matches` 先按证据排序再取前 6 人：对方独占了我关注的路径（`reason:exclusive`）、主题相同（`topic`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）。每人最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
+`pulse.matches` 先按证据排序再取前 6 人：对方独占了我关注的路径（`reason:exclusive`）、主题相同（`topic`）、等待直信确认（`awaiting_ack`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）。每人最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
+
+直信排队满 180 秒还没收到宿主确认时，只有发信方的 `pulse` / `sync` 匹配会附 `awaiting_ack`，含积压封数 `count`、对方是否忙 `recipient_busy` 和阈值 `after_seconds`，不含正文。更高优先级原因保留。提示消失也可能是掉线或展示截断，不能推断已读；不自动重发或唤醒。
 
 若命中共享写入，`closed_windows` 按 `paths` 顺序列出对方在这次共享认领中结束的编辑窗口数，非共享位置为 `null`。即使对方尚未交接或修改进度，计数改变也会触发 Pi 的匹配变化提示。**窗口结束不代表文件已改**（取消、拒绝也会关闭），准备编辑时仍需核对版本。计数不记录修改内容，升级前的关闭次数不回填。
 
