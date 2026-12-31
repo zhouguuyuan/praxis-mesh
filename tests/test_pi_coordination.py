@@ -35,6 +35,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     other_id = platform.coordination.exchange(project, 'pulse', peer)['id']
     shared = {'owner': peer['owner'], 'paths': ['guide.md'], 'mode': 'shared'}
     assert platform.coordination.exchange(project, 'claim', shared)['status'] == 'claimed'
+    waiter = {'session': 'f' * 32, 'owner': 'b' * 32}
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -87,10 +88,13 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                             'owner': peer['owner'], 'ticket': edit['ticket']})['status'] == 'ended'
                     # A second client contends for Pi's file. The next note update must tell the holder.
                     with Platform(data_home) as other:
-                        result = other.coordination.exchange(project, 'claim',
-                                                             {'owner': 'b' * 32, 'paths': ['free.txt']})
+                        exchange = other.coordination.exchange
+                        recipient, = [p for p in exchange(project, 'status', {})['peers'] if p['busy']]
+                        exchange(project, 'pulse', waiter)
+                        result = exchange(project, 'claim', {'owner': waiter['owner'], 'paths': ['free.txt']})
                         assert result['status'] == 'conflict'
-                        recipient, = [p for p in other.coordination.exchange(project, 'status', {})['peers'] if p['busy']]
+                        # Pi never read busy.txt; the holder keeps its note and lease.
+                        assert exchange(project, 'yield', {'owner': 'a' * 32, 'paths': ['busy.txt']})['status'] == 'yielded'
                         assert other.coordination.exchange(project, 'tell', dict(
                             session=peer['session'], to=recipient['id'], text='fixture-piggyback'))['status'] == 'queued'
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
@@ -221,6 +225,8 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     tool_reply, = [block for message in requests[2]['messages'] for block in message['content']
                    if isinstance(block, dict) and block.get('tool_use_id') == 'tool-2-0']
     assert 'fixture-piggyback' in str(tool_reply) and 'renewed' in str(tool_reply) and 'sampled_at' in str(tool_reply)
+    assert 'waiting_on' in str(tool_reply) and 'free.txt' in str(tool_reply)
+    assert 'paths_released' in str(tool_reply) and claim['id'] in str(tool_reply)
     assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
     assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])
@@ -236,16 +242,21 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert not (project / "busy.txt").exists()
     assert (project / "free.txt").read_text(encoding="utf-8") == "fixture-free.txt\n"
 
+    handover, = platform.coordination.exchange(project, 'pulse', waiter)['inbox']
+    assert handover['handoff']['reason'] == 'contention' and handover['handoff']['paths'] == ['free.txt']
+    platform.coordination.exchange(project, 'pulse', {**waiter, 'ack': [handover['id']]})
+    platform.coordination.exchange(project, 'leave', {'session': waiter['session']})
     status = platform.coordination.exchange(project, "status", {})
     platform.close()
-    assert sorted(item['paths'] for item in status['active']) == [['busy.txt'], ['guide.md']]
-    busy, = [item for item in status['active'] if item['paths'] == ['busy.txt']]
+    assert sorted(item['paths'] for item in status['active']) == [[], ['guide.md']]
+    busy, = [item for item in status['active'] if item['id'] == claim['id']]
     assert busy['note'] == 'fixture-busy' and busy['contentions'] == 2
     counts = status['feedback']['counts']
     assert counts['mail_acked'] == 2 and counts['mail_queued'] == 3 and counts['syncs'] > 0
     assert counts['shared_ends'] == counts['shared_begins'] == 3
-    assert counts['handoff_queued'] == counts['handoff_acked'] == 1
-    assert 'yielded' in str(requests[4]) and counts['yielded_files'] == 1
+    assert counts['handoff_queued'] == counts['handoff_acked'] == 3
+    assert counts['contention_handoffs'] == 2
+    assert 'yielded' in str(requests[4]) and counts['yielded_files'] == 2
     handoff, = [item for item in status['recent'] if 'guide.md' in item['paths']]
     assert handoff['paths'] == ['guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1

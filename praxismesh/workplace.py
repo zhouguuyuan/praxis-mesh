@@ -59,6 +59,12 @@ def install(db):
         id TEXT PRIMARY KEY, recipient TEXT NOT NULL REFERENCES workplace_peers(id) ON DELETE CASCADE,
         sender TEXT NOT NULL, body TEXT NOT NULL, wake INTEGER NOT NULL, created_at REAL NOT NULL)''')
     db.execute('CREATE INDEX IF NOT EXISTS mail_recipient ON workplace_mail(recipient,created_at)')
+    # One edge per actual blocker, never the requester's other paths. Empty path = topic.
+    db.execute('''CREATE TABLE IF NOT EXISTS workplace_waits (
+        claim_id TEXT NOT NULL REFERENCES workspace_claims(id) ON DELETE CASCADE,
+        recipient TEXT NOT NULL REFERENCES workplace_peers(id) ON DELETE CASCADE,
+        path TEXT NOT NULL, PRIMARY KEY(claim_id,recipient,path))''')
+    db.execute('CREATE INDEX IF NOT EXISTS waits_recipient ON workplace_waits(recipient)')
 
 
 def directory(db, wid, now):
@@ -80,17 +86,53 @@ def _dependency(topic, exclusive, interest, observed):
         return dict(reason='interest' if subscribed else 'exclusive_read', paths=paths[:3])
 
 
+def record_waits(db, peer, topic, conflicts):
+    if not peer or not peer['busy']:
+        return
+    rows = []
+    for item in conflicts:
+        # A shared edit window can close long before release; it has its own counter.
+        blockers = set(item['paths']).difference(item['shared'])
+        if topic and item['topic'] == topic:
+            blockers.add('')
+        rows.extend((item['id'], peer['id'], path) for path in blockers)
+    db.executemany('INSERT INTO workplace_waits VALUES(?,?,?) ON CONFLICT DO NOTHING', rows)
+
+
+def clear_waits(db, peer):
+    db.execute('DELETE FROM workplace_waits WHERE recipient=?', (peer,))
+
+
+def _waiters(db, claim_id, *, consume=False, yielded=None):
+    if consume:
+        sql = 'DELETE FROM workplace_waits WHERE claim_id=?'
+        if yielded is not None:
+            sql += ' AND path IN (' + ','.join('?' for _ in yielded) + ')'
+        rows = db.execute(sql + ' RETURNING recipient,path', (claim_id, *(yielded or ())))
+    else:
+        rows = db.execute('SELECT recipient,path FROM workplace_waits WHERE claim_id=?', (claim_id,))
+    waiting = {}
+    for recipient, path in rows:
+        waiting.setdefault(recipient, set()).add(path)
+    return waiting
+
+
 def handoff(db, wid, owner, claim, note, now, *, yielded=None):
-    """Partial handoff only addresses readers of the yielded exclusive paths, never the topic."""
+    """Consume just the released blockers; coalesce contention and observation per recipient."""
+    waiting = _waiters(db, claim['id'], consume=True, yielded=yielded)
     exclusive = set(claim['paths'] if yielded is None else yielded).difference(claim['shared'])
     topic = claim['topic'] if yielded is None else ''
-    queued = full = 0
+    queued = full = contention = 0
     for peer in db.execute('SELECT id,interest,observed FROM workplace_peers WHERE workspace_id=? '
                            'AND owner_digest!=? AND busy=1 AND expires_at>?', (wid, owner, now)):
+        recipient = peer['id']
         link = _dependency(topic, exclusive, peer['interest'], json.loads(peer['observed']))
+        if recipient in waiting:
+            blocked = waiting[recipient] - {''}
+            observed = set(link['paths']) if link else set()
+            link = dict(reason='contention', paths=(sorted(blocked) + sorted(observed - blocked))[:3])
         if not link:
             continue
-        recipient = peer['id']
         if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=? AND sender=?',
                       (recipient, _ADVISORY)).fetchone()[0] >= 4:
             full += 1
@@ -100,8 +142,9 @@ def handoff(db, wid, owner, claim, note, now, *, yielded=None):
         db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,0,?)',
                    (new_id('msg'), recipient, _ADVISORY, body, now))
         queued += 1
+        contention += int(recipient in waiting)
     if queued or full:
-        count(db, wid, now, handoff_queued=queued, handoff_full=full)
+        count(db, wid, now, handoff_queued=queued, handoff_full=full, contention_handoffs=contention)
 
 
 def _removed(db, wid, now, rows, event):
@@ -145,7 +188,6 @@ def _tell(db, wid, sender, payload, now):
 
 
 def interact(db, wid, action, payload, paths, now, ttl):
-    install(db)
     session = digest(payload.get('session'))
     expired = db.execute('DELETE FROM workplace_mail WHERE recipient IN '
                          '(SELECT id FROM workplace_peers WHERE workspace_id=? AND expires_at<=?) RETURNING sender',
@@ -187,7 +229,10 @@ def interact(db, wid, action, payload, paths, now, ttl):
         _removed(db, wid, now, acknowledged, 'acked')
     # A final heartbeat may ack the previous turn. Never carry unconsumed automatic
     # observations into an unrelated turn; direct messages still follow the session.
-    if row and row['owner_digest'] != owner:
+    changed_turn = row and row['owner_digest'] != owner
+    if changed_turn or not busy:
+        clear_waits(db, peer)
+    if changed_turn:
         stale = db.execute('DELETE FROM workplace_mail WHERE recipient=? AND sender=? RETURNING sender',
                            (peer, _ADVISORY))
         _removed(db, wid, now, stale, 'discarded')
@@ -230,6 +275,7 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         paths.update(claimed)
         if mine['topic']:
             topics.add(mine['topic'])
+    waiting = _waiters(db, mine['id']) if mine else {}
     matches = []
     for key in (claims.keys() | peers.keys()) - {owner}:
         other = peers.get(key, {})
@@ -239,17 +285,20 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         reading = paths.intersection(observed.get(key, [])) - writing
         topic_hit = bool(topics.intersection((topic, other.get('interest'))))
         overdue = pending.get(other.get('id'))
-        if not (writing or reading or topic_hit or overdue):
+        blocked = waiting.get(other.get('id'))
+        if not (blocked or writing or reading or topic_hit or overdue):
             continue
         windows = shared.get(key, {})
         exclusive = writing - windows.keys()
         # Rank evidence before applying either limit. A common guide is not a code collision.
-        reason = ('exclusive' if exclusive else 'topic' if topic_hit else 'awaiting_ack' if overdue
-                  else 'shared' if writing else 'read')
+        reason = ('contention' if blocked else 'exclusive' if exclusive else 'topic' if topic_hit
+                  else 'awaiting_ack' if overdue else 'shared' if writing else 'read')
         visible = (sorted(exclusive) + sorted(writing - exclusive) + sorted(reading))[:3]
         item = dict(peer=other.get('id'), claim=claim['id'] if claim else None,
                     topic=topic or other.get('interest'), note=claim['note'] if claim else '',
                     paths=visible, claimed=bool(writing), reason=reason)
+        if blocked:
+            item['waiting_on'] = dict(paths=sorted(blocked - {''})[:3], topic='' in blocked)
         if overdue:
             item['awaiting_ack'] = dict(count=overdue, recipient_busy=other['busy'], after_seconds=ttl)
         if mine and other.get('busy'):
@@ -260,6 +309,6 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         if any(p in windows for p in visible):
             item['closed_windows'] = [windows.get(p) for p in visible]
         matches.append(item)
-    order = {'exclusive': 0, 'topic': 1, 'awaiting_ack': 2, 'shared': 3, 'read': 4}
+    order = {'contention': -1, 'exclusive': 0, 'topic': 1, 'awaiting_ack': 2, 'shared': 3, 'read': 4}
     matches.sort(key=lambda m: (order[m['reason']], 'downstream' not in m, m['peer'] or m['claim']))
     return dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])

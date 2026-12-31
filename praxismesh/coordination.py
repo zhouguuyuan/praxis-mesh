@@ -197,6 +197,7 @@ class Coordination:
             db.execute('DELETE FROM workspace_claims WHERE workspace_id=? AND COALESCE(released_at,expires_at)<=?',
                        (wid, now - RECENT))
             _install_shared(db)
+            workplace.install(db)
             result = self._run(db, wid, now, request, operation, watch)
 
         # Never wait on host sampling or admission.lock inside a SQLite transaction.
@@ -253,6 +254,8 @@ class Coordination:
                 conflicts = _conflicts(db, wid, digest, now, topic, requested, sharing, action == 'begin',
                                        shared, people)
                 if conflicts:
+                    if watch is None:
+                        workplace.record_waits(db, people.get(digest), topic, conflicts)
                     workplace.count(db, wid, now, conflicts=1)
                     return dict(status='conflict', conflicts=conflicts)
                 claim_id = current['id'] if current else new_id('claim')
@@ -290,6 +293,8 @@ class Coordination:
                            (note, now if action == 'release' else now + TTL,
                             now if action == 'release' else None, claim_id))
                 if action == 'release' and people:
+                    if digest in people:
+                        workplace.clear_waits(db, people[digest]['id'])
                     workplace.handoff(db, wid, digest, current, note, now)
             status = {'claim': 'claimed', 'begin': 'claimed', 'release': 'released',
                       'yield': 'yielded', 'renew': 'renewed'}[action]
@@ -317,6 +322,10 @@ class Coordination:
         if outcome:
             if 'conflicts' in outcome:
                 conflicts = outcome['conflicts']
+                # First contact or a new turn: the pulse above binds the peer. Use the
+                # complete conflict set before truncating the public response.
+                workplace.record_waits(db, dict(id=result['id'], busy=request[1].get('busy', True)),
+                                       operation[5], conflicts)
                 outcome.update(conflict_count=len(conflicts), conflicts=_brief(conflicts[:32]))
             result.update(status=outcome['status'], operation=dict(action=kind, **outcome))
         return result
