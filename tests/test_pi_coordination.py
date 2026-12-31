@@ -22,7 +22,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     claim = platform.coordination.exchange(
         project,
         "claim",
-        {"owner": "a" * 32, "paths": ["busy.txt"], "note": "fixture-busy"},
+        {"owner": "a" * 32, "paths": ["busy.txt"], "note": "fixture-busy", "topic": "order-sync-server"},
     )
     assert claim["status"] == "claimed"
 
@@ -75,8 +75,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         result = exchange(project, 'tell', {'session': peer['session'], 'to': recipient['id'],
                                                            'text': 'fixture-incoming', 'wake': True})
                         assert result['status'] == 'queued'
-                    calls = [('write', {'path': path, 'content': f'fixture-{path}\n'})
-                             for path in ('busy.txt', 'free.txt')]
+                    calls = [('workspace_coordination', {'topic': 'order-sync-client'})]
+                    calls.extend(('write', {'path': path, 'content': f'fixture-{path}\n'})
+                                 for path in ('busy.txt', 'free.txt'))
                     calls.append(('orchestra_sub', {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
                     calls.extend(('read', {'path': p}) for p in ('guide.md', 'api.txt'))
                 elif turn == 2:
@@ -218,6 +219,10 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert len(requests) == 5
     assert 'sampled_at' in json.dumps(requests[0])
     assert 'fixture-incoming' in json.dumps(requests[1])
+    # Pi learns about the sibling claim before reading or trying to write its file.
+    initial, = [block for message in requests[1]['messages'] for block in message['content']
+                if isinstance(block, dict) and block.get('tool_use_id') == 'tool-1-0']
+    assert '"reason":"related_topic"' in str(initial) and '"topic_prefix":"order-sync"' in str(initial)
     assert other_id in json.dumps(requests[1])
     # No manual note or release: a matching peer's short edit window alone changes the next callback.
     assert '"closed_windows":[0]' in str(requests[1])

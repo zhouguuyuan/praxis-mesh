@@ -248,8 +248,17 @@ def interact(db, wid, action, payload, paths, now, ttl):
         db.execute('UPDATE workspaces SET touched_at=? WHERE id=?', (now, wid))
     related = _matches(db, wid, now, owner, peer, paths, interest, ttl)
     count(db, wid, now, pulses=1, matched_pulses=int(bool(related['matches'])),
-          truncated_pulses=int(related['match_count'] > len(related['matches'])))
+          truncated_pulses=int(related['match_count'] > len(related['matches'])),
+          related_topic_pulses=int(any(m['reason'] == 'related_topic' for m in related['matches'])))
     return dict(status='ok', id=peer, inbox=inbox, lease=dict(lease) if lease else None, **related)
+
+
+def _topic_prefix(topic):
+    """A naming hint between active claims, never a reservation or a subscription."""
+    parts = topic.split('-', 2)
+    if (len(parts) == 3 and parts[2][:1].isalnum()
+            and all(part.isalpha() and len(part) >= 2 for part in parts[:2])):
+        return '-'.join(parts[:2])
 
 
 def _matches(db, wid, now, owner, peer, paths, interest, ttl):
@@ -278,6 +287,7 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         if mine['topic']:
             topics.add(mine['topic'])
     waiting = _waiters(db, mine['id']) if mine else {}
+    prefix = _topic_prefix(mine['topic']) if mine else None
     matches = []
     for key in (claims.keys() | peers.keys()) - {owner}:
         other = peers.get(key, {})
@@ -288,17 +298,24 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         topic_hit = bool(topics.intersection((topic, other.get('interest'))))
         overdue = pending.get(other.get('id'))
         blocked = waiting.get(other.get('id'))
-        if not (blocked or writing or reading or topic_hit or overdue):
-            continue
+        related_topic = prefix and not topic_hit and prefix == _topic_prefix(topic)
         windows = shared.get(key, {})
         exclusive = writing - windows.keys()
-        # Rank evidence before applying either limit. A common guide is not a code collision.
-        reason = ('contention' if blocked else 'exclusive' if exclusive else 'topic' if topic_hit
-                  else 'shared' if writing else 'read' if reading else 'awaiting_ack')
+        # One priority order for the peer's strongest reason and the six visible slots.
+        evidence = (('contention', blocked), ('exclusive', exclusive), ('topic', topic_hit),
+                    ('shared', writing), ('read', reading), ('related_topic', related_topic),
+                    ('awaiting_ack', overdue))
+        for rank, (reason, hit) in enumerate(evidence):
+            if hit:
+                break
+        else:
+            continue
         visible = (sorted(exclusive) + sorted(writing - exclusive) + sorted(reading))[:3]
         item = dict(peer=other.get('id'), claim=claim['id'] if claim else None,
                     topic=topic or other.get('interest'), note=claim['note'] if claim else '',
                     paths=visible, claimed=bool(writing), reason=reason)
+        if related_topic:
+            item['topic_prefix'] = prefix
         if blocked:
             item['waiting_on'] = dict(paths=sorted(blocked - {''})[:3], topic='' in blocked)
         if overdue:
@@ -310,11 +327,10 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         # The visible path order is also the order of the counters; null = not a shared writer.
         if any(p in windows for p in visible):
             item['closed_windows'] = [windows.get(p) for p in visible]
-        matches.append(item)
-    # Old letters can outlive many turns. They must not crowd out today's readers or writers.
-    order = {'contention': 0, 'exclusive': 1, 'topic': 2, 'shared': 3, 'read': 4, 'awaiting_ack': 5}
-    matches.sort(key=lambda m: (order[m['reason']], 'downstream' not in m, m['peer'] or m['claim']))
-    result = dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])
+        priority = (rank, 'downstream' not in item, item['peer'] or item['claim'])
+        matches.append((priority, item))
+    matches.sort(key=lambda pair: pair[0])
+    result = dict(online=len(peers) - 1, match_count=len(matches), matches=[item for _, item in matches[:6]])
     if pending:
         result['overdue_mail'] = dict(
             count=sum(pending.values()), recipients=len(pending),

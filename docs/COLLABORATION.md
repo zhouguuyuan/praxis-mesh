@@ -84,9 +84,17 @@ A 认领 `x` 和 `y`，B 没有读过 `x`，尝试认领 `x` 和 `z` 被拒。B 
 - 主动 `yield` 仅通知关注或实际争用交出独占路径的忙碌会话（`state:"paths_released"`，不因主题订阅发信）；整轮 `release` 在同一事务中按当时的在线忙碌会话重新匹配，不受 6 人展示上限影响。每位命中者最多一封，既不追溯历史，也不把租约超时当成交接。`pulse.inbox` 中 `sender:"workplace"` 是平台提示，不能直接回复；`wake:false`，`handoff` 含原因、命中路径、认领 ID、主题、释放时的进度与 `state:"released"`。这不是完成、变更或写入许可；接手前仍需核对现状、重新认领并验证。
 - 提示复用同一个 `ack`，每人独立积压上限 4 封，满时不再追加，不占人工信件的 32 个名额。换轮先处理确认再丢弃未确认的自动提示，人工信件仍保留。离线或过期时两类都清理。提示可能因关注未上报、换轮、积压或离线而错过；需要答复请主动 `tell`。不会自动打开模型回合或改变任务可执行状态。
 
+### 不同文件、相近主题：先核对分工
+
+A 认领 `order-sync-parser`，B 认领 `order-sync-client`，即使没读写同一文件，双方也能在 `sync` 或 `pulse` 的 `matches` 里看到 `reason:"related_topic"` 和 `topic_prefix:"order-sync"`。先对照 `topic` 和 `note`，有疑问再向在线 `peer` 询问，例如「我负责调用端重试，你是否已覆盖这部分？」。**前缀相同不代表重复劳动**，无需等对方回复才能做独立工作。
+
+仅比较同工作区的有效认领。主题按已有规则去首尾空格、忽略大小写，以 `-` 分隔的前两段须分别相同、各含至少两个字符且全为字母，后缀须以字母或数字开头。`order-sync`、`order-syncing-api` 都不会命中上述示例。完全相同的主题仍互斥。前缀不用于阻止认领、匹配 `interest`、订阅交接、发信或唤醒；释放或到期即失效。若同时命中实际读写关联，保留前缀并优先展示更强的原因。要接收交接请显式关注完整主题。
+
+设计参考 [GitLab 用分支名前缀关联工作项](https://docs.gitlab.com/user/project/repository/branches/#prefix-branch-names-with-a-number)。这里没有权威工单编号，仅复用现有公开主题提供线索，不解析会话、引入外部服务或复制上游代码。
+
 ### 看懂协作回调
 
-`pulse.matches` 先按证据排序再取前 6 人：对方尝试认领时与我冲突（`reason:contention`）、对方独占了我关注的路径（`exclusive`）、主题相同（`topic`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）、仅等待直信确认（`awaiting_ack`）。每人的 `paths` 最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
+`pulse.matches` 先按证据排序再取前 6 人：对方尝试认领时与我冲突（`reason:contention`）、对方独占了我关注的路径（`exclusive`）、主题相同（`topic`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）、认领主题前缀相同（`related_topic`）、仅等待直信确认（`awaiting_ack`）。每人的 `paths` 最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
 
 直信排队满 180 秒还没收到宿主确认时，只有发信方的 `pulse` / `sync` 匹配会附 `awaiting_ack`，含积压封数 `count`、对方是否忙 `recipient_busy` 和阈值 `after_seconds`，不含正文。有其他关联时保留关联原因。即使名单截断，发信方仍可在响应顶层 `overdue_mail` 查看全部超时未确认封数 `count`、收件人数 `recipients`、其中空闲人数 `idle_recipients` 和未在名单显示的人数 `hidden_recipients`；没有超时信则省略。例：6 人只欠确认，另 2 人与当前文件相关，先展示这 2 人和 4 位收件人，`hidden_recipients:2`。提示消失也可能是掉线或展示截断，不能推断已读；不自动重发或唤醒。参照 [XEP-0184 的回执边界](https://xmpp.org/extensions/xep-0184.html#what)，沿用现有信箱，不另接消息服务。
 
@@ -100,6 +108,7 @@ praxismesh coordinate status | python3 -c 'import json,sys; s=json.load(sys.stdi
 
 - `syncs` 是统一接口成功同步次数（含动作冲突），也计入 `pulses`，不要相加。
 - `pulses`、`matched_pulses`、`truncated_pulses`：成功心跳、带匹配的心跳、因人数超限截断的心跳；不是人数、已读或实际模型提示次数。
+- `related_topic_pulses`：返回的前 6 人中至少一人的主因是 `related_topic` 的心跳数，已有更强关联的不计，一次心跳最多计一次。不是重复任务数或节省工时。
 - `conflicts` 是被拒绝的认领或进入请求数，一次请求碰到多人仍只计一次。`shared_begins` / `shared_ends` 分别计开窗和主动关窗；跨窗口、过期会导致两者不同。
 - `mail_queued` 只计新入队；`mail_acked` 只计收件方实际确认删除的消息；`mail_discarded` 是下线或超时清理时仍未确认的消息。不能将同一时段的收发比当作送达率，也不能推断模型采纳或业务完成。
 

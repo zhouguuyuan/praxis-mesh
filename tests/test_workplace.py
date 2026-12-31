@@ -213,6 +213,58 @@ def test_public_guide_does_not_hide_topic_or_write_paths(office):
     assert exchange(root, 'status', {})['feedback']['counts']['truncated_pulses'] == 2
 
 
+def test_related_topics_cross_files_without_reserving_or_subscribing(office, tmp_path, monkeypatch):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    a = exchange(root, 'pulse', A)
+    exchange(root, 'claim', dict(owner=A['owner'], topic=' Order-Sync-Parser ', paths=['a.py'], note='draft'))
+    op = dict(action='claim', topic='order-sync-client', paths=['b.py'])
+    b = exchange(root, 'sync', {**B, 'operation': op})
+    assert b['status'] == 'claimed' and b['lease']['contentions'] == 0
+    match, = b['matches']
+    assert match['peer'] == a['id'] and match['note'] == 'draft' and match['topic'] == 'order-sync-parser'
+    assert match['reason'] == 'related_topic' and match['topic_prefix'] == 'order-sync'
+    assert not match['paths'] and not match['claimed'] and 'downstream' not in match
+    reverse, = exchange(root, 'pulse', A)['matches']
+    assert reverse['peer'] == b['id'] and reverse['reason'] == 'related_topic'
+    assert exchange(root, 'status', {})['feedback']['counts']['related_topic_pulses'] == 2
+    other = tmp_path / 'elsewhere'
+    other.mkdir()
+    api.workspaces.attach(other)
+    assert not exchange(other, 'sync', {**B, 'operation': op})['matches']
+    # A real read dependency outranks the hint. Clear it before checking release.
+    stronger, = exchange(root, 'pulse', {**B, 'paths': ['a.py']})['matches']
+    assert stronger['reason'] == 'exclusive' and stronger['topic_prefix'] == 'order-sync'
+    assert exchange(root, 'status', {})['feedback']['counts']['related_topic_pulses'] == 2
+    exchange(root, 'pulse', B)
+    assert exchange(root, 'release', {'owner': A['owner']})['status'] == 'released'
+    after = exchange(root, 'pulse', B)
+    assert not after['matches'] and not after['inbox']
+    exact = exchange(root, 'sync', {**C, 'operation': {**op, 'paths': ['c.py']}})
+    assert exact['status'] == 'conflict' and not exact['operation']['conflicts'][0]['paths']
+    now += TTL
+    assert not exchange(other, 'sync', {**C, 'operation': dict(action='claim', topic='order-sync-api')})['matches']
+
+
+def test_related_topics_are_weak_and_require_complete_segments(office):
+    api, root = office
+    exchange = api.coordination.exchange
+    for i, topic in enumerate(('order-sync', 'order-syncing-api', 'order-queue-api', 'order-sync-',
+                               'order--sync-api', 'new-fix-order-sync', 'order-sync:api')):
+        exchange(root, 'claim', dict(owner=f'{i+100:032x}', topic=topic, note='order-sync-test'))
+    exchange(root, 'claim', dict(owner=A['owner'], topic='order-sync-test'))
+    assert not exchange(root, 'pulse', A)['matches']
+    for i in range(7):
+        exchange(root, 'claim', dict(owner=f'{i+200:032x}', topic=f'order-sync-component-{i}'))
+    reader = exchange(root, 'pulse', {**B, 'paths': ['a.py']})
+    result = exchange(root, 'pulse', {**A, 'paths': ['a.py']})
+    assert result['match_count'] == 8 and len(result['matches']) == 6
+    assert result['matches'][0]['peer'] == reader['id'] and result['matches'][0]['reason'] == 'read'
+    assert all(m['reason'] == 'related_topic' for m in result['matches'][1:])
+
+
 def test_upgrade_with_open_ticket_and_callback_counts(office):
     api, root = office
     exchange = api.coordination.exchange
