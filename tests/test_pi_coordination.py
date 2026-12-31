@@ -234,6 +234,9 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert guide.read_text() == 'revised\npeer change\n'
     reply, = platform.coordination.exchange(project, 'pulse', peer)['inbox']
     assert reply['text'] == 'fixture-reply'
+    receipt, = [block for message in requests[3]['messages'] for block in message['content']
+                if isinstance(block, dict) and block.get('tool_use_id') == 'tool-3-1']
+    assert reply['id'] in str(receipt) and '"recipient_busy":false' in str(receipt)
     assert '已发生 1 次冲突' in json.dumps(requests[2], ensure_ascii=False)
     assert all(request["model"] == "fixture-model" for request in requests)
     assert "fixture-busy" in json.dumps(requests[0])

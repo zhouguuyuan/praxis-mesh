@@ -172,19 +172,21 @@ def _tell(db, wid, sender, payload, now):
     wake = payload.get('wake', False)
     if not body or not isinstance(wake, bool) or to == sender:
         raise ValueError('需要其他在线参与者、单行消息和布尔 wake')
-    if not db.execute('SELECT 1 FROM workplace_peers WHERE workspace_id=? AND id=?', (wid, to)).fetchone():
+    recipient = db.execute('SELECT busy FROM workplace_peers WHERE workspace_id=? AND id=?', (wid, to)).fetchone()
+    if not recipient:
         return dict(status='offline')
-    previous = db.execute('SELECT id FROM workplace_mail WHERE recipient=? AND sender=? AND body=? AND wake=?',
-                          (to, sender, body, wake)).fetchone()
+    previous = db.execute('SELECT id,created_at FROM workplace_mail '
+                          'WHERE recipient=? AND sender=? AND body=? AND wake=?', (to, sender, body, wake)).fetchone()
     if previous:
-        return dict(status='queued', id=previous['id'])
-    if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=? AND sender!=?',
-                  (to, _ADVISORY)).fetchone()[0] >= 32:
-        return dict(status='full')
-    mid = new_id('msg')
-    db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,?,?)', (mid, to, sender, body, wake, now))
-    count(db, wid, now, mail_queued=1)
-    return dict(status='queued', id=mid)
+        mid, created_at = previous
+    else:
+        if db.execute('SELECT count(*) FROM workplace_mail WHERE recipient=? AND sender!=?',
+                      (to, _ADVISORY)).fetchone()[0] >= 32:
+            return dict(status='full')
+        mid, created_at = new_id('msg'), now
+        db.execute('INSERT INTO workplace_mail VALUES(?,?,?,?,?,?)', (mid, to, sender, body, wake, now))
+        count(db, wid, now, mail_queued=1)
+    return dict(status='queued', id=mid, created_at=created_at, recipient_busy=bool(recipient['busy']))
 
 
 def interact(db, wid, action, payload, paths, now, ttl):
@@ -292,7 +294,7 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         exclusive = writing - windows.keys()
         # Rank evidence before applying either limit. A common guide is not a code collision.
         reason = ('contention' if blocked else 'exclusive' if exclusive else 'topic' if topic_hit
-                  else 'awaiting_ack' if overdue else 'shared' if writing else 'read')
+                  else 'shared' if writing else 'read' if reading else 'awaiting_ack')
         visible = (sorted(exclusive) + sorted(writing - exclusive) + sorted(reading))[:3]
         item = dict(peer=other.get('id'), claim=claim['id'] if claim else None,
                     topic=topic or other.get('interest'), note=claim['note'] if claim else '',
@@ -309,6 +311,13 @@ def _matches(db, wid, now, owner, peer, paths, interest, ttl):
         if any(p in windows for p in visible):
             item['closed_windows'] = [windows.get(p) for p in visible]
         matches.append(item)
-    order = {'contention': -1, 'exclusive': 0, 'topic': 1, 'awaiting_ack': 2, 'shared': 3, 'read': 4}
+    # Old letters can outlive many turns. They must not crowd out today's readers or writers.
+    order = {'contention': 0, 'exclusive': 1, 'topic': 2, 'shared': 3, 'read': 4, 'awaiting_ack': 5}
     matches.sort(key=lambda m: (order[m['reason']], 'downstream' not in m, m['peer'] or m['claim']))
-    return dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])
+    result = dict(online=len(peers) - 1, match_count=len(matches), matches=matches[:6])
+    if pending:
+        result['overdue_mail'] = dict(
+            count=sum(pending.values()), recipients=len(pending),
+            idle_recipients=sum(not p['busy'] for p in peers.values() if p['id'] in pending),
+            hidden_recipients=len(pending) - sum('awaiting_ack' in m for m in result['matches']))
+    return result

@@ -338,6 +338,60 @@ def test_direct_mail_waits_for_ack_after_ttl_without_replacing_exclusive_match(o
     assert exchange(root, 'pulse', sender)['matches'] == exclusive
 
 
+def test_overdue_mail_never_displaces_current_collaborators(office, monkeypatch):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    exchange(root, 'pulse', A)
+    idle = [dict(session=f'{i+10:032x}', owner=f'{i+100:032x}', busy=False) for i in range(6)]
+    for person in idle:
+        to = exchange(root, 'pulse', person)['id']
+        exchange(root, 'tell', dict(session=A['session'], to=to, text='check', wake=True))
+    now += TTL - 1
+    for person in idle:
+        exchange(root, 'pulse', person)
+    sender = {**A, 'paths': ['guide.md', 'api.py']}
+    assert 'overdue_mail' not in exchange(root, 'pulse', sender)
+    now += 1
+    writer = exchange(root, 'sync', {**B, 'operation': dict(action='claim', paths=['guide.md'], mode='shared')})
+    reader = exchange(root, 'pulse', {**C, 'paths': ['api.py']})
+    result = exchange(root, 'pulse', sender)
+    assert [(m['peer'], m['reason']) for m in result['matches'][:2]] == [
+        (writer['id'], 'shared'), (reader['id'], 'read')]
+    assert result['match_count'] == 8 and len(result['matches']) == 6
+    assert result['overdue_mail'] == dict(count=6, recipients=6, idle_recipients=6, hidden_recipients=2)
+    assert 'overdue_mail' not in exchange(root, 'pulse', B)
+    # An idle recipient starts working on the same file without acknowledging yet.
+    returning = {**idle[-1], 'busy': True, 'paths': ['api.py']}
+    inbox = exchange(root, 'pulse', returning)['inbox']
+    result = exchange(root, 'sync', sender)
+    assert result['overdue_mail'] == dict(count=6, recipients=6, idle_recipients=5, hidden_recipients=2)
+    reading = [m for m in result['matches'] if m['reason'] == 'read']
+    assert len(reading) == 2 and sum('awaiting_ack' in m for m in reading) == 1
+    exchange(root, 'pulse', {**returning, 'ack': [inbox[0]['id']]})
+    assert exchange(root, 'pulse', sender)['overdue_mail']['count'] == 5
+
+
+def test_tell_reports_current_presence_without_refreshing_duplicate_wake(office, monkeypatch):
+    api, root = office
+    exchange = api.coordination.exchange
+    now = 6000
+    monkeypatch.setattr('praxismesh.coordination.time.time', lambda: now)
+    to = exchange(root, 'pulse', {**B, 'busy': False})['id']
+    op = dict(action='tell', to=to, text='check', wake=True)
+    first = exchange(root, 'sync', {**A, 'operation': op})['operation']
+    assert first['recipient_busy'] is False and first['created_at'] == now
+    now += TTL - 1
+    exchange(root, 'pulse', B)
+    exchange(root, 'pulse', A)
+    now += 1
+    again = exchange(root, 'tell', dict(session=A['session'], to=to, text='check', wake=True))
+    assert again == dict(status='queued', id=first['id'], recipient_busy=True, created_at=first['created_at'])
+    assert exchange(root, 'pulse', A)['overdue_mail']['count'] == 1
+    assert exchange(root, 'status', {})['feedback']['counts']['mail_queued'] == 1
+
+
 def test_yield_only_notifies_busy_readers_of_yielded_paths(office):
     api, root = office
     exchange = api.coordination.exchange

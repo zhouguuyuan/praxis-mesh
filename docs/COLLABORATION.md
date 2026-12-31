@@ -66,7 +66,7 @@ printf '{"session":"%s"}' "$session" | praxismesh coordinate leave
 ```
 
 - `session` 是宿主持有的临时随机串，跨本次会话的各轮保持不变；`owner` 每轮更换。`pulse` 每次替换本轮关注范围（Observe），不占文件；按同路径、规范化主题匹配，最多返回 6 个相关同事，优先实际冲突和写入方。`interest` 不互斥，`claim.topic` 仍互斥。心跳续期当前已有认领，`lease=null` 不代表获得或恢复认领。空闲传 `busy:false`，不触发资源采样。每 180 秒内至少续一次，先交接再 `leave`。
-- `tell` 只发给同一空间在线同事，`queued` 不是已读。相同未确认消息合并，最多积压 32 封；`offline`、`expired`、`full` 退出 2。接收方 `pulse` 最多取 8 封，人工信件优先、同类先到先取，下一次用 `ack:[消息ID]` 确认交给宿主，非业务完成。离线或超时后信箱不再可用，后续心跳清理。不是跨机器、保密或离线邮件系统。
+- `tell` 只发给同一空间在线同事。`queued` 返回原始入队时间 `created_at`（Unix 秒）及对方最近上报的 `recipient_busy`，统一接口在 `sync.operation` 返回。空闲时不要等对方立即答复，先做独立工作；即使忙碌也不代表已读。相同未确认消息合并，不刷新唤醒时限，最多积压 32 封；`offline`、`expired`、`full` 退出 2。接收方 `pulse` 最多取 8 封，人工信件优先、同类先到先取，下一次用 `ack:[消息ID]` 确认交给宿主，非业务完成。离线或超时后信箱不再可用，后续心跳清理。不是跨机器、保密或离线邮件系统。
 - Exclusive：默认独占。Shared：`claim` 传 `mode:"shared"`，允许多人声明同一文件，**声明不是编辑许可**。每次具体编辑前 `begin` 传 owner、单元素 paths 和 shared 模式，只有 `claimed` 才继续；收到 `ticket` 时先核对文件版本，在成功、失败或取消后都用 `end` 传 owner 和该 ticket 退出短窗口。冲突时不得抢写。已有独占不会隐式降级；整文件覆盖或派工先 `claim` 升级独占。旧客户端把共享目标当独占，不能绕过保留。各端建议统一升级。
 
 ### 写入遇阻：如何知道谁在等、何时重新检查
@@ -86,9 +86,9 @@ A 认领 `x` 和 `y`，B 没有读过 `x`，尝试认领 `x` 和 `z` 被拒。B 
 
 ### 看懂协作回调
 
-`pulse.matches` 先按证据排序再取前 6 人：对方尝试认领时与我冲突（`reason:contention`）、对方独占了我关注的路径（`exclusive`）、主题相同（`topic`）、等待直信确认（`awaiting_ack`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）。每人的 `paths` 最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
+`pulse.matches` 先按证据排序再取前 6 人：对方尝试认领时与我冲突（`reason:contention`）、对方独占了我关注的路径（`exclusive`）、主题相同（`topic`）、对方共享写入（`shared`）、其余读取或关注重叠（`read`）、仅等待直信确认（`awaiting_ack`）。每人的 `paths` 最多 3 个路径，独占在前，其次共享，最后只读。匹配不是冲突，只有写入前的原子检查能决定能否继续。
 
-直信排队满 180 秒还没收到宿主确认时，只有发信方的 `pulse` / `sync` 匹配会附 `awaiting_ack`，含积压封数 `count`、对方是否忙 `recipient_busy` 和阈值 `after_seconds`，不含正文。更高优先级原因保留。提示消失也可能是掉线或展示截断，不能推断已读；不自动重发或唤醒。
+直信排队满 180 秒还没收到宿主确认时，只有发信方的 `pulse` / `sync` 匹配会附 `awaiting_ack`，含积压封数 `count`、对方是否忙 `recipient_busy` 和阈值 `after_seconds`，不含正文。有其他关联时保留关联原因。即使名单截断，发信方仍可在响应顶层 `overdue_mail` 查看全部超时未确认封数 `count`、收件人数 `recipients`、其中空闲人数 `idle_recipients` 和未在名单显示的人数 `hidden_recipients`；没有超时信则省略。例：6 人只欠确认，另 2 人与当前文件相关，先展示这 2 人和 4 位收件人，`hidden_recipients:2`。提示消失也可能是掉线或展示截断，不能推断已读；不自动重发或唤醒。参照 [XEP-0184 的回执边界](https://xmpp.org/extensions/xep-0184.html#what)，沿用现有信箱，不另接消息服务。
 
 若命中共享写入，`closed_windows` 按 `paths` 顺序列出对方在这次共享认领中结束的编辑窗口数，非共享位置为 `null`。即使对方尚未交接或修改进度，计数改变也会触发 Pi 的匹配变化提示。**窗口结束不代表文件已改**（取消、拒绝也会关闭），准备编辑时仍需核对版本。计数不记录修改内容，升级前的关闭次数不回填。
 
