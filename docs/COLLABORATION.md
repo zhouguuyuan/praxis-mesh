@@ -126,6 +126,8 @@ PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.
 - 扩展的 `workspace_coordination` 每次调用直接返回 `sync` 结果，包括发送消息或更新进度时收到的来信。内置写入检查、共享窗口和交接也走 `sync`，新信随下一次自然模型请求交付。已运行的旧版扩展需空闲时 `/reload`；旧协议继续兼容。
 - 扩展启动即加入，每 30 秒心跳；每轮开始注入有时间戳的观测和简短认领摘要。成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。相关同事变化、预算阻塞状态变化、冲突方交接和信箱消息在自然模型请求前提示。`ack` 仅表示已提供给上下文钩子，不能证明提供商成功接收。
 - `workspace_coordination` 无参查看同事和资源；`mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。
+- 新项目先只传 `topic`，再传具体文件（如 `paths:["app/README.md"]`）。不存在的无后缀路径也可能是文件，不能靠名字猜测目录。若误认领 `app` 后建了同名目录，确认相关写入都已停止，传 `{"mode":"yield","paths":["app"]}` 交还原路径，再认领子文件。无需删除目录；交接不递归，不撤销其他文件。Pi 将进度 `note` 的换行和制表符转为空格，CLI/SDK 仍要求单行。
+- 共享编辑必须在本轮 `read`。成功的内置 `edit` 或 `write` 会更新该文件已有的读取记录，连续修改不必因自己的写入重读；外部改动仍需重读。扩展只提示已知参数错误，不回传原始 stderr。若提示请求未确认，先核对状态，不重放。
 - `wake:true` 只是请求，默认只提醒。仅交互 TUI 用户可用 `/workplace-wake on` 确认允许**一次**可能计费的空闲模型回合；`/workplace-wake off` 取消。仅处理近期请求、无待处理输入时唤醒，不模拟用户、不自动重放、不启动离线会话。`agent_settled` 交接并保留在线身份，关闭时退出。停用时等写入完成，下次启动去掉 `-e`；不必删库或重启服务。
 - 离线验证：在源码根分批运行 `python3 -m pytest -q tests/test_coordination.py tests/test_coordinate_cli.py tests/test_pi_coordination.py` 和 `python3 -m pytest -q tests/test_workplace.py tests/test_workplace_resources.py tests/test_workplace_contention.py`。Pi 测试使用临时 HOME、回环假提供商与模拟派工工具，不使用真实模型或派发任务。
 

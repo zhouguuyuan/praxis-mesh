@@ -29,13 +29,16 @@ def has_active_claim(db, workspace_id):
         (workspace_id, time.time())).fetchone())
 
 
-def _file(cwd, root, raw):
+def _file(cwd, root, raw, *, allow_directory=False):
     raw = workplace.text(raw, 1024)
     target = (cwd / raw).resolve()
     if not target.is_relative_to(root) or target == root:
         raise ValueError('只可认领当前工作空间内的文件')
     path = target.relative_to(root)
-    if '.git' in path.parts or target.is_dir() or any(c in raw for c in '*?[]'):
+    # A missing file may have become a directory. Only yield can relinquish
+    # that exact reservation; it still checks ownership and open edit windows.
+    if ('.git' in path.parts or any(c in raw for c in '*?[]') or
+            (not allow_directory and (raw.endswith('/') or target.is_dir()))):
         raise ValueError('只接受具体文件，不接受目录、.git 或通配符')
     return workplace.text(path.as_posix(), 1024)
 
@@ -140,7 +143,7 @@ class Coordination:
         paths = set()
         for p in raw:
             try:
-                paths.add(_file(cwd, root, p))
+                paths.add(_file(cwd, root, p, allow_directory=action == 'yield'))
             except (OSError, ValueError, RuntimeError):
                 # A read outside the workspace must neither be published nor break heartbeats.
                 if action != 'pulse':

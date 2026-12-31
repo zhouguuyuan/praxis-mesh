@@ -67,7 +67,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     "usage": {"input_tokens": 1, "output_tokens": 0},
                 },
             )
-            if turn <= 4:
+            if turn <= 7:
                 if turn == 1:
                     with Platform(data_home) as other:
                         exchange = other.coordination.exchange
@@ -79,8 +79,11 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls.extend(('write', {'path': path, 'content': f'fixture-{path}\n'})
                                  for path in ('busy.txt', 'free.txt'))
                     calls.append(('orchestra_sub', {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
+                    calls.append(('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'unread'}]}))
                     calls.extend(('read', {'path': p}) for p in ('guide.md', 'api.txt'))
+                    calls.append(('workspace_coordination', {'paths': ['future'], 'note': 'first\nstep'}))
                 elif turn == 2:
+                    (project / 'future').mkdir()
                     # The anchor still matches: only the observed file version can catch this stale edit.
                     with Platform(data_home) as other:
                         edit = other.coordination.exchange(project, 'begin', shared)
@@ -99,16 +102,29 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         assert other.coordination.exchange(project, 'tell', dict(
                             session=peer['session'], to=recipient['id'], text='fixture-piggyback'))['status'] == 'queued'
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
-                             ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]})]
+                             ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]}),
+                             ('workspace_coordination', {'paths': ['future']}),
+                             ('workspace_coordination', {'paths': ['future/child']})]
                 elif turn == 3:
                     with Platform(data_home) as other:
                         released = other.coordination.exchange(project, 'release', {**upstream, 'note': 'fixture-final-api'})
                         assert released['status'] == 'released'
                     calls = [('read', {'path': 'guide.md'}),
-                             ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'})]
-                else:
+                             ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'}),
+                             ('workspace_coordination', {'mode': 'yield', 'paths': ['future']})]
+                elif turn == 4:
                     calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]}),
-                             ('workspace_coordination', {'mode': 'yield', 'paths': ['free.txt']})]
+                             ('workspace_coordination', {'mode': 'yield', 'paths': ['free.txt']}),
+                             ('write', {'path': 'future/child', 'content': 'created'})]
+                elif turn == 5:
+                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'revised', 'newText': 'again'}]}),
+                             ('read', {'path': 'future/child'})]
+                elif turn == 6:
+                    guide.write_text(guide.read_text() + 'external\n')
+                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'again', 'newText': 'unsafe'}]}),
+                             ('write', {'path': 'future/child', 'content': 'rewritten'})]
+                else:
+                    calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -135,7 +151,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                 send("content_block_stop", index=0)
             send(
                 "message_delta",
-                delta={"stop_reason": "tool_use" if turn <= 4 else "end_turn"},
+                delta={"stop_reason": "tool_use" if turn <= 7 else "end_turn"},
                 usage={"output_tokens": 1},
             )
             send("message_stop")
@@ -216,7 +232,7 @@ export default function fixtureProvider(pi: ExtensionAPI) {
             thread.join()
 
     assert run.returncode == 0, (run.stdout, run.stderr)
-    assert len(requests) == 5
+    assert len(requests) == 8
     assert 'sampled_at' in json.dumps(requests[0])
     assert 'fixture-incoming' in json.dumps(requests[1])
     # Pi learns about the sibling claim before reading or trying to write its file.
@@ -235,8 +251,16 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
     assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])
-    assert '文件未读或已变化' in json.dumps(requests[2], ensure_ascii=False)
-    assert guide.read_text() == 'revised\npeer change\n'
+    assert guide.read_text() == 'again\npeer change\nexternal\n'
+    assert (project / 'future/child').read_text() == 'final'
+    assert '共享编辑前需在本轮先用 read' in str(requests[1])
+    assert 'first step' in str(requests[1])
+    assert '只接受具体文件' in str(requests[2]) and '文件与目录' in str(requests[2])
+    assert '协调请求未确认' not in str(requests[2]) and 'yielded' in str(requests[3])
+    for turn in (2, 6):
+        assert any('读取后已变化' in str(block) and block.get('is_error')
+                   for message in requests[turn]['messages'] for block in message['content']
+                   if isinstance(block, dict) and block.get('tool_use_id', '').startswith(f'tool-{turn}-'))
     reply, = platform.coordination.exchange(project, 'pulse', peer)['inbox']
     assert reply['text'] == 'fixture-reply'
     receipt, = [block for message in requests[3]['messages'] for block in message['content']
@@ -261,11 +285,11 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     assert busy['note'] == 'fixture-busy' and busy['contentions'] == 2
     counts = status['feedback']['counts']
     assert counts['mail_acked'] == 2 and counts['mail_queued'] == 3 and counts['syncs'] > 0
-    assert counts['shared_ends'] == counts['shared_begins'] == 3
+    assert counts['shared_ends'] == counts['shared_begins'] == 6
     assert counts['handoff_queued'] == counts['handoff_acked'] == 3
     assert counts['contention_handoffs'] == 2
-    assert 'yielded' in str(requests[4]) and counts['yielded_files'] == 2
+    assert 'yielded' in str(requests[4]) and counts['yielded_files'] == 3
     handoff, = [item for item in status['recent'] if 'guide.md' in item['paths']]
-    assert handoff['paths'] == ['guide.md'] and handoff['state'] == 'released'
+    assert handoff['paths'] == ['future/child', 'guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
     assert handoff['note'] == 'tests pending' and handoff['contentions'] == 1

@@ -117,6 +117,37 @@ def test_partial_handoff_preserves_live_edit_ticket_and_rolls_back_invalid_sets(
     assert exchange(root, 'end', {'owner': A, 'ticket': ticket})['status'] == 'ended'
 
 
+def test_yield_allows_claimed_path_that_became_directory_without_touching_other_claims(project):
+    api, _, root = project
+    exchange = api.coordination.exchange
+
+    assert exchange(root, 'claim', {'owner': A, 'paths': ['future', 'Makefile']})['status'] == 'claimed'
+    assert exchange(root, 'claim', {'owner': B, 'paths': ['kept']})['status'] == 'claimed'
+    with pytest.raises(ValueError):
+        exchange(root, 'claim', {'owner': C, 'paths': ['not-created/']})
+    (root / 'future').mkdir()
+    for action in ('claim', 'begin'):
+        with pytest.raises(ValueError, match='只接受具体文件'):
+            exchange(root, action, {'owner': A, 'paths': ['future']})
+    with pytest.raises(ValueError, match='本轮仍持有'):
+        exchange(root, 'yield', {'owner': B, 'paths': ['future']})
+    with pytest.raises(ValueError, match='同一文件不能同时用作目录'):
+        exchange(root, 'claim', {'owner': A, 'paths': ['future/child']})
+    with pytest.raises(ValueError):
+        exchange(root, 'yield', {'owner': A, 'paths': ['future/child']})
+    assert exchange(root, 'yield', {'owner': A, 'paths': ['future']})['status'] == 'yielded'
+    assert exchange(root, 'claim', {'owner': A, 'paths': ['future/child']})['status'] == 'claimed'
+    assert exchange(root, 'claim', {'owner': B, 'paths': ['Makefile']})['status'] == 'conflict'
+
+    exchange(root, 'claim', {'owner': C, 'mode': 'shared', 'paths': ['editing']})
+    ticket = exchange(root, 'begin', {'owner': C, 'mode': 'shared',
+                                      'paths': ['editing']})['ticket']
+    (root / 'editing').mkdir()
+    with pytest.raises(ValueError):
+        exchange(root, 'yield', {'owner': C, 'paths': ['editing']})
+    assert exchange(root, 'end', {'owner': C, 'ticket': ticket})['status'] == 'ended'
+
+
 def test_full_sync_still_delivers_mail_and_yield_makes_room_without_losing_lease(project):
     api, _, root = project
     exchange = api.coordination.exchange
