@@ -21,6 +21,25 @@
 
 4. `pi --list-models orchestra` 后在项目中启动 `pi`，使用 `/sub-plan`。验收请求应当要求读取一个只有本机测试文件才包含的随机串，确认工具事件和最终回复，而不只看模型列表。真实请求会消耗所选池的额度。撤回时将扩展移出发现目录，恢复原先字段并重启 Pi，不动已有会话或网关配置。
 
+## 可选：匿名公开检索
+
+[检索扩展示例](../examples/pi/research.ts) 独立于派工扩展，不随网关安装。仅在允许向第三方发送**公开词汇**时启用。`web_search` 默认使用 Exa；明确限流时按 `Retry-After` 在本机冷却，缺少有效期限时等 60 秒。冷却中，或 [Exa MCP](https://github.com/exa-labs/exa-mcp-server) 超时、连接中断、返回 HTTP 408/502/503/504 时，名称明确的 API / SDK 文档查询优先用 Context7，同名文档未命中或文档服务不可用时，以及其他查询，使用 Bing RSS 摘要。临时网络故障不写限流记录。35 秒总预算内，Exa 最多 16 秒、备用文档最多 7 秒、RSS 最多 10 秒，避免首个超时耗尽全部时间。备用检索成功只标明实际来源，不重复输出倒计时，也不代表 Exa 已恢复。备用检索也失败时才显示完整诊断。查询中有 `site:example.org` 形式的独立域名条件时，备用检索跳过 Context7，只保留 Bing RSS 中该域名或其子域名的链接，无匹配时明确报错。`library_docs` 始终只用 Context7。首次没有缓存不是错误；验证页不是搜索结果。不会为 Exa 的 401/403 切换来源。
+
+Linux 示例要求 Python ≥3.12、[MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) `>=1.30,<2`（MIT）和 [HTTPX](https://github.com/encode/httpx) `>=0.27,<1`（BSD-3-Clause）。检查 `examples/pi/research.ts` 的 Python 路径（默认是 uv 安装的 PraxisMesh 工具环境）和 `examples/pi/public_research.py` 的 `PROXY`（默认 `http://127.0.0.1:7890`）。不继承代理环境变量，不读取认证配置。只在可信目录启用，输入过滤不能代替隐私审查；远端结果不可信。冷却文件 `~/.cache/pi-public-research/exa-until` 只记录到期时间，Pi 自己仍可能保存调用记录。
+
+在 `packages/orchestra/` 中先运行离线测试；确认目标不存在再安装。已有同名文件时不要覆盖。
+
+```bash
+python="$HOME/.local/share/uv/tools/praxismesh/bin/python"
+"$python" -I -B -m unittest discover -s examples/pi/tests -p 'test_*.py'
+agent="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+mkdir -p "$agent/lib" "$agent/extensions"
+cp -n examples/pi/public_research.py "$agent/lib/"
+cp -n examples/pi/research.ts "$agent/extensions/"
+```
+
+用 `/reload` 加载。获准联网后可用 `web_search` 查询 `HTTPX API documentation`，核对实际链接和来源。撤回时只移走本次安装的两个文件并重新加载，不改网关或模型设置。
+
 ## 派工 API
 
 - Pi 以 `-nc` 或 `--no-context-files` 启动时，配套扩展设置 `ORCHESTRA_PI_NO_CONTEXT_FILES=1`，由 Pi 执行器给叶子 CLI 增加原生 `--no-context-files`。这会关闭自动加载 AGENTS.md / CLAUDE.md，不禁止获准的显式文件读取，也不是沙箱。需同步更新扩展与执行器；其他执行器不使用该变量。
