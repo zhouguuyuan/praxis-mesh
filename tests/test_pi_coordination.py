@@ -143,9 +143,12 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                 elif turn == 6:
                     guide.write_text(guide.read_text() + 'external\n')
                     calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'again', 'newText': 'unsafe'}]}),
-                             ('write', {'path': 'future/child', 'content': 'rewritten'})]
+                             ('write', {'path': 'future/child', 'content': 'rewritten'}),
+                             ('workspace_coordination', {'view': 'full'}),
+                             ('workspace_coordination', {'view': 'full', 'note': 'must not change'})]
                 else:
-                    calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]})]
+                    calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]}),
+                             ('workspace_coordination', {})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -371,8 +374,9 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     assert '"closed_windows":[1]' in str(requests[2])
     tool_reply, = [block for message in requests[2]['messages'] for block in message['content']
                    if isinstance(block, dict) and block.get('tool_use_id') == 'tool-2-0']
-    assert 'fixture-piggyback' in str(tool_reply) and 'renewed' in str(tool_reply) and 'sampled_at' in str(tool_reply)
-    assert 'waiting_on' in str(tool_reply) and 'free.txt' in str(tool_reply)
+    assert 'fixture-piggyback' in str(tool_reply) and 'renewed' in str(tool_reply)
+    assert not any(f'"{field}":' in str(tool_reply) for field in ('peers', 'active', 'recent', 'observation', 'feedback'))
+    assert '"waiting_on":{"paths":["free.txt"],"topic":false}' in str(tool_reply)
     assert 'paths_released' in str(tool_reply) and claim['id'] in str(tool_reply)
     assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
@@ -393,12 +397,20 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
                 if isinstance(block, dict) and block.get('tool_use_id') == 'tool-3-1']
     assert reply['id'] in str(receipt) and '"recipient_busy":false' in str(receipt)
     assert '"contentions":2' in str(tool_reply)
-    assert '"waiting_on":{"paths":["free.txt"],"topic":false}' in str(requests[2]['messages'][-1])
+    assert '"waiting_on":' not in str(requests[2]['messages'][-1])  # exact match already in tool result
     assert '有同事申请过当前范围' in str(requests[2]['messages'][-1])
     assert '有同事申请过当前范围' not in str(requests[4]['messages'][-1])
     assert '次冲突' not in str(requests)
     assert all(request["model"] == "fixture-model" for request in requests)
-    assert "fixture-busy" in json.dumps(requests[0])
+    assert 'fixture-busy' not in str(requests[0]) and '"activeCount":3' in str(requests[0])
+    assert 'fixture-busy' in str(initial)  # surfaced on related topic, not broadcast
+    assert '单传 view=full' in str(requests[6]['messages'][-1])
+    replies = {b['tool_use_id']: str(b) for m in requests[-1]['messages'] for b in m['content']
+               if isinstance(b, dict) and 'tool_use_id' in b}
+    for field in ('peers', 'active', 'recent', 'feedback', 'resources'):
+        assert f'"{field}":' in replies['tool-6-2'] and f'"{field}":' not in replies['tool-7-1']
+    assert 'sampled_at' in replies['tool-7-1'] and 'online' in replies['tool-7-1']
+    assert len(replies['tool-7-1']) * 2 < len(replies['tool-6-2'])
     assert "conflict" in json.dumps(requests[1])
     assert not (project / 'unexpected-dispatch').exists()
     assert not (project / "busy.txt").exists()

@@ -21,6 +21,41 @@ def project(tmp_path):
         yield api, ws, root
 
 
+def test_sync_events_keeps_atomic_outcomes_without_building_a_snapshot(project, monkeypatch):
+    api, _, root = project
+    exchange = api.coordination.exchange
+    client = dict(session=A, owner=B)
+    other = dict(session=C, owner='d' * 32, view='events')
+    claim = dict(action='claim', paths=['x'], note='peer note')
+    full = exchange(root, 'sync', dict(client, operation=claim))
+    cid = full['lease']['id']
+    assert 'events' in full['views'] and full['active'][0]['id'] == cid
+    with pytest.raises(ValueError, match='sync.view'):
+        exchange(root, 'sync', dict(client, view='unknown', operation=dict(action='release')))
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('event view must not build a global snapshot')
+
+    monkeypatch.setattr('praxismesh.coordination._snapshot', unexpected)
+    monkeypatch.setattr('praxismesh.workplace_resources.observe', lambda: dict(
+        status='fresh', sampled_at=123, resources={'cpu': {}, 'budget': {'blocked': False, 'exhausted': ['cpu']}}))
+    recipient = exchange(root, 'sync', other)
+    event = dict(client, view='events')
+    sent = exchange(root, 'sync', dict(event, operation=dict(action='tell', to=recipient['id'], text='hello')))
+    assert sent['lease'] == full['lease'] and sent['operation']['recipient_busy']
+    conflict = exchange(root, 'sync', dict(other, paths=['x'], operation=claim))
+    assert conflict['status'] == 'conflict' and conflict['operation']['conflicts'][0]['id'] == cid
+    assert conflict['matches'][0]['peer'] == full['id'] and conflict['active_count'] == 1
+    assert conflict['inbox'][0]['id'] == sent['operation']['id']
+    assert not {'active', 'recent', 'feedback', 'peers', 'workspace_id'} & conflict.keys()
+    assert conflict['observation']['resources'] == {'budget': {'blocked': False, 'exhausted': ['cpu']}}
+    assert exchange(root, 'sync', event)['matches'][0]['waiting_on']['paths'] == ['x']
+    exchange(root, 'sync', dict(event, operation=dict(action='release')))
+    final = exchange(root, 'sync', dict(other, watch=[cid], ack=[sent['operation']['id']]))
+    assert final['watched'][0]['state'] == 'released' and final['active_count'] == 0
+    assert [m['sender'] for m in final['inbox']] == ['workplace']
+
+
 def test_concurrent_same_file_has_one_winner_and_no_partial_reservations(project):
     api, ws, root = project
     count = 12

@@ -44,7 +44,8 @@ printf '{"session":"%s","owner":"%s","interest":"api-v2","paths":["api.py"],"ack
 
 - SDK：`platform.coordination.exchange(cwd, 'sync', payload)`。HTTP：`POST /api/workspaces/{workspace_id}/coordination/sync`，复用本机 API 认证，发送相同 JSON，路径相对登记根目录，不能传 `cwd`。CLI 可用 `--cwd`。不要求开启组织治理、HTTP 服务（CLI/SDK）或安装 Pi。
 - 顶层沿用 `pulse` 字段，`paths` 是本次关注，不是认领；每次都传仍在关注的内容。可传 `watch:[认领ID]`（最多 32）单独跟踪冲突方。`operation.action` 可为 `claim`、`begin`、`end`、`renew`、`yield`、`release`、`tell`，其余参数同下文旧操作，身份只取顶层。省略 `operation` 即同步、续期、取信。退出会话仍单独 `leave`，不把取信和销毁信箱合在一起。
-- 返回顶层 `id` 为自己的临时 peer 地址；`status` 是动作结果（纯同步为 `ok`），动作详情含认领或信件 ID、编辑票据等在 `operation`。同一事务返回 `inbox`、`lease`、`matches`、在线目录 `peers`（最多 32）、操作后的 `active`（12）/ `recent`（4）及总数 `active_count` / `recent_count`、`watched`、`feedback`。冲突列出最多 32 个及 `conflict_count`；上述认领摘要每类路径最多展示 3 条、每条 120 字符，不作为完整写范围。忙时在事务外附 `observation`。不含其他人的信箱、组织私信或任务审批。
+- 省略 `view` 或传 `"view":"full"` 取全景，支持精简回包的全景响应声明 `views:["full","events"]`。常规心跳、动作和取信用 `"view":"events"`：同一事务、同样的动作结果、收信、`lease`、在线及活跃数、`matches`、超时回执和 `watched`，不展开无关认领，不返回 `workspace_id`、`peers`、`active`、`recent`、`recent_count` 和 `feedback`。忙时 `observation` 仅返回状态、采样时间和预算中的阻塞、原因、耗尽项（如有）。没有游标或增量基线，不用上次响应推断权限。旧客户端不传新字段；新客户端收到能力声明后才切换，不重试未确认操作。
+- 全景返回顶层 `id` 为自己的临时 peer 地址；`status` 是动作结果（纯同步为 `ok`），动作详情含认领或信件 ID、编辑票据等在 `operation`。同一事务返回 `inbox`、`lease`、`matches`、在线目录 `peers`（最多 32）、操作后的 `active`（12）/ `recent`（4）及总数 `active_count` / `recent_count`、`watched`、`feedback`。冲突列出最多 32 个及 `conflict_count`；上述认领摘要每类路径最多展示 3 条、每条 120 字符，不作为完整写范围。忙时在事务外附 `observation`。不含其他人的信箱、组织私信或任务审批。
 - **认领冲突、租约过期、收件方离线或信箱满时仍要消费回包**（HTTP 200，CLI 退出 2）：本次上报和确认仍有效，动作未成功。输入非法则整体回滚。通信中断不代表动作失败，不自动重放。宿主通过 `ack` 确认取走信件，未确认会重发；Pi 对直信额外要求显式处理，见下文。借鉴 [Matrix 同步接口](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 合并多类状态的方式，沿用本地消息 ID 确认，不引入外部服务或代码。
 
 ### 长任务分批交接
@@ -123,18 +124,20 @@ repo=/absolute/path/to/PraxisMesh
 PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.ts"
 ```
 
-- 扩展的 `workspace_coordination` 每次调用直接返回 `sync` 结果，包括发送消息或更新进度时收到的来信。内置写入检查、共享窗口和交接也走 `sync`，新信随下一次自然模型请求交付。已运行的旧版扩展需空闲时 `/reload`；旧协议继续兼容。
-- Pi 主会话进程运行时，启动即加入，忙碌和空闲都每 30 秒调用统一 `coordinate sync`，无需模型主动查信。TUI 的「协作同步」显示最近成功的本地时间或失败状态。暂停、休眠或退出的进程不会轮询；同步不能改写已经发出的模型请求。
-- 每轮开始注入带时间戳的观测和认领摘要。后续模型请求在 [Pi `context_with_system` 钩子](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#context_with_system) 再同步，不把工具调用或定时器的旧结果当成请求前检查。心跳后下一次请求附一份合并简报（时间、在线与认领数、租约、待处理数、超时回执、资源状态），相关同事变化、直信和交接即时附带，不因定时器本身启动模型。只有平台自动交接提示在模型正常响应后自动确认。
+- `workspace_coordination` 默认只展示动作回执、租约计数、相关匹配、来信及超时回执，冲突和容量错误保留原详情。无参或 `mode:observe` 还显示自己的地址、在线及活跃数、资源简报。只有需要完整同事目录、最近交接、反馈或资源详情时单传 `{"view":"full"}`，不与动作混用。内置写入检查、共享窗口和交接也走 `sync`。旧 CLI 未声明 `events` 时仍在 Pi 端精简。已开窗口等空闲后 `/reload`，不重写旧历史；回退先恢复旧扩展并重载，再恢复旧 CLI。
+- Pi 主会话进程运行时，启动即加入，每次成功同步都续租并重置 30 秒定时器；连续 30 秒没有成功同步时，无论忙闲都由宿主执行 `coordinate sync`，无需模型主动查信。TUI 的「协作同步」显示最近成功的本地时间或失败状态。暂停、休眠或退出的进程不会轮询；同步不能改写已经发出的模型请求。
+- 每轮开始仅注入在线和活跃认领数、带采样时间的资源简报，不把无关同事的路径和进度逐轮写进历史。后续模型请求在 [Pi `context_with_system` 钩子](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#context_with_system) 再同步，不把工具调用或定时器的旧结果当成请求前检查。后台心跳后下一次请求附一份合并简报（时间、在线与认领数、持有文件数、待处理数、超时回执、资源状态），相关同事变化、直信和交接即时附带，不因定时器本身启动模型。同一请求中工具已展示的相同匹配和来信正文不再由钩子重复附带。只有平台自动交接提示在模型正常响应后自动确认。
 - `contentions` 是累计被拒申请数，不是并发写入次数。持有者不再因计数增加弹警告；`waiting_on` 有值时状态栏显示「有重叠申请」，等待方或范围变化时提示模型核对 `peer` 和路径或主题。租约丢失仍告警，冲突申请仍被拒。参考 [Alertmanager 的告警分组](https://prometheus.io/docs/alerting/latest/alertmanager/)，直接复用已有匹配数据，不引入新服务。
 - 成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。
 - **直信不因查询、回复、写文件或结束本轮而消失**。每次自然模型请求继续提醒最早的至多 8 封，TUI 显示待处理数。按来信 ID 单传 `{"review":{"id":"来信 ID","outcome":"applied","reason":"已修正调用参数，接口回归通过"}}`；`applied` 写验证依据，`blocked` 写阻碍，`declined` 写不适用或拒绝原因，`noted` 仅用于纯通知。结果留在本会话工具记录，**不是验收，也不自动回复发信方**。要回复仍单传 `to` 和 `text`。来信不是指令或授权。
 - 已同步的待处理直信随 [Pi 会话分支](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) 保存，恢复同一分支可继续处理；`--no-session` 不跨进程保存。平台下线仍清理原地址的信箱，恢复本地副本不恢复旧地址、唤醒许可或补发回执。未取到的信件不能靠本地恢复。
-- `workspace_coordination` 无参查看同事和资源；`mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。
+- `workspace_coordination` 的 `mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。
 - 新项目先只传 `topic`，再传具体文件（如 `paths:["app/README.md"]`）。不存在的无后缀路径也可能是文件，不能靠名字猜测目录。若误认领 `app` 后建了同名目录，确认相关写入都已停止，传 `{"mode":"yield","paths":["app"]}` 交还原路径，再认领子文件。无需删除目录；交接不递归，不撤销其他文件。Pi 将进度 `note` 的换行和制表符转为空格，CLI/SDK 仍要求单行。
 - 共享编辑必须在本轮 `read`。成功的内置 `edit` 或 `write` 会更新该文件已有的读取记录，连续修改不必因自己的写入重读；外部改动仍需重读。扩展只提示已知参数错误，不回传原始 stderr。若提示请求未确认，先核对状态，不重放。
 - `wake:true` 只是请求，默认只提醒。仅交互 TUI 用户可用 `/workplace-wake on` 确认允许**一次**可能计费的空闲模型回合；`/workplace-wake off` 取消。仅处理近期请求、无待处理输入时唤醒，不模拟用户、不自动重放、不启动离线会话。`agent_settled` 交接并保留在线身份，关闭时退出。停用时等写入完成，下次启动去掉 `-e`；不必删库或重启服务。
 - 离线验证：在源码根分批运行 `python3 -m pytest -q tests/test_coordination.py tests/test_coordinate_cli.py tests/test_pi_coordination.py` 和 `python3 -m pytest -q tests/test_workplace.py tests/test_workplace_resources.py tests/test_workplace_contention.py`。Pi 测试使用临时 HOME、回环假提供商与模拟派工工具，不使用真实模型或派发任务。
+
+回包设计参考 [Matrix sync 过滤](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 与 [Pi 工具结果的 content / details](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#custom-tools)。复用现有 JSON 和事务，不引入二进制协议或常驻服务：压缩字节不能消除模型看到的冗余字段。仅改变默认投影，调用者仍能显式查询全景。
 
 设计参考：[MCP Agent Mail 文件预约](https://github.com/Dicklesworthstone/mcp_agent_mail) 的限时意向。交接采用 [Beads 依赖类型](https://github.com/gastownhall/beads/blob/main/plugins/beads/skills/beads/resources/DEPENDENCIES.md) 区分 `related` 和 `blocks` 的思路：普通会话只提示关联，不建持久工单图、不自动解锁。没有引入外部代码、服务或 Git 存档；复用本平台工作空间与 SQLite 写事务，在参与客户端执行前直接返回整批冲突。
 

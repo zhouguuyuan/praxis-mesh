@@ -101,6 +101,21 @@ def _brief(entries):
                  shared_count=len(item['shared']), shared=[p[:120] for p in item['shared'][:3]]) for item in entries]
 
 
+def _events(db, wid, now, watch):
+    # Same transaction as the pulse. Do not expand the whole directory for a heartbeat.
+    active = db.execute('SELECT count(*) FROM workspace_claims WHERE workspace_id=? '
+                        'AND released_at IS NULL AND expires_at>?', (wid, now)).fetchone()[0]
+    watched = []
+    if watch:
+        ids = encode(sorted(watch))
+        people = workplace.directory(db, wid, now)
+        shared = _shared(db, wid)
+        rows = db.execute('SELECT * FROM workspace_claims WHERE workspace_id=? '
+                          'AND id IN (SELECT value FROM json_each(?)) ORDER BY expires_at DESC,id', (wid, ids))
+        watched = _brief(_public(row, now, shared, people) for row in rows)
+    return dict(active_count=active, watched=watched)
+
+
 def _snapshot(db, wid, now, *, watch=None):
     rows = db.execute('SELECT * FROM workspace_claims WHERE workspace_id=? '
                       'AND COALESCE(released_at,expires_at)>? ORDER BY expires_at DESC,id',
@@ -163,10 +178,14 @@ class Coordination:
             raise ValueError('cwd 必须是目录')
         root = self.workspaces.project_root(cwd)
         operation = watch = None
+        view = 'full'
         if action == 'sync':
             if not isinstance(payload, dict):
                 raise ValueError('sync 需要 JSON 对象')
             payload = payload.copy()
+            view = payload.pop('view', 'full')
+            if view not in ('full', 'events'):
+                raise ValueError('sync.view 只接受 full 或 events')
             watch = payload.pop('watch', [])
             if not isinstance(watch, list) or len(watch) > 32:
                 raise ValueError('watch 是至多 32 个认领 ID 的数组')
@@ -201,16 +220,22 @@ class Coordination:
                        (wid, now - RECENT))
             _install_shared(db)
             workplace.install(db)
-            result = self._run(db, wid, now, request, operation, watch)
+            result = self._run(db, wid, now, request, operation, watch, view)
 
         # Never wait on host sampling or admission.lock inside a SQLite transaction.
         if action in ('pulse', 'sync') and payload.get('busy', True):
             from .workplace_resources import observe
-            result['observation'] = observe()
+            observation = observe()
+            if view == 'events':
+                budget = observation['resources'].get('budget', {})
+                observation = dict(status=observation['status'], sampled_at=observation['sampled_at'],
+                                   resources={'budget': {k: budget[k] for k in ('blocked', 'blocked_reason', 'exhausted')
+                                                         if k in budget}})
+            result['observation'] = observation
         return result
 
     @staticmethod
-    def _run(db, wid, now, request, operation, watch):
+    def _run(db, wid, now, request, operation, watch, view):
         def apply(action, payload, paths, mode, note, topic):
             if action in workplace.FIELDS:
                 return workplace.interact(db, wid, action, payload, paths, now, TTL)
@@ -321,7 +346,10 @@ class Coordination:
             result['lease']['file_limit'] = MAX_FILES
         full = outcome is not None and outcome.get('reason') == 'claim_capacity'
         workplace.count(db, wid, now, syncs=1, claim_full=int(full))
-        result.update(_snapshot(db, wid, now, watch=watch))
+        if view == 'events':
+            result.update(_events(db, wid, now, watch))
+        else:
+            result.update(_snapshot(db, wid, now, watch=watch), views=['full', 'events'])
         if outcome:
             if 'conflicts' in outcome:
                 conflicts = outcome['conflicts']
