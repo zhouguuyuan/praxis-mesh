@@ -41,16 +41,23 @@ def runtime_snapshot(home):
         return None
 
 
-def ensure_restart_safe(home):
+def ensure_restart_safe(home, *, allow_inflight=False):
     observed = runtime_snapshot(home)
     runtime = observed.get("runtime") if observed else None
     if not isinstance(runtime, dict) or not isinstance(runtime.get("restart_safe"), bool):
         raise RuntimeError("重启安全状态未知；先检查 orchestra doctor 和服务日志，已停止的实例请用 orchestra on")
     if not runtime["restart_safe"]:
+        sessions = runtime.get("active_native_sessions")
+        requests = runtime.get("active_inference_requests")
+        if type(sessions) is int and sessions == 0 and type(requests) is int and requests > 0:
+            if allow_inflight:
+                return requests
+            raise RuntimeError(f"仍有 {requests} 个在途推理请求；等待结束，或用 orchestra restart --force 允许中断，不自动重放任务")
         raise RuntimeError("仍有活动原生会话或在途推理请求；等待结束后再部署，不自动重放任务")
     if any(type(runtime.get(k)) is not int or runtime[k] != 0
            for k in ("active_native_sessions", "active_inference_requests")):
         raise RuntimeError("无法确认实例空闲；请检查 orchestra doctor 的会话和在途请求计数")
+    return 0
 
 
 def describe(home, *, cfg=None, active_native_sessions=None, active_inference_requests=None, runtime_version=None):

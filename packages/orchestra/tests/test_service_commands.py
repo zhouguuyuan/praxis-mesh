@@ -186,6 +186,37 @@ def test_restart_only_selected_owned_unit(environment):
     assert not calls
 
 
+def test_force_restart_only_interrupts_known_inflight_requests(environment, monkeypatch, capsys):
+    home, calls = environment
+    service.on(home)
+    state = service._state(home)
+    runtime = {"restart_safe": False, "active_native_sessions": 0, "active_inference_requests": 7}
+    monkeypatch.setattr(deployment, "runtime_snapshot", lambda _: {"runtime": runtime})
+    calls.clear()
+    assert command.main(["restart"]) == 2
+    assert "--force" in capsys.readouterr().out
+    assert not calls
+    assert command.main(["restart", "--force"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["inflight_before_restart"] == 7
+    assert "中断 7" in output.err
+    assert calls.count(("restart", state["unit"])) == 1
+    calls.clear()
+    for sessions, requests in [(1, 7), (None, 7), (False, 7), (0, None), (0, True), (0, -1), (0, 0)]:
+        runtime.update(active_native_sessions=sessions, active_inference_requests=requests)
+        assert command.main(["restart", "--force"]) == 2
+    assert not calls
+
+
+@pytest.mark.parametrize("args", [["publish", "--force"], ["deploy", "--restart", "--force"],
+                                  ["restart", "--for"], ["restart", "--check", "--force"]])
+def test_force_requires_explicit_restart(environment, args):
+    home, calls = environment
+    with pytest.raises(SystemExit) as exc:
+        command.main(args)
+    assert exc.value.code == 2 and not calls and not home.exists()
+
+
 def test_restart_upgrades_only_legacy_owned_unit_once(environment):
     home, calls = environment
     service.on(home)

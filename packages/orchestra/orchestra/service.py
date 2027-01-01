@@ -232,18 +232,20 @@ def off(home):
     return observed | {"changed": True}
 
 
-def restart(home):
+def restart(home, *, force=False):
     state = _state(home)
     if state is None:
         raise ValueError("尚未登记 Orchestra 实例；先运行 orchestra on")
     from .deployment import ensure_restart_safe
 
-    ensure_restart_safe(home)
+    inflight = ensure_restart_safe(home, allow_inflight=force)
     # 仅升级确切匹配旧模板的自有 unit，不覆盖定制启动命令、路径或 drop-in。
     text = _unit_content(home, state["config"], state.get("ledger", home / "ledger.sqlite3"), state["port"])
     if state["unit_content"] == text.replace(_LISTENER_STORE, ""):
         _replace_unit(home, state, {**state, "unit_content": text})
-        ensure_restart_safe(home)
+        inflight = ensure_restart_safe(home, allow_inflight=force)
+    if inflight:
+        print(f"强制重启可能中断 {inflight} 个在途推理请求，不自动重放任务", file=sys.stderr)
     result = _systemctl("restart", state["unit"])
     if result.returncode:
         raise RuntimeError("服务重启失败；检查 systemctl --user status " + state["unit"])
@@ -251,6 +253,8 @@ def restart(home):
     while time.monotonic() < deadline:
         observed = status(home)
         if observed["status"] == "ready":
+            if force:
+                observed["inflight_before_restart"] = inflight
             return observed
         time.sleep(0.15)
     raise RuntimeError("服务重启后未就绪；检查 journalctl --user -u " + state["unit"])
@@ -302,7 +306,9 @@ def publish(home):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Orchestra 常驻服务；部署就绪后自动绑定 Claude Code，不接管既有网关")
+    parser = argparse.ArgumentParser(allow_abbrev=False,
+        description="Orchestra 常驻服务；部署就绪后自动绑定 Claude Code，不接管既有网关",
+        epilog="示例：orchestra doctor；orchestra restart；orchestra restart --force")
     parser.add_argument("action", choices=("on", "off", "status", "url", "restart", "configure", "publish", "deploy", "doctor"))
     parser.add_argument("--home", type=Path, default=default_home())
     parser.add_argument("--config", type=Path)
@@ -312,7 +318,10 @@ def main(argv=None):
     parser.add_argument("--mode", choices=("local", "manual", "service-only"), help="deploy：本机自动接入、控制台手动选择或仅服务模式；SSH 首次部署默认仅服务")
     parser.add_argument("--check", action="store_true", help="deploy：只读检查，不创建目录、发布、重启或修改设置")
     parser.add_argument("--restart", action="store_true", help="deploy：重载已升级的服务代码；存在活动会话、在途请求或安全状态未知时拒绝")
+    parser.add_argument("--force", action="store_true", help="仅 restart：允许中断在途推理，不自动重放；原生会话活动或状态未知时仍拒绝")
     args = parser.parse_args(argv)
+    if args.force and (args.action != "restart" or args.check):
+        parser.error("--force 仅用于 orchestra restart，不可与 --check 一起使用")
     home = args.home.expanduser().absolute()
     try:
         if args.action == "doctor" or (args.action == "deploy" and args.check):
@@ -354,7 +363,7 @@ def main(argv=None):
             elif args.action == "off":
                 result = off(home)
             elif args.action == "restart":
-                result = restart(home)
+                result = restart(home, force=args.force)
             elif args.action == "configure":
                 if args.config is None or args.ledger is None:
                     raise ValueError("configure 需要显式 --config 和 --ledger")

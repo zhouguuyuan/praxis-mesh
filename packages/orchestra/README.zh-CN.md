@@ -33,6 +33,8 @@ orchestra url
 
 代码升级后使用 `deploy --restart`；纯接线修复或无变更部署不重启。发现活动原生会话时拒绝重启，避免中断工具续接。返回的 `client_settings` 明确报告绑定、跳过和备份位置；同步失败报错，不冒称整体部署成功。当前常驻服务依赖 Linux 用户级 systemd；远程、多实例、故障恢复与完整步骤见[本机统一入口](docs/local-entry.md)。
 
+`orchestra doctor` 可查看在途请求数。普通重启、部署和发布不会中断在途推理。需要立即重启并接受断流时，单独执行 `orchestra restart --force`。它不会发布候选或自动重放请求；有活动原生会话或状态未知时仍拒绝。返回的 `inflight_before_restart` 是重启前观测数，不是实际中断数。
+
 ## 原生 Super 与 Sub
 
 ```bash
