@@ -84,6 +84,33 @@ def test_reopen_sqlite_and_cross_model_same_prefix(temp_db_path: Path) -> None:
     affinity2.close()
 
 
+def test_priority_only_ranks_eligible_new_choices(temp_db_path: Path) -> None:
+    accounts = {
+        "normal": AccountState(remaining_fraction=0.9),
+        "first": AccountState(remaining_fraction=0.5),
+        "second": AccountState(remaining_fraction=0.5),
+        "unknown": AccountState(priority=10),
+    }
+    with CpaAccountAffinity(temp_db_path) as affinity:
+        def pick(session, **options):
+            return affinity.select(session, "codex", "m", accounts, now=100, **options).prefix
+
+        assert pick("old") == "normal"
+        accounts["first"].priority = accounts["second"].priority = 1
+        assert pick("old") == "normal"
+        assert pick("new") == "first"
+        assert pick("super", prefer_few_bindings=True) == "second"
+        accounts["first"].live_calls = accounts["second"].live_calls = 1
+        assert pick("busy", prefer_few_bindings=True) == "normal"
+        accounts["normal"].remaining_fraction = 0.1
+        assert pick("sub", prefer_low_quota=True) in {"first", "second"}
+        accounts["first"].remaining_fraction = 0
+        accounts["second"].cooldown_until = 200
+        assert pick("new") == "normal"
+        accounts["normal"].remaining_fraction = None
+        assert pick("fallback") == "unknown"
+
+
 def test_sharding_and_quota_buckets(temp_db_path: Path) -> None:
     """New sessions spread by quota bucket and least active count; bindings never move."""
     now = 1700000000.0
@@ -816,6 +843,7 @@ def test_snapshot_reasons_and_isolation(temp_db_path: Path) -> None:
 
         expected_keys = {
             "id",
+            "priority",
             "remaining_fraction",
             "eligible",
             "reason",

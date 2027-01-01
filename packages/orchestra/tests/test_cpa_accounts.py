@@ -323,6 +323,16 @@ def test_engine_adds_and_removes_accounts(tmp_path):
                     "c-a": "a.json",
                     "c-b": "b.json",
                 }
+                # 无需增删账号，管理端优先级变化就应进入实际选号和只读快照。
+                state["files"][1]["priority"] = 1
+                assert await gw.refresh_cpa_accounts() == {"codex": "ok(2)"}
+                rows = gw.account_pools()["cpa"]["accounts"]
+                assert {r["id"]: r["priority"] for r in rows} == {"c-a": 0, "c-b": 1}
+                states = gw._cpa_states(spec, "gpt-x", 100)
+                assert gw._cpa_affinity.select("", "codex", "gpt-x", states).prefix == "c-b"
+                del state["files"][1]["priority"]
+                assert await gw.refresh_cpa_accounts() == {"codex": "ok(2)"}
+                assert gw._cpa_states(spec, "gpt-x", 100)["c-b"].priority == 0
                 # 手工项的 provider 不匹配，本轮起就不得混入 Codex 池。
                 assert gw.cpa_accounts_snapshot()[0]["dropped"] == ["c-manual"]
                 # 删除 b、禁用 a：镜像整体替换，手工项不能绕过资格过滤。

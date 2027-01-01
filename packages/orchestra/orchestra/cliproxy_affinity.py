@@ -74,6 +74,7 @@ class AccountState:
     cooldown_until: float = 0.0
     last_used: float = 0.0
     live_calls: int = 0
+    priority: int = 0
 
     def __post_init__(self) -> None:
         value = self.remaining_fraction
@@ -299,7 +300,8 @@ class CpaAccountAffinity:
           - Filters usable accounts (not excluded, not disabled, not invalid, allowed,
             known quota > 0 or unknown, not in cooldown).
           - Groups into 5% quota buckets (QUOTA_BUCKET = 0.05).
-          - Super ranks by live calls, then recent bindings, then highest bucket.
+          - Prefer higher CPA priority within the known (or all-unknown) pool.
+            Super balances live calls first, then priority, bindings and quota.
           - Chooses the highest bucket by default (unspecified), or the lowest
             bucket when ``prefer_low_quota`` is set (sub), so the fat accounts stay
             available for super; ties break by fewest active bindings (6h window),
@@ -408,6 +410,7 @@ class CpaAccountAffinity:
             rows.append(
                 {
                     "id": prefix,
+                    "priority": state.priority,
                     "remaining_fraction": state.remaining_fraction,
                     "eligible": eligible,
                     "reason": reason,
@@ -470,9 +473,10 @@ class CpaAccountAffinity:
                 count = active_counts.get(prefix, 0)
                 last_used = float(state.last_used or 0.0)
 
-                # Super 先比实时负载，再比近期绑定数和余量；Sub 仍先选低余量档。
+                # Super 不集中挤占忙号；同优先级内沿用原有绑定与额度策略。
                 bucket_rank = -bucket if prefer_low_quota else bucket
-                rank = (-state.live_calls, -count, bucket_rank) if prefer_few_bindings else (bucket_rank, -count)
+                rank = ((-state.live_calls, state.priority, -count, bucket_rank)
+                        if prefer_few_bindings else (state.priority, bucket_rank, -count))
                 cand_tuple = (*rank, -last_used, -idx)
                 if best_tuple is None or cand_tuple > best_tuple:
                     best_tuple = cand_tuple
@@ -484,13 +488,14 @@ class CpaAccountAffinity:
             return AccountChoice(prefix=best_prefix, wait_s=0.0, unknown=False)
         else:
             # All usable accounts have unknown quota (remaining_fraction is None).
-            # Fallback semantics: choose by least active bindings, least recently used, index.
+            # Retain priority and load balancing without inventing quota readings.
             best_candidate = None
             best_tuple = None
             for idx, prefix, state in usable_entries:
                 count = active_counts.get(prefix, 0)
                 last_used = float(state.last_used or 0.0)
-                cand_tuple = (-state.live_calls if prefer_few_bindings else 0, -count, -last_used, -idx)
+                cand_tuple = (-state.live_calls if prefer_few_bindings else 0,
+                              state.priority, -count, -last_used, -idx)
                 if best_tuple is None or cand_tuple > best_tuple:
                     best_tuple = cand_tuple
                     best_candidate = (prefix, state)

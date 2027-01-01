@@ -250,6 +250,7 @@ class Gateway:
         self._cpa_mirror: dict[str, dict[str, str]] = {}
         # 每个组各自的「仍存在且未禁用」文件集合：不同组可能来自不同 CPA。
         self._cpa_usable: dict[str, set[str]] = {}
+        self._cpa_priorities: dict[str, dict[str, int]] = {}
         self._cpa_sync_status: dict[str, str] = {}
         self._cpa_accounts_changed_at: float | None = None
         self._cpa_sync_lock = asyncio.Lock()
@@ -443,6 +444,9 @@ class Gateway:
                     changed = True
                 self._cpa_mirror[group] = accounts
                 self._cpa_usable[group] = usable
+                self._cpa_priorities[group] = {
+                    item.filename: item.priority for item in files if item.filename in usable
+                }
                 any_ok = True
                 status[group] = f"ok({len(accounts)})"
                 self._cpa_sync_status[group] = status[group]
@@ -1285,7 +1289,8 @@ class Gateway:
             else self.cfg.control.official_stale_s
         )
         states: dict[str, AccountState] = {}
-        for prefix in self._cpa_accounts(spec, model):
+        priorities = self._cpa_priorities.get(cp.group, {})
+        for prefix, filename in self._cpa_accounts(spec, model).items():
             windows = self._account_windows(read, prefix)
             fresh_windows = [
                 window for window in windows.values()
@@ -1307,6 +1312,7 @@ class Gateway:
             if exhausted:
                 fraction = min(window.headroom for window in exhausted)
             states[prefix] = AccountState(
+                priority=priorities.get(filename, 0),
                 remaining_fraction=fraction,
                 disabled=bool(read is not None and prefix in read.disabled),
                 allowed=not exhausted and not (

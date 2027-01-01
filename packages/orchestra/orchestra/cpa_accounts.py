@@ -44,6 +44,7 @@ class CpaAuthFile:
     provider: str
     disabled: bool
     unavailable: bool = False
+    priority: int = 0
 
 
 @dataclass(frozen=True)
@@ -87,8 +88,10 @@ def parse_inventory(payload: Any) -> list[CpaAuthFile]:
         provider = item.get("provider") if item.get("provider") is not None else item.get("type")
         if not isinstance(provider, str) or not provider:
             provider = ""
+        priority = item.get("priority")
         out.append(CpaAuthFile(
             filename=filename,
+            priority=priority if type(priority) is int else 0,
             provider=provider,
             disabled=item.get("disabled") is True,
             unavailable=(item.get("unavailable") is True
