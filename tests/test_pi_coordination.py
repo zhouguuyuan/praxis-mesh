@@ -16,6 +16,7 @@ from praxismesh.sdk import Platform
 def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
+    (project / '.git').mkdir()  # Isolate root discovery even with a repo-local TMPDIR.
     data_home = tmp_path / "praxismesh-data"
     platform = Platform(data_home)
     platform.workspaces.attach(project)
@@ -37,6 +38,8 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     assert platform.coordination.exchange(project, 'claim', shared)['status'] == 'claimed'
     waiter = {'session': 'f' * 32, 'owner': 'b' * 32}
     requests = []
+    incoming = []
+    ack_counts = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -56,6 +59,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                 self.wfile.flush()
 
             turn = len(requests)
+            with Platform(data_home) as other:
+                counts = other.coordination.exchange(project, 'status', {})['feedback']['counts']
+                ack_counts.append(counts.get('mail_acked', 0))
             send(
                 "message_start",
                 message={
@@ -75,6 +81,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         result = exchange(project, 'tell', {'session': peer['session'], 'to': recipient['id'],
                                                            'text': 'fixture-incoming', 'wake': True})
                         assert result['status'] == 'queued'
+                        incoming.append(result['id'])
                     calls = [('workspace_coordination', {'topic': 'order-sync-client'})]
                     calls.extend(('write', {'path': path, 'content': f'fixture-{path}\n'})
                                  for path in ('busy.txt', 'free.txt'))
@@ -99,8 +106,10 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         assert result['status'] == 'conflict'
                         # Pi never read busy.txt; the holder keeps its note and lease.
                         assert exchange(project, 'yield', {'owner': 'a' * 32, 'paths': ['busy.txt']})['status'] == 'yielded'
-                        assert other.coordination.exchange(project, 'tell', dict(
-                            session=peer['session'], to=recipient['id'], text='fixture-piggyback'))['status'] == 'queued'
+                        second = exchange(project, 'tell', dict(
+                            session=peer['session'], to=recipient['id'], text='fixture-piggyback'))
+                        assert second['status'] == 'queued'
+                        incoming.append(second['id'])
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
                              ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]}),
                              ('workspace_coordination', {'paths': ['future']}),
@@ -111,13 +120,23 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         assert released['status'] == 'released'
                     calls = [('read', {'path': 'guide.md'}),
                              ('workspace_coordination', {'to': other_id, 'text': 'fixture-reply'}),
-                             ('workspace_coordination', {'mode': 'yield', 'paths': ['future']})]
+                             ('workspace_coordination', {'mode': 'yield', 'paths': ['future']}),
+                             ('workspace_coordination', {'review': {
+                                 'id': incoming[1], 'outcome': 'applied', 'reason': '  '}}),
+                             ('workspace_coordination', {'note': 'mixed', 'review': {
+                                 'id': incoming[0], 'outcome': 'noted', 'reason': 'mixed'}})]
                 elif turn == 4:
-                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]}),
+                    calls = [('workspace_coordination', {'review': {
+                                 'id': incoming[0], 'outcome': 'noted', 'reason': 'fixture is informational'}}),
+                             ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'revised'}]}),
                              ('workspace_coordination', {'mode': 'yield', 'paths': ['free.txt']}),
                              ('write', {'path': 'future/child', 'content': 'created'})]
                 elif turn == 5:
-                    calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'revised', 'newText': 'again'}]}),
+                    calls = [('workspace_coordination', {'review': {
+                                 'id': incoming[0], 'outcome': 'applied', 'reason': 'stale id'}}),
+                             ('workspace_coordination', {'review': {
+                                 'id': incoming[1], 'outcome': 'applied', 'reason': 'guide contains revised'}}),
+                             ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'revised', 'newText': 'again'}]}),
                              ('read', {'path': 'future/child'})]
                 elif turn == 6:
                     guide.write_text(guide.read_text() + 'external\n')
@@ -156,6 +175,30 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
             )
             send("message_stop")
 
+    run = _run_pi(tmp_path, Handler, '--no-session')
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert len(requests) == 8
+    assert 'sampled_at' in json.dumps(requests[0])
+    assert 'fixture-incoming' in json.dumps(requests[1])
+    # Context construction, writes, syncs and even replying must not dismiss a direct message.
+    assert ack_counts == [0, 0, 0, 0, 1, 2, 2, 2]
+
+    def reminders(request):
+        return [b['text'] for b in request['messages'][-1]['content']
+                if isinstance(b, dict) and '待处理直信' in b.get('text', '')]
+
+    assert all(len(reminders(r)) == 1 for r in requests[1:5])
+    assert all(mid in reminders(requests[3])[0] for mid in incoming)
+    assert incoming[0] not in reminders(requests[4])[0] and incoming[1] in reminders(requests[4])[0]
+    assert not any(reminders(r) for r in requests[5:])
+    assert str(requests[3]['messages']).count('单传 review，写明核对结果或阻碍') == 2
+    assert '不是当前待处理直信' in str(requests[5])
+    _check_coordination(platform, project, requests, other_id, guide, peer, waiter, claim)
+
+
+def _run_pi(tmp_path, handler, *session):
+    project = tmp_path / 'project'
+    data_home = tmp_path / 'praxismesh-data'
     provider = tmp_path / "fixture-provider.ts"
     provider.write_text(
         """import type { ExtensionAPI } from \"@earendil-works/pi-coding-agent\";
@@ -189,7 +232,7 @@ export default function fixtureProvider(pi: ExtensionAPI) {
     repo = Path(__file__).resolve().parents[1]
     coordination = repo / "examples/pi/coordination.ts"
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -203,12 +246,14 @@ export default function fixtureProvider(pi: ExtensionAPI) {
                 "NO_PROXY": "127.0.0.1,localhost",
                 "no_proxy": "127.0.0.1,localhost",
             }
-            run = subprocess.run(
+            return subprocess.run(
                 [
                     "pi",
                     "--mode",
                     "json",
-                    "--no-session",
+                    "--no-extensions",
+                    "--no-context-files",
+                    *session,
                     "--provider",
                     "fixture",
                     "--model",
@@ -231,10 +276,74 @@ export default function fixtureProvider(pi: ExtensionAPI) {
             server.shutdown()
             thread.join()
 
-    assert run.returncode == 0, (run.stdout, run.stderr)
-    assert len(requests) == 8
-    assert 'sampled_at' in json.dumps(requests[0])
-    assert 'fixture-incoming' in json.dumps(requests[1])
+
+@pytest.mark.skipif(not shutil.which('pi'), reason='需要安装 Pi coding agent')
+def test_pi_mail_during_bash_survives_provider_failure_and_resume(tmp_path):
+    project = tmp_path / 'project'
+    (project / '.git').mkdir(parents=True)
+    home = tmp_path / 'praxismesh-data'
+    sender = dict(session='a' * 32, owner='b' * 32, busy=False)
+    with Platform(home) as p:
+        p.workspaces.attach(project)
+        p.coordination.exchange(project, 'pulse', sender)
+    requests = []
+    incoming = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            requests.append(body['messages'][-1])
+            if len(requests) not in (1, 3):
+                self.send_response(400)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"type":"error","error":{"type":"invalid_request_error","message":"fixture-failure"}}')
+                return
+            if len(requests) == 1:
+                with Platform(home) as p:
+                    exchange = p.coordination.exchange
+                    recipient, = [r for r in exchange(project, 'status', {})['peers'] if r['busy']]
+                    result = exchange(project, 'tell', dict(session=sender['session'], to=recipient['id'],
+                                                            text='fixture-no-poll'))
+                    assert result['status'] == 'queued'
+                    incoming.append(result['id'])
+                name, inputs = 'bash', {'command': 'pwd'}
+            else:
+                name, inputs = 'workspace_coordination', {'review': {
+                    'id': incoming[0], 'outcome': 'noted', 'reason': 'recovered after failure'}}
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+
+            def send(kind, **fields):
+                data = json.dumps(dict(type=kind, **fields))
+                self.wfile.write(f'event: {kind}\ndata: {data}\n\n'.encode())
+
+            send('message_start', message=dict(id='m', type='message', role='assistant', content=[],
+                                               model=body['model'], usage=dict(input_tokens=1, output_tokens=0)))
+            send('content_block_start', index=0, content_block=dict(type='tool_use', id=f'b{len(requests)}',
+                                                                    name=name, input={}))
+            send('content_block_delta', index=0, delta=dict(type='input_json_delta', partial_json=json.dumps(inputs)))
+            send('content_block_stop', index=0)
+            send('message_delta', delta=dict(stop_reason='tool_use'), usage=dict(output_tokens=1))
+            send('message_stop')
+
+    for expected in (2, 4):
+        run = _run_pi(tmp_path, Handler, '--session-id', 'mail-recovery')
+        assert 'fixture-failure' in run.stdout + run.stderr, run.stderr
+        assert len(requests) == expected
+    for message in requests[1:3]:
+        assert 'fixture-no-poll' in str(message) and '待处理直信' in str(message)
+    assert 'recovered after failure' in str(requests[-1]) and '待处理直信' not in str(requests[-1])
+    with Platform(home) as p:
+        counts = p.coordination.exchange(project, 'status', {})['feedback']['counts']
+        assert counts.get('mail_acked', 0) == 0 and counts['mail_discarded'] == 1
+
+
+def _check_coordination(platform, project, requests, other_id, guide, peer, waiter, claim):
     # Pi learns about the sibling claim before reading or trying to write its file.
     initial, = [block for message in requests[1]['messages'] for block in message['content']
                 if isinstance(block, dict) and block.get('tool_use_id') == 'tool-1-0']

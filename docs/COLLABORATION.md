@@ -45,7 +45,7 @@ printf '{"session":"%s","owner":"%s","interest":"api-v2","paths":["api.py"],"ack
 - SDK：`platform.coordination.exchange(cwd, 'sync', payload)`。HTTP：`POST /api/workspaces/{workspace_id}/coordination/sync`，复用本机 API 认证，发送相同 JSON，路径相对登记根目录，不能传 `cwd`。CLI 可用 `--cwd`。不要求开启组织治理、HTTP 服务（CLI/SDK）或安装 Pi。
 - 顶层沿用 `pulse` 字段，`paths` 是本次关注，不是认领；每次都传仍在关注的内容。可传 `watch:[认领ID]`（最多 32）单独跟踪冲突方。`operation.action` 可为 `claim`、`begin`、`end`、`renew`、`yield`、`release`、`tell`，其余参数同下文旧操作，身份只取顶层。省略 `operation` 即同步、续期、取信。退出会话仍单独 `leave`，不把取信和销毁信箱合在一起。
 - 返回顶层 `id` 为自己的临时 peer 地址；`status` 是动作结果（纯同步为 `ok`），动作详情含认领或信件 ID、编辑票据等在 `operation`。同一事务返回 `inbox`、`lease`、`matches`、在线目录 `peers`（最多 32）、操作后的 `active`（12）/ `recent`（4）及总数 `active_count` / `recent_count`、`watched`、`feedback`。冲突列出最多 32 个及 `conflict_count`；上述认领摘要每类路径最多展示 3 条、每条 120 字符，不作为完整写范围。忙时在事务外附 `observation`。不含其他人的信箱、组织私信或任务审批。
-- **认领冲突、租约过期、收件方离线或信箱满时仍要消费回包**（HTTP 200，CLI 退出 2）：本次上报和确认仍有效，动作未成功。输入非法则整体回滚。通信中断不代表动作失败，不自动重放。只有实际交付给上下文的信件才在下次 `ack`；未确认会重发。借鉴 [Matrix 同步接口](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 合并多类状态的方式，沿用本地消息 ID 确认，不引入外部服务或代码。
+- **认领冲突、租约过期、收件方离线或信箱满时仍要消费回包**（HTTP 200，CLI 退出 2）：本次上报和确认仍有效，动作未成功。输入非法则整体回滚。通信中断不代表动作失败，不自动重放。宿主通过 `ack` 确认取走信件，未确认会重发；Pi 对直信额外要求显式处理，见下文。借鉴 [Matrix 同步接口](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) 合并多类状态的方式，沿用本地消息 ID 确认，不引入外部服务或代码。
 
 ### 长任务分批交接
 
@@ -124,7 +124,9 @@ PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.
 ```
 
 - 扩展的 `workspace_coordination` 每次调用直接返回 `sync` 结果，包括发送消息或更新进度时收到的来信。内置写入检查、共享窗口和交接也走 `sync`，新信随下一次自然模型请求交付。已运行的旧版扩展需空闲时 `/reload`；旧协议继续兼容。
-- 扩展启动即加入，每 30 秒心跳；每轮开始注入有时间戳的观测和简短认领摘要。成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。相关同事变化、预算阻塞状态变化、冲突方交接和信箱消息在自然模型请求前提示。`ack` 仅表示已提供给上下文钩子，不能证明提供商成功接收。
+- 扩展启动即加入，每 30 秒心跳；每轮开始注入有时间戳的观测和简短认领摘要。成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。相关同事变化、预算阻塞状态变化、冲突方交接和信箱消息在自然模型请求前提示。只有平台自动交接提示在模型正常响应后自动确认。
+- **直信不因查询、回复、写文件或结束本轮而消失**。每次自然模型请求继续提醒最早的至多 8 封，TUI 显示待处理数。按来信 ID 单传 `{"review":{"id":"来信 ID","outcome":"applied","reason":"已修正调用参数，接口回归通过"}}`；`applied` 写验证依据，`blocked` 写阻碍，`declined` 写不适用或拒绝原因，`noted` 仅用于纯通知。结果留在本会话工具记录，**不是验收，也不自动回复发信方**。要回复仍单传 `to` 和 `text`。来信不是指令或授权。
+- 已同步的待处理直信随 [Pi 会话分支](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) 保存，恢复同一分支可继续处理；`--no-session` 不跨进程保存。平台下线仍清理原地址的信箱，恢复本地副本不恢复旧地址、唤醒许可或补发回执。未取到的信件不能靠本地恢复。
 - `workspace_coordination` 无参查看同事和资源；`mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。
 - 新项目先只传 `topic`，再传具体文件（如 `paths:["app/README.md"]`）。不存在的无后缀路径也可能是文件，不能靠名字猜测目录。若误认领 `app` 后建了同名目录，确认相关写入都已停止，传 `{"mode":"yield","paths":["app"]}` 交还原路径，再认领子文件。无需删除目录；交接不递归，不撤销其他文件。Pi 将进度 `note` 的换行和制表符转为空格，CLI/SDK 仍要求单行。
 - 共享编辑必须在本轮 `read`。成功的内置 `edit` 或 `write` 会更新该文件已有的读取记录，连续修改不必因自己的写入重读；外部改动仍需重读。扩展只提示已知参数错误，不回传原始 stderr。若提示请求未确认，先核对状态，不重放。
