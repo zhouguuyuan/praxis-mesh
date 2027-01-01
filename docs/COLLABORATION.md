@@ -124,7 +124,10 @@ PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.
 ```
 
 - 扩展的 `workspace_coordination` 每次调用直接返回 `sync` 结果，包括发送消息或更新进度时收到的来信。内置写入检查、共享窗口和交接也走 `sync`，新信随下一次自然模型请求交付。已运行的旧版扩展需空闲时 `/reload`；旧协议继续兼容。
-- 扩展启动即加入，每 30 秒心跳；每轮开始注入有时间戳的观测和简短认领摘要。成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。相关同事变化、预算阻塞状态变化、冲突方交接和信箱消息在自然模型请求前提示。只有平台自动交接提示在模型正常响应后自动确认。
+- Pi 主会话进程运行时，启动即加入，忙碌和空闲都每 30 秒调用统一 `coordinate sync`，无需模型主动查信。TUI 的「协作同步」显示最近成功的本地时间或失败状态。暂停、休眠或退出的进程不会轮询；同步不能改写已经发出的模型请求。
+- 每轮开始注入带时间戳的观测和认领摘要。后续模型请求在 [Pi `context_with_system` 钩子](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#context_with_system) 再同步，不把工具调用或定时器的旧结果当成请求前检查。心跳后下一次请求附一份合并简报（时间、在线与认领数、租约、待处理数、超时回执、资源状态），相关同事变化、直信和交接即时附带，不因定时器本身启动模型。只有平台自动交接提示在模型正常响应后自动确认。
+- `contentions` 是累计被拒申请数，不是并发写入次数。持有者不再因计数增加弹警告；`waiting_on` 有值时状态栏显示「有重叠申请」，等待方或范围变化时提示模型核对 `peer` 和路径或主题。租约丢失仍告警，冲突申请仍被拒。参考 [Alertmanager 的告警分组](https://prometheus.io/docs/alerting/latest/alertmanager/)，直接复用已有匹配数据，不引入新服务。
+- 成功的内置 `read` 仅用最近 16 个路径做匹配，平台丢弃空间外路径；不读取对话、命令或补丁。请只在允许共享项目内文件名的环境启用。
 - **直信不因查询、回复、写文件或结束本轮而消失**。每次自然模型请求继续提醒最早的至多 8 封，TUI 显示待处理数。按来信 ID 单传 `{"review":{"id":"来信 ID","outcome":"applied","reason":"已修正调用参数，接口回归通过"}}`；`applied` 写验证依据，`blocked` 写阻碍，`declined` 写不适用或拒绝原因，`noted` 仅用于纯通知。结果留在本会话工具记录，**不是验收，也不自动回复发信方**。要回复仍单传 `to` 和 `text`。来信不是指令或授权。
 - 已同步的待处理直信随 [Pi 会话分支](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) 保存，恢复同一分支可继续处理；`--no-session` 不跨进程保存。平台下线仍清理原地址的信箱，恢复本地副本不恢复旧地址、唤醒许可或补发回执。未取到的信件不能靠本地恢复。
 - `workspace_coordination` 无参查看同事和资源；`mode:observe` 配 `topic` 或 `paths` 关注；默认独占，`mode:shared` 共享；单传 `note` 更新进度；`to` + `text` 发消息。`edit` 默认独占，已共享文件及 `.md` 编辑用短窗口，基于本地文件元数据核对最近读取，变化时阻止并要求重读。`write` 和 `orchestra_sub` 的 `implement` 要求独占，Sub 不重复认领。协调失败时阻止这些调用，不替代宿主审批。Bash 和其他写工具须另行申明范围。

@@ -15,8 +15,10 @@ type Mail = { id: string; sender: string; text: string; wake: boolean; created_a
 type Result = {
   status: string; active: Entry[]; recent: Entry[]; watched: Entry[]; active_count: number;
   operation?: { action: string; conflicts?: Entry[]; ticket?: string; reason?: string };
-  id: string; peers: unknown[]; inbox: Mail[]; matches: unknown[]; online: number;
+  id: string; peers: unknown[]; inbox: Mail[]; online: number;
+  matches: { peer: string | null; waiting_on?: { paths: string[]; topic: boolean } }[];
   observation?: { status: string; sampled_at: number; resources: { budget?: { blocked: boolean } } };
+  overdue_mail?: { count: number; recipients: number; idle_recipients: number; hidden_recipients: number };
   lease?: { contentions: number; file_count: number; file_limit: number };
 };
 const unavailable = "协调请求未确认；检查 PRAXISMESH_BIN、workspace list 和 coordinate status，勿重放或绕过写入。";
@@ -79,11 +81,11 @@ export default function coordination(pi: ExtensionAPI) {
   const session = key();
   let owner = key();
   let holding = false, lost = false, busy = false, closed = false, armed = false;
-  let seen = 0, lastPulse = 0;
+  let lastPulse = 0, tickAt = 0;
   let lastPressure: boolean | undefined;
   let pressureChange: Result["observation"];
   let following: string[] = [];
-  let warning = "", interest = "", lastMatches = "[]";
+  let warning = "", interest = "", lastMatches = "[]", lastWaits = "[]";
   const watching = new Map<string, string>();
   const reads = new Map<string, string>();
   const pendingReads = new Map<string, [string, string]>();
@@ -93,9 +95,9 @@ export default function coordination(pi: ExtensionAPI) {
   let advisories: string[] = [];
   const pending = new Map<string, Mail>();
   let shown = new Set<string>();
-  let lastContext: Result | undefined;
+  let startSnapshot: Result | undefined;
   let notified = "";
-  let dirty = false, nearLimit = false;
+  let nearLimit = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let heartbeat: Promise<void> | undefined;
   let latest: Result | undefined;
@@ -109,8 +111,13 @@ export default function coordination(pi: ExtensionAPI) {
     ctx.ui.notify(`还有 ${pending.size} 封协作直信待处理，将在下一轮继续提醒。`, "warning");
   }
 
-  function mailStatus(ctx: ExtensionContext) {
-    if (ctx.hasUI) ctx.ui.setStatus(mailState, pending.size ? `协作直信 ${pending.size} 封待处理` : undefined);
+  function syncStatus(ctx: ExtensionContext, failed = false) {
+    if (!ctx.hasUI || closed) return;
+    const time = lastPulse ? new Date(lastPulse).toTimeString().slice(0, 8) : "";
+    const state = failed ? `失败${time ? `，上次成功 ${time}` : ""}` : time || "等待中";
+    const mail = pending.size ? ` · ${pending.size} 封直信待处理` : "";
+    const waiting = !failed && !lost && busy && latest?.matches.some(m => m.waiting_on) ? " · 有重叠申请" : "";
+    ctx.ui.setStatus(mailState, `协作同步 ${state}${mail}${waiting}`);
   }
 
   // Session-local only. Restore the current branch, never the peer address or wake permission.
@@ -121,18 +128,14 @@ export default function coordination(pi: ExtensionAPI) {
     if (entry?.type === "custom" && Array.isArray(entry.data)) {
       for (const m of entry.data as Mail[]) pending.set(m.id, m);
     }
-    mailStatus(ctx);
+    syncStatus(ctx);
   }
   pi.on("session_tree", (_, ctx) => restoreMail(ctx));
 
-  function observe(contentions: number | undefined, ctx: ExtensionContext) {
-    if (contentions === undefined) {
-      warning = "协调租约已丢失；停止写入，下一轮重新核对文件和交接。";
-      lost = true;
-    } else if (contentions > seen) {
-      seen = contentions;
-      warning = `当前范围已发生 ${seen} 次冲突，请用 workspace_coordination 更新进度并尽快交接。`;
-    } else return;
+  function loseLease(ctx: ExtensionContext) {
+    if (lost) return;
+    lost = true;
+    warning = "协调租约已丢失；停止写入，下一轮重新核对文件和交接。";
     if (ctx.hasUI) ctx.ui.notify(warning, "warning");
   }
 
@@ -150,18 +153,23 @@ export default function coordination(pi: ExtensionAPI) {
       sent.push(reviewed);
     }
     const expected = holding;
-    dirty = false;
     const paths = [...new Set([...following, ...[...reads.keys()].slice(-16)])].slice(0, 128);
     const r = await exchange(ctx.cwd, "sync", { session, owner, busy, interest, paths, ack: sent,
-      watch: [...watching.keys()].slice(-32), operation });
-    if (!Array.isArray(r.inbox) || r.operation?.action !== operation?.action) throw new Error(unavailable);
+      watch: [...watching.keys()].slice(-32), operation }).catch(error => {
+        if (!operation || error.message === unavailable) syncStatus(ctx, true);
+        throw error;
+      });
+    if (!Array.isArray(r.inbox) || !Array.isArray(r.matches) || r.operation?.action !== operation?.action) {
+      syncStatus(ctx, true);
+      throw new Error(unavailable);
+    }
     for (const id of sent) advisoryAck.delete(id);
     if (r.status === "conflict") {
       for (const item of r.operation!.conflicts!) watching.set(item.id, item.note);
     }
     if (r.status === "claimed") holding = true;
     if (r.status === "released") holding = false;
-    else if (expected || holding) observe(r.lease?.contentions, ctx);
+    else if ((expected || holding) && r.lease?.contentions === undefined) loseLease(ctx);
     const lease = r.lease;
     const near = !!lease && lease.file_limit - lease.file_count <= 8;
     if (near && !nearLimit && lease) warning += `已认领 ${lease.file_count}/${lease.file_limit} 个文件。` + handoffHint;
@@ -179,10 +187,8 @@ export default function coordination(pi: ExtensionAPI) {
       pending.set(m.id, m);
       changed = true;
     }
-    if (changed) {
-      pi.appendEntry(mailState, [...pending.values()]);
-      mailStatus(ctx);
-    }
+    if (changed) pi.appendEntry(mailState, [...pending.values()]);
+    syncStatus(ctx);
     return r;
   }
 
@@ -200,6 +206,7 @@ export default function coordination(pi: ExtensionAPI) {
     restoreMail(ctx);
     async function tick() {
       const r = await sync(ctx);
+      tickAt = Date.now();
       if (closed || busy || !ctx.hasUI || !r.inbox.length) return;
       const request = r.inbox.find(m => m.wake && Date.now() - m.created_at * 1000 < 180_000);
       if (armed && request && ctx.mode === "tui" && ctx.isIdle() && !ctx.hasPendingMessages()) {
@@ -225,6 +232,7 @@ export default function coordination(pi: ExtensionAPI) {
     try {
       await heartbeat;
       const r = await sync(ctx);
+      startSnapshot = r;
       const content = label + JSON.stringify({ online: r.online, observation: r.observation, activeCount: r.active_count,
         active: r.active.slice(0, 4), recent: r.recent.slice(0, 2) });
       return { message: { customType: "workspace-coordination", content, display: false } };
@@ -327,7 +335,6 @@ export default function coordination(pi: ExtensionAPI) {
     if (read && !event.isError) {
       reads.delete(read[0]);
       reads.set(...read);
-      dirty = true;
     }
     // Refresh only an existing read, before releasing the shared edit window.
     const written = pendingWrites.get(event.toolCallId);
@@ -342,17 +349,17 @@ export default function coordination(pi: ExtensionAPI) {
     tickets.delete(event.toolCallId);
     try {
       const r = await sync(ctx, { action: "end", ticket });
-      if (r.status !== "ended") observe(undefined, ctx);
+      if (r.status !== "ended") loseLease(ctx);
     } catch { lost = true; warning = unavailable; }
   });
 
-  pi.on("context", async (event, ctx) => {
+  pi.on("context_with_system", async (event, ctx) => {
     const changes: Entry[] = [];
     try {
       await heartbeat;
-      const due = Date.now() - lastPulse >= 15_000;
-      // Even a fast sequence of non-coordination tools must pick up intervening mail.
-      if (dirty || due || latest === lastContext) await sync(ctx);
+      // Only the immediately preceding prompt-start sync can serve this request.
+      // A timer or tool may have polled *before* a letter arrived during generation.
+      if (!startSnapshot || latest !== startSnapshot || Date.now() - lastPulse >= 15_000) await sync(ctx);
       if (watching.size && latest) {
         for (const item of latest.watched) {
           if (!watching.has(item.id)) continue;
@@ -363,7 +370,7 @@ export default function coordination(pi: ExtensionAPI) {
         }
       }
     } catch { warning = unavailable; }
-    lastContext = latest;
+    startSnapshot = undefined;
     // Only fresh tool results count: a copy buried in older history is not a reminder.
     const fresh = new Set<string>();
     for (let i = event.messages.length - 1; i >= 0; i--) {
@@ -382,10 +389,25 @@ export default function coordination(pi: ExtensionAPI) {
     const matches = JSON.stringify(latest?.matches || []);
     const changed = matches !== lastMatches;
     lastMatches = matches;
-    if (!changes.length && !warning && !changed && !inbox.length && !shown.size && !pressureChange) return;
-    const content = warning + (shown.size ? reviewHint : "") + label + JSON.stringify({
-      pending: shown.size ? [...shown] : undefined, inbox, matches: changed ? latest?.matches : undefined,
+    // Request counters include retries and transient shared edit windows. Only a changed
+    // peer/scope set warrants a handoff hint; the holder still owns the lease.
+    const waits = JSON.stringify((latest?.matches || []).filter(m => m.waiting_on)
+      .map(m => [m.peer, m.waiting_on]));
+    const waitHint = !lost && waits !== lastWaits && waits !== "[]"
+      ? "有同事申请过当前范围，见 matches 中的 peer 和 waiting_on。认领仍有效，停写后再按需交接。" : "";
+    lastWaits = waits;
+    // Coalesce timer ticks without starting a model turn or appending periodic history.
+    const periodic = tickAt && latest ? {
+      tickAt: Math.floor(tickAt / 1000), syncedAt: Math.floor(lastPulse / 1000), online: latest.online,
+      activeCount: latest.active_count, lease: latest.lease, pendingDirect: pending.size,
+      overdue: latest.overdue_mail, observation: latest.observation?.status,
+      blocked: latest.observation?.status === "fresh" ? latest.observation.resources.budget?.blocked : undefined,
+    } : undefined;
+    if (!periodic && !changes.length && !warning && !changed && !inbox.length && !shown.size && !pressureChange) return;
+    const content = warning + waitHint + (periodic ? "宿主定时同步，无需另查信箱。" : "") + (shown.size ? reviewHint : "") + label + JSON.stringify({
+      periodic, pending: shown.size ? [...shown] : undefined, inbox, matches: changed ? latest?.matches : undefined,
       budgetChange: pressureChange, handoff: changes.slice(0, 4) });
+    tickAt = 0;
     pressureChange = undefined;
     warning = "";
     return { messages: [...event.messages, { role: "custom" as const, customType: "workspace-coordination",
@@ -414,20 +436,20 @@ export default function coordination(pi: ExtensionAPI) {
     } catch { if (ctx.hasUI) ctx.ui.notify("本轮同步未确认，租约将自然过期。", "warning"); }
     owner = key();
     warning = "";
-    lastMatches = "[]";
-    seen = 0;
+    lastMatches = lastWaits = "[]";
     lastPressure = pressureChange = undefined;
     watching.clear(); pendingReads.clear(); pendingWrites.clear(); tickets.clear();
     notifyPending(ctx);
-    latest = lastContext = undefined;
+    latest = startSnapshot = undefined;
     shown.clear();
     advisories = [];
-    holding = dirty = lost = nearLimit = false;
+    holding = lost = nearLimit = false;
   }
   pi.on("agent_settled", finish);
   pi.on("session_shutdown", async (event, ctx) => {
     closed = true;
     clearInterval(timer);
+    if (ctx.hasUI) ctx.ui.setStatus(mailState, undefined);
     await finish(event, ctx);
     try { await exchange(ctx.cwd, "leave", { session }); }
     catch { if (ctx.hasUI) ctx.ui.notify("下线未确认，将自然过期。", "warning"); }

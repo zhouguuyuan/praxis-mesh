@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -97,13 +98,14 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         guide.write_text('original\npeer change\n')
                         assert other.coordination.exchange(project, 'end', {
                             'owner': peer['owner'], 'ticket': edit['ticket']})['status'] == 'ended'
-                    # A second client contends for Pi's file. The next note update must tell the holder.
+                    # A repeated attempt is two rejections but only one waiting peer.
                     with Platform(data_home) as other:
                         exchange = other.coordination.exchange
                         recipient, = [p for p in exchange(project, 'status', {})['peers'] if p['busy']]
                         exchange(project, 'pulse', waiter)
-                        result = exchange(project, 'claim', {'owner': waiter['owner'], 'paths': ['free.txt']})
-                        assert result['status'] == 'conflict'
+                        for _ in range(2):
+                            result = exchange(project, 'claim', {'owner': waiter['owner'], 'paths': ['free.txt']})
+                            assert result['status'] == 'conflict'
                         # Pi never read busy.txt; the holder keeps its note and lease.
                         assert exchange(project, 'yield', {'owner': 'a' * 32, 'paths': ['busy.txt']})['status'] == 'yielded'
                         second = exchange(project, 'tell', dict(
@@ -196,7 +198,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     _check_coordination(platform, project, requests, other_id, guide, peer, waiter, claim)
 
 
-def _run_pi(tmp_path, handler, *session):
+def _run_pi(tmp_path, handler, *session, timeout=30):
     project = tmp_path / 'project'
     data_home = tmp_path / 'praxismesh-data'
     provider = tmp_path / "fixture-provider.ts"
@@ -269,7 +271,7 @@ export default function fixtureProvider(pi: ExtensionAPI) {
                 env=env,
                 text=True,
                 capture_output=True,
-                timeout=30,
+                timeout=timeout,
                 stdin=subprocess.DEVNULL,
             )
         finally:
@@ -288,6 +290,7 @@ def test_pi_mail_during_bash_survives_provider_failure_and_resume(tmp_path):
         p.coordination.exchange(project, 'pulse', sender)
     requests = []
     incoming = []
+    heartbeat = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -305,7 +308,18 @@ def test_pi_mail_during_bash_survives_provider_failure_and_resume(tmp_path):
             if len(requests) == 1:
                 with Platform(home) as p:
                     exchange = p.coordination.exchange
-                    recipient, = [r for r in exchange(project, 'status', {})['peers'] if r['busy']]
+                    # Stall the first provider response. No tools or new context hooks can run;
+                    # only the host timer can advance the unified sync count here.
+                    status = exchange(project, 'status', {})
+                    recipient, = [r for r in status['peers'] if r['busy']]
+                    baseline = status['feedback']['counts']['syncs']
+                    deadline = time.monotonic() + 40
+                    while time.monotonic() < deadline:
+                        time.sleep(0.25)
+                        if exchange(project, 'status', {})['feedback']['counts']['syncs'] > baseline:
+                            heartbeat.append(True)
+                            break
+                    # A letter just AFTER that tick must reach the request following plain bash.
                     result = exchange(project, 'tell', dict(session=sender['session'], to=recipient['id'],
                                                             text='fixture-no-poll'))
                     assert result['status'] == 'queued'
@@ -332,11 +346,14 @@ def test_pi_mail_during_bash_survives_provider_failure_and_resume(tmp_path):
             send('message_stop')
 
     for expected in (2, 4):
-        run = _run_pi(tmp_path, Handler, '--session-id', 'mail-recovery')
+        run = _run_pi(tmp_path, Handler, '--session-id', 'mail-recovery', timeout=55)
+        assert heartbeat, 'no unified sync while waiting on provider'
         assert 'fixture-failure' in run.stdout + run.stderr, run.stderr
         assert len(requests) == expected
     for message in requests[1:3]:
         assert 'fixture-no-poll' in str(message) and '待处理直信' in str(message)
+    assert '宿主定时同步' in str(requests[1]) and '宿主定时同步' not in str(requests[2])
+    assert '"pendingDirect":1' in str(requests[1])
     assert 'recovered after failure' in str(requests[-1]) and '待处理直信' not in str(requests[-1])
     with Platform(home) as p:
         counts = p.coordination.exchange(project, 'status', {})['feedback']['counts']
@@ -375,7 +392,11 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     receipt, = [block for message in requests[3]['messages'] for block in message['content']
                 if isinstance(block, dict) and block.get('tool_use_id') == 'tool-3-1']
     assert reply['id'] in str(receipt) and '"recipient_busy":false' in str(receipt)
-    assert '已发生 1 次冲突' in json.dumps(requests[2], ensure_ascii=False)
+    assert '"contentions":2' in str(tool_reply)
+    assert '"waiting_on":{"paths":["free.txt"],"topic":false}' in str(requests[2]['messages'][-1])
+    assert '有同事申请过当前范围' in str(requests[2]['messages'][-1])
+    assert '有同事申请过当前范围' not in str(requests[4]['messages'][-1])
+    assert '次冲突' not in str(requests)
     assert all(request["model"] == "fixture-model" for request in requests)
     assert "fixture-busy" in json.dumps(requests[0])
     assert "conflict" in json.dumps(requests[1])
@@ -401,4 +422,4 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     handoff, = [item for item in status['recent'] if 'guide.md' in item['paths']]
     assert handoff['paths'] == ['future/child', 'guide.md'] and handoff['state'] == 'released'
     assert handoff['shared'] == ['guide.md'] and len(status['peers']) == 1
-    assert handoff['note'] == 'tests pending' and handoff['contentions'] == 1
+    assert handoff['note'] == 'tests pending' and handoff['contentions'] == 2
