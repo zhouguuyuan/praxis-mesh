@@ -1,6 +1,5 @@
 """Explicit CLI/SDK route bindings consume actual platform services without model requests."""
 import json
-from pathlib import Path
 import sys
 
 import pytest

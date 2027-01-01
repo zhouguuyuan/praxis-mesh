@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib.machinery
 import importlib.metadata
 import importlib.util
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import posixpath
 import site
 import sys
