@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orchestra import command, service
+from orchestra import command, deployment, service
 
 
 @pytest.fixture
@@ -24,6 +24,8 @@ def environment(tmp_path, monkeypatch):
             return SimpleNamespace(returncode=0 if state["active"] else 3, stdout="active\n" if state["active"] else "inactive\n")
         return SimpleNamespace(returncode=0, stdout="")
     monkeypatch.setattr(service, "_systemctl", systemctl)
+    monkeypatch.setattr(deployment, "runtime_snapshot", lambda _: {"runtime": {
+        "restart_safe": True, "active_native_sessions": 0, "active_inference_requests": 0}})
     class Response:
         status = 200
         def read(self):
@@ -182,6 +184,23 @@ def test_restart_only_selected_owned_unit(environment):
     with pytest.raises(ValueError, match="漂移"):
         service.gateway_url()
     assert not calls
+
+
+def test_restart_upgrades_only_legacy_owned_unit_once(environment):
+    home, calls = environment
+    service.on(home)
+    state = service._state(home)
+    text = state["unit_content"]
+    assert "FileDescriptorStoreMax=1" in text
+    legacy = text.replace(service._LISTENER_STORE, "")
+    Path(state["unit_path"]).write_text(legacy)
+    (home / "service.json").write_text(json.dumps({**state, "unit_content": legacy}))
+    calls.clear()
+    service.restart(home)
+    assert service._state(home) == state
+    service.restart(home)
+    assert calls.count(("daemon-reload",)) == 1
+    assert calls.count(("restart", state["unit"])) == 2
 
 
 def test_explicit_existing_config_and_ledger_remain_the_single_source(environment, tmp_path):

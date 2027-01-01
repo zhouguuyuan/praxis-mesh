@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+import socket
 
 import yaml
 
@@ -23,6 +25,31 @@ def load_configuration(path, *, setup_mode=False):
         return GatewayConfig(settings={"env_file": ""}, source_path=str(path)), True
 
 
+def _service_listener(host, port):
+    """systemd 持有监听副本，restart 期间内核排队新连接；显式 stop 释放。"""
+    notify = os.environ.get("NOTIFY_SOCKET")
+    if os.environ.get("LISTEN_PID") == str(os.getpid()) and os.environ.get("LISTEN_FDS"):
+        if os.environ["LISTEN_FDS"] != "1" or os.environ.get("LISTEN_FDNAMES") != "orchestra-http":
+            raise RuntimeError("未知 systemd 监听描述符；拒绝接管")
+        listener = socket.socket(fileno=3)
+        listener.set_inheritable(False)
+        if listener.getsockname() != (host, port) or not listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
+            listener.close()
+            raise RuntimeError("systemd 监听地址与实例登记不符")
+        return listener
+    if not notify:
+        return None
+    listener = socket.create_server((host, port), backlog=2048)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+            channel.connect("\0" + notify[1:] if notify.startswith("@") else notify)
+            socket.send_fds(channel, [b"FDSTORE=1\nFDNAME=orchestra-http"], [listener.fileno()])
+    except BaseException:
+        listener.close()
+        raise
+    return listener
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
@@ -41,7 +68,12 @@ def main(argv=None):
         def setup_health():
             return {"ok": True, "configured": False, "mode": "setup", "model_runtime": "unconfigured"}
         app.router.routes.insert(0, APIRoute("/healthz", setup_health, methods=["GET"]))
-    uvicorn.run(app, host=args.host, port=args.port)
+    listener = _service_listener(args.host, args.port)
+    if listener is None:
+        uvicorn.run(app, host=args.host, port=args.port)
+    else:
+        with listener:
+            uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port)).run(sockets=[listener])
     return 0
 
 

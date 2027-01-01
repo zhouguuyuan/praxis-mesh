@@ -245,6 +245,23 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    active_inference_requests = 0
+
+    def track_inference(app):
+        # ASGI 返回才表示响应（包括 SSE 和断线清理）结束，不能只等到响应头。
+        async def track(scope, receive, send):
+            nonlocal active_inference_requests
+            if not (scope["type"] == "http" and scope["method"] == "POST" and scope["path"].startswith("/v1/")):
+                return await app(scope, receive, send)
+            active_inference_requests += 1
+            try:
+                return await app(scope, receive, send)
+            finally:
+                active_inference_requests -= 1
+        return track
+
+    app.add_middleware(track_inference)
+
     @app.get("/admin/external-sub")
     async def admin_external_sub():
         from .external_sub import external_status
@@ -352,6 +369,7 @@ def create_app(
                         and session.process.returncode is None)
                     for session in sessions.values())
         return await asyncio.to_thread(describe, home, cfg=cfg, active_native_sessions=count,
+                                       active_inference_requests=active_inference_requests,
                                        runtime_version=deployment_runtime_version)
 
     @app.get("/admin/model-config")

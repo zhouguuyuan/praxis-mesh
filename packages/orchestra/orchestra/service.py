@@ -100,12 +100,15 @@ def status(home):
             "configured": None, "provider_status": "not_verified"}
 
 
+_LISTENER_STORE = "FileDescriptorStoreMax=1\nNotifyAccess=main\n"
+
+
 def _unit_content(home, configuration, ledger, port):
     return ("[Unit]\nDescription=Orchestra isolated local service\n[Service]\nType=simple\n"
             f"WorkingDirectory={str(home).replace('%', '%%')}\n"
             f"ExecStart={_quote(sys.executable)} -I -m orchestra.service_runner --setup-mode --config {_quote(configuration)} "
             f"--ledger {_quote(ledger)} --host 127.0.0.1 --port {port}\n"
-            "KillMode=control-group\nTimeoutStopSec=10\nUMask=0077\n[Install]\nWantedBy=default.target\n")
+            f"{_LISTENER_STORE}KillMode=control-group\nTimeoutStopSec=10\nUMask=0077\n[Install]\nWantedBy=default.target\n")
 
 
 def _atomic_write(path, text):
@@ -117,6 +120,20 @@ def _atomic_write(path, text):
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _replace_unit(home, state, updated):
+    unit = Path(state["unit_path"])
+    _atomic_write(unit, updated["unit_content"])
+    try:
+        _atomic_write(home / "service.json", json.dumps(updated))
+        result = _systemctl("daemon-reload")
+        if result.returncode:
+            raise RuntimeError("systemd 重载失败；已恢复原登记")
+    except BaseException:
+        _atomic_write(unit, state["unit_content"])
+        _atomic_write(home / "service.json", json.dumps(state))
+        raise
 
 
 def configure(home, *, config, ledger):
@@ -135,19 +152,9 @@ def configure(home, *, config, ledger):
     load_configuration(configuration, setup_mode=True)
     if not ledger.is_file():
         raise ValueError("指定账本不存在；请先使用 SQLite backup 迁移，不能隐式重置账本")
-    unit = Path(state["unit_path"])
     updated = {**state, "config": str(configuration), "ledger": str(ledger),
                "unit_content": _unit_content(home, configuration, ledger, state["port"])}
-    _atomic_write(unit, updated["unit_content"])
-    try:
-        _atomic_write(home / "service.json", json.dumps(updated))
-        result = _systemctl("daemon-reload")
-        if result.returncode:
-            raise RuntimeError("systemd 重载失败；已恢复原登记")
-    except BaseException:
-        _atomic_write(unit, state["unit_content"])
-        _atomic_write(home / "service.json", json.dumps(state))
-        raise
+    _replace_unit(home, state, updated)
     return status(home) | {"changed": True, "config": str(configuration), "ledger": str(ledger)}
 
 
@@ -232,6 +239,11 @@ def restart(home):
     from .deployment import ensure_restart_safe
 
     ensure_restart_safe(home)
+    # 仅升级确切匹配旧模板的自有 unit，不覆盖定制启动命令、路径或 drop-in。
+    text = _unit_content(home, state["config"], state.get("ledger", home / "ledger.sqlite3"), state["port"])
+    if state["unit_content"] == text.replace(_LISTENER_STORE, ""):
+        _replace_unit(home, state, {**state, "unit_content": text})
+        ensure_restart_safe(home)
     result = _systemctl("restart", state["unit"])
     if result.returncode:
         raise RuntimeError("服务重启失败；检查 systemctl --user status " + state["unit"])
@@ -299,7 +311,7 @@ def main(argv=None):
     parser.add_argument("--no-client-settings", action="store_true", help="只部署服务，不更新本机 Claude Code 接入设置")
     parser.add_argument("--mode", choices=("local", "manual", "service-only"), help="deploy：本机自动接入、控制台手动选择或仅服务模式；SSH 首次部署默认仅服务")
     parser.add_argument("--check", action="store_true", help="deploy：只读检查，不创建目录、发布、重启或修改设置")
-    parser.add_argument("--restart", action="store_true", help="deploy：重载已升级的服务代码；存在活动原生会话时拒绝")
+    parser.add_argument("--restart", action="store_true", help="deploy：重载已升级的服务代码；存在活动会话、在途请求或安全状态未知时拒绝")
     args = parser.parse_args(argv)
     home = args.home.expanduser().absolute()
     try:
@@ -309,6 +321,7 @@ def main(argv=None):
             running = runtime_snapshot(home)
             runtime = running.get("runtime", {}) if running else {}
             result = describe(home, active_native_sessions=runtime.get("active_native_sessions"),
+                              active_inference_requests=runtime.get("active_inference_requests"),
                               runtime_version=running.get("instance", {}).get("running_version") if running else None)
             if args.mode:
                 result["requested_mode"] = args.mode

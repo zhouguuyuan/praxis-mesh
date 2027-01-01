@@ -19,18 +19,41 @@ def runtime_snapshot(home):
     try:
         with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{state['port']}/admin/deployment", timeout=2) as response:
             data = json.load(response)
-        return data if isinstance(data, dict) and data.get("schema") == "orchestra.deployment.v1" else None
+        if not isinstance(data, dict) or data.get("schema") != "orchestra.deployment.v1":
+            return None
+        runtime = data.get("runtime")
+        if not isinstance(runtime, dict):
+            return None
+        if "active_inference_requests" not in runtime:
+            # 首次从旧版升级时 /admin/deployment 只统计原生会话；读旧版实际在途列表。
+            try:
+                url = f"http://127.0.0.1:{state['port']}/admin/health"
+                with build_opener(ProxyHandler({})).open(url, timeout=2) as response:
+                    calls = json.load(response)["stats"]["active"]
+                count = len(calls) if isinstance(calls, list) else None
+            except (OSError, ValueError, KeyError, TypeError):
+                count = None
+            runtime["active_inference_requests"] = count
+            if runtime.get("restart_safe") is True:
+                runtime["restart_safe"] = None if count is None else count == 0
+        return data
     except (OSError, ValueError, URLError):
         return None
 
 
 def ensure_restart_safe(home):
     observed = runtime_snapshot(home)
-    if observed and observed.get("runtime", {}).get("restart_safe") is False:
-        raise RuntimeError("仍有活动原生会话；重启会中断工具续接。等待会话结束后再部署，不自动重放任务")
+    runtime = observed.get("runtime") if observed else None
+    if not isinstance(runtime, dict) or not isinstance(runtime.get("restart_safe"), bool):
+        raise RuntimeError("重启安全状态未知；先检查 orchestra doctor 和服务日志，已停止的实例请用 orchestra on")
+    if not runtime["restart_safe"]:
+        raise RuntimeError("仍有活动原生会话或在途推理请求；等待结束后再部署，不自动重放任务")
+    if any(type(runtime.get(k)) is not int or runtime[k] != 0
+           for k in ("active_native_sessions", "active_inference_requests")):
+        raise RuntimeError("无法确认实例空闲；请检查 orchestra doctor 的会话和在途请求计数")
 
 
-def describe(home, *, cfg=None, active_native_sessions=None, runtime_version=None):
+def describe(home, *, cfg=None, active_native_sessions=None, active_inference_requests=None, runtime_version=None):
     """可由 CLI 或本实例 API 消费；不暴露设置内容、密钥或候选正文。"""
     warnings = []
     try:
@@ -67,8 +90,12 @@ def describe(home, *, cfg=None, active_native_sessions=None, runtime_version=Non
         warnings.append("安装包与运行进程版本不同；部署时需重载服务代码，先确认没有在途原生任务")
     if active_native_sessions:
         warnings.append("存在活动原生会话；不要重启服务，以免中断工具续接")
-    if active_native_sessions is None:
-        warnings.append("活动原生会话状态未知；未证明可以安全重启")
+    if active_inference_requests:
+        warnings.append("存在在途推理请求；等待响应结束后再重启")
+    busy = active_native_sessions or active_inference_requests
+    known = active_native_sessions is not None and active_inference_requests is not None
+    if not known:
+        warnings.append("会话或请求状态未知；未证明可以安全重启")
     if not state:
         observed["status"] = "unmanaged"
     command = "orchestra deploy --home " + shlex.quote(str(home))
@@ -79,7 +106,8 @@ def describe(home, *, cfg=None, active_native_sessions=None, runtime_version=Non
                          "running_version": runtime_version},
             "configuration": configuration, "client": client,
             "runtime": {"generation_verified": False, "active_native_sessions": active_native_sessions,
-                        "restart_safe": active_native_sessions == 0 if active_native_sessions is not None else None},
+                        "active_inference_requests": active_inference_requests,
+                        "restart_safe": False if busy else (True if known else None)},
             "commands": {"deploy_local": command + " --mode local",
                          "deploy_manual": command + " --mode manual",
                          "deploy_service_only": command + " --mode service-only",

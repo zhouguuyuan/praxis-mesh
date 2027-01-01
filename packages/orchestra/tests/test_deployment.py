@@ -128,6 +128,40 @@ def test_active_native_session_prevents_restart_before_systemctl(instance, monke
     assert calls == []
 
 
+@pytest.mark.parametrize("snapshot", [None, {}, {"runtime": {"restart_safe": None}},
+                                     {"runtime": {"restart_safe": "true"}}])
+def test_unknown_safety_blocks_restart_and_publish(instance, monkeypatch, snapshot):
+    home, state = instance
+    live = Path(state["config"])
+    original = live.read_bytes()
+    live.with_name("providers.candidate.yaml").write_bytes(original + b"# changed\n")
+    monkeypatch.setattr(deployment, "runtime_snapshot", lambda _: snapshot)
+    monkeypatch.setattr(service, "_systemctl", lambda *args: pytest.fail(str(args)))
+    monkeypatch.setattr("orchestra.model_management._validate_candidate_with_loader", lambda _: None)
+    for action in (service.restart, service.publish):
+        with pytest.raises(RuntimeError, match="状态未知"):
+            action(home)
+        assert live.read_bytes() == original
+
+
+def test_legacy_restart_checks_active_http_calls(instance, monkeypatch):
+    import io
+    home, _ = instance
+    active = [{"phase": "streaming"}]
+    def health(url, timeout):
+        if url.endswith("/admin/deployment"):
+            return io.BytesIO(json.dumps({"schema": "orchestra.deployment.v1", "runtime": {
+                "restart_safe": True, "active_native_sessions": 0}}).encode())
+        assert url.endswith("/admin/health")
+        return io.BytesIO(json.dumps({"stats": {"active": active}}).encode())
+    monkeypatch.setattr(deployment, "build_opener", lambda *_: SimpleNamespace(open=health))
+    with pytest.raises(RuntimeError, match="在途"):
+        deployment.ensure_restart_safe(home)
+    active.clear()
+    deployment.ensure_restart_safe(home)
+    assert deployment.runtime_snapshot(home)["runtime"]["active_inference_requests"] == 0
+
+
 def test_deploy_keeps_ready_service_without_unnecessary_restart(instance, monkeypatch):
     home, _ = instance
     calls = []
@@ -169,6 +203,39 @@ def test_first_setup_has_legal_target_pool_bridge_producer_path(instance):
     assert view["diff"]["native_claude_bridge"] == {"before": False, "after": True}
     assert Path(state["config"]).read_text().endswith("model_aliases: {}\n")
     assert not (home / "backups").exists()
+
+
+def test_restart_unsafe_until_http_stream_closes(instance, monkeypatch):
+    home, state = instance
+    app = create_app(GatewayConfig(source_path=state["config"]), home / "test.sqlite3")
+    gw = app.state.gateway
+    async def run():
+        started, finish = asyncio.Event(), asyncio.Event()
+        async def chunks():
+            yield b"data: first\n\n"
+            started.set()
+            await finish.wait()
+            yield b"data: last\n\n"
+        async def handle(*args, **kwargs):
+            from orchestra.engine import EngineResult
+            return EngineResult(status=200, stream=chunks())
+        monkeypatch.setattr(gw, "handle", handle)
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 123))
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+            task = asyncio.create_task(client.post("/v1/messages", json={"stream": True}))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                runtime = (await client.get("/admin/deployment")).json()["runtime"]
+                assert runtime["active_native_sessions"] == 0
+                assert runtime["active_inference_requests"] == 1
+                assert runtime["restart_safe"] is False
+            finally:
+                finish.set()
+                response = await task
+                await gw.aclose()
+            assert b"last" in response.content
+            assert (await client.get("/admin/deployment")).json()["runtime"]["restart_safe"] is True
+    asyncio.run(run())
 
 
 def test_api_diagnostic_is_read_only_loopback_and_redacted(instance):
