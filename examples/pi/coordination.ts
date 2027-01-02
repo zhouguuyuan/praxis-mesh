@@ -158,6 +158,7 @@ export default function coordination(pi: ExtensionAPI) {
   function loseLease(ctx: ExtensionContext) {
     if (lost) return;
     lost = true;
+    pi.events?.emit('workplace:unsafe', undefined);
     warning = "协调租约已丢失；停止写入，下一轮重新核对文件和交接。";
     if (ctx.hasUI) ctx.ui.notify(warning, "warning");
   }
@@ -239,7 +240,10 @@ export default function coordination(pi: ExtensionAPI) {
       } else notifyPending(ctx);
     }
     timer = setInterval(() => {
-      if (!closed && !heartbeat) heartbeat = tick().catch(() => { warning = unavailable; }).finally(() => { heartbeat = undefined; });
+      if (!closed && !heartbeat) heartbeat = tick().catch(() => {
+        warning = unavailable;
+        if (holding) pi.events?.emit('workplace:unsafe', undefined);
+      }).finally(() => { heartbeat = undefined; });
     }, 30_000);
     timer.unref();
     try { await sync(ctx); } catch { warning = unavailable; }
@@ -354,6 +358,8 @@ export default function coordination(pi: ExtensionAPI) {
       }
       if (result.operation?.reason === "claim_capacity") return { block: true, reason: "认领容量不足。" + handoffHint };
       if (result.status !== "claimed" || lost) return { block: true, reason: warning || unavailable };
+      if (toolName === 'orchestra_sub' && input.background === true)
+        pi.events?.emit('workplace:claimed-sub', toolCallId);
       const ticket = result.operation?.ticket;
       if (ticket) tickets.set(toolCallId, ticket);
       if (editing) {
@@ -393,7 +399,7 @@ export default function coordination(pi: ExtensionAPI) {
     try {
       const r = await sync(ctx, { action: "end", ticket });
       if (r.status !== "ended") loseLease(ctx);
-    } catch { lost = true; warning = unavailable; }
+    } catch { loseLease(ctx); warning = unavailable; }
   });
 
   pi.on("context_with_system", async (event, ctx) => {
@@ -474,6 +480,11 @@ export default function coordination(pi: ExtensionAPI) {
   });
 
   async function finish(_: unknown, ctx: ExtensionContext) {
+    // A child can outlive the initiating tool. Keep heartbeats on during drain,
+    // independent of extension registration order, even on abort/shutdown.
+    const holds: Promise<void>[] = [];
+    pi.events?.emit('workplace:drain', (p: Promise<void>) => holds.push(p));
+    await Promise.all(holds);
     busy = false;
     await heartbeat;
     await tail;
@@ -501,10 +512,10 @@ export default function coordination(pi: ExtensionAPI) {
   }
   pi.on("agent_settled", finish);
   pi.on("session_shutdown", async (event, ctx) => {
+    await finish(event, ctx);
     closed = true;
     clearInterval(timer);
     if (ctx.hasUI) ctx.ui.setStatus(mailState, undefined);
-    await finish(event, ctx);
     try { await exchange(ctx.cwd, "leave", { session }); }
     catch { if (ctx.hasUI) ctx.ui.notify("下线未确认，将自然过期。", "warning"); }
   });
