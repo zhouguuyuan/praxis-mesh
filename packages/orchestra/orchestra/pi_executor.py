@@ -10,6 +10,7 @@ from collections import Counter
 
 from .sub_executor import NativeAgentExecutor, SubResult, SubTask, _failure
 from .targets import ExecutionTarget
+from .pi_read_metrics import Activity
 
 PROVIDER = "orchestra"
 # Pi 默认把 AGENTS.md 中的宿主身份注入子进程；这里明确叶子身份，扩展在 worker 模式也不注册派工工具。
@@ -70,13 +71,16 @@ def parse_pi_events(stdout: bytes, diagnostic: str, returncode: int, descendants
                     channel: str, started: float) -> tuple[dict, int, str]:
     """成功须同时满足：退出 0、无残留进程、agent_end 最后一条 assistant stopReason=stop、
     provider 为 orchestra、文本非空。退出码 0 本身不证明成功（Pi 只对 error/aborted 返回 1）。"""
+    elapsed = time.monotonic() - started
     base = {"channel": channel, "native_cli": "pi", "native_protocol": "pi-json",
+            "native_started_ms": round((time.time() - elapsed) * 1000),
             "execution_method": "headless_cli", "native_exit_code": returncode, "exit_code": returncode,
             "served_model": None, "selected_account": None, "descendants_at_exit": descendants_at_exit,
-            "duration_seconds": round(time.monotonic() - started, 4)}
+            "duration_seconds": round(elapsed, 4)}
     session_id, end, tool_errors = None, None, 0
     pending: set[str] = set()
     completed: Counter = Counter()
+    activity = Activity()
     incomplete = False
     try:
         # Pi 仅用 LF 分隔事件；splitlines() 会切开 JSON 字符串内的合法 Unicode 字符。
@@ -93,6 +97,7 @@ def parse_pi_events(stdout: bytes, diagnostic: str, returncode: int, descendants
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
+        activity.observe(event)
         if kind == "session":
             try:
                 session_id = _string(event.get("id"))
@@ -130,6 +135,7 @@ def parse_pi_events(stdout: bytes, diagnostic: str, returncode: int, descendants
         message = _REMAINED if descendants_at_exit else "Pi 事件不完整或终态格式无效；执行状态未知"
         return {**base, "status": "error", "session_id": session_id, "tool_errors": tool_errors,
                 "error": {"code": code, "message": message}}, 1, diagnostic
+    base['activity'] = activity.summary()
     stop = last.get("stopReason")
     valid = (returncode == 0 and not descendants_at_exit and stop == "stop"
              and last.get("provider") == PROVIDER and bool(response))
