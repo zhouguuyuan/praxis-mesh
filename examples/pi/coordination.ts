@@ -348,8 +348,13 @@ export default function coordination(pi: ExtensionAPI) {
     }
     let paths;
     if (toolName === "write" || toolName === "edit") paths = [input.path];
-    else if (toolName === "orchestra_sub" && input.mode === "implement") paths = input.files;
-    else return;
+    else if (toolName === "orchestra_sub") {
+      // Claim the whole batch before any child can start, including later writers.
+      const tasks = Array.isArray(input.tasks) ? [input, ...input.tasks] : [input];
+      const writers = tasks.filter(t => t?.mode === "implement");
+      if (!writers.length) return;
+      paths = writers.flatMap(t => Array.isArray(t.files) && t.files.length ? t.files : [null]);
+    } else return;
     if (!Array.isArray(paths) || !paths.length || paths.some(p => typeof p !== "string" || /^[@~]/.test(p))) {
       return { block: true, reason: "需要具体工作区路径，不接受 @ 或 ~ 缩写" };
     }

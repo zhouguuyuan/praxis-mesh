@@ -14,7 +14,8 @@ from praxismesh.sdk import Platform
 
 
 @pytest.mark.skipif(not shutil.which("pi"), reason="需要安装 Pi coding agent")
-def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
+@pytest.mark.parametrize('batch', [False, True])
+def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path, batch):
     project = tmp_path / "project"
     project.mkdir()
     (project / '.git').mkdir()  # Isolate root discovery even with a repo-local TMPDIR.
@@ -86,7 +87,11 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('workspace_coordination', {'topic': 'order-sync-client'})]
                     calls.extend(('write', {'path': path, 'content': f'fixture-{path}\n'})
                                  for path in ('busy.txt', 'free.txt'))
-                    calls.append(('orchestra_sub', {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
+                    calls.append(('orchestra_sub', {'tasks': [
+                        {'mode': 'inspect', 'files': []},
+                        {'mode': 'implement', 'files': ['extra.txt']},
+                        {'mode': 'implement', 'files': ['busy.txt']},
+                    ]} if batch else {'mode': 'implement', 'files': ['busy.txt', 'extra.txt']}))
                     calls.append(('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'unread'}]}))
                     calls.extend(('read', {'path': p}) for p in ('guide.md', 'api.txt'))
                     calls.append(('workspace_coordination', {'paths': ['future'], 'note': 'first\nstep'}))
@@ -223,9 +228,10 @@ import { Type } from 'typebox';
 import { writeFileSync } from 'node:fs';
 
 export default function fixtureProvider(pi: ExtensionAPI) {
+  const item = Type.Object({mode: Type.String(), files: Type.Array(Type.String())});
   pi.registerTool({
     name: 'orchestra_sub', label: 'fixture', description: 'fixture only',
-    parameters: Type.Object({mode: Type.String(), files: Type.Array(Type.String())}),
+    parameters: Type.Object({tasks: Type.Optional(Type.Array(item)), ...Type.Partial(item).properties}),
     async execute() {
       writeFileSync('unexpected-dispatch', 'called');
       return {content: [{type: 'text', text: 'unexpected'}], details: {}};
@@ -431,7 +437,7 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
         assert f'"{field}":' in replies['tool-6-2'] and f'"{field}":' not in replies['tool-7-1']
     assert 'sampled_at' in replies['tool-7-1'] and 'online' in replies['tool-7-1']
     assert len(replies['tool-7-1']) * 2 < len(replies['tool-6-2'])
-    assert "conflict" in json.dumps(requests[1])
+    assert 'conflict' in replies['tool-1-3'] and 'busy.txt' in replies['tool-1-3']
     assert not (project / 'unexpected-dispatch').exists()
     assert not (project / "busy.txt").exists()
     assert (project / "free.txt").read_text(encoding="utf-8") == "fixture-free.txt\n"
