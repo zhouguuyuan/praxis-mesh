@@ -260,8 +260,8 @@ export default function coordination(pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "workspace_coordination", label: "Workspace coordination",
-    description: "自动收信续租，无需轮询。默认回执和相关事件；无参简报，单传 view=full 查目录、交接、反馈和资源（非准入）。仅对当前 pending 中的直信单传 review，不代替回复；交接通知无需 review。observe 关注不占用，shared 共享，默认 exclusive。to(peer ID)+text 发信，wake 仅请求唤醒。禁止私密内容。",
-    promptGuidelines: ["用 workspace_coordination 先按工单或文件组认领，paths 只列具体文件，不传目录；新项目先只传 topic。note 留进度。冲突不绕行，联系 peer。共享文件先 read 再 edit，整文件 write 和派工要求独占。awaiting_ack 仅表示直信尚未确认，不重复催发。", handoffHint],
+    description: "自动收信续租，无需轮询。默认回执和相关事件；无参简报，单传 view=full 查目录、交接、反馈和资源（非准入）。仅对当前 pending 中的直信单传 review，不代替回复；交接通知无需 review。observe 仅配 topic 或 paths 关注，不占用、不发进度。shared 共享，默认 exclusive。to(peer ID)+text 发信，wake 仅请求唤醒。禁止私密内容。",
+    promptGuidelines: ["用 workspace_coordination 先按工单或文件组认领，paths 只列具体文件，不传目录；新项目先只传 topic。认领或续租时用 note 留进度，observe 不带 note。冲突不绕行，联系 peer。共享文件先 read 再 edit，整文件 write 和派工要求独占。awaiting_ack 仅表示直信尚未确认，不重复催发。", handoffHint],
     parameters: Type.Object({
       view: Type.Optional(StringEnum(["full"] as const)),
       review: Type.Optional(Type.Object({
@@ -279,7 +279,7 @@ export default function coordination(pi: ExtensionAPI) {
     async execute(_id, params, _signal, _update, ctx) {
       let result;
       const { mode, paths, topic, to, text, wake, review } = params;
-      const note = params.note?.replace(/[\r\n\t]+/g, " ").trim();
+      const note = mode === "observe" ? undefined : params.note?.replace(/[\r\n\t]+/g, " ").trim();
       if (params.view) {
         if (Object.keys(params).length !== 1) throw new Error("单传 view=full 查询完整快照。");
         result = await sync(ctx, undefined, undefined, true);
@@ -298,7 +298,6 @@ export default function coordination(pi: ExtensionAPI) {
         if (!paths?.length || topic) throw new Error("交接需要明确列出已停止写入的 paths，不交接主题。");
         result = await claim(ctx, { paths, note }, "yield");
       } else if (mode === "observe") {
-        if (note !== undefined) throw new Error("观察不发布进度");
         interest = topic || "";
         following = paths || [];
         result = await sync(ctx);

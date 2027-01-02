@@ -159,7 +159,10 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path, 
                 else:
                     calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]}),
                              ('workspace_coordination', {}),
-                             ('workspace_coordination', {'mode': 'observe', 'paths': ['future/child']})]
+                             ('workspace_coordination', {'mode': 'observe', 'paths': ['future/child']}),
+                             ('workspace_coordination', {
+                                 'mode': 'observe', 'topic': 'order-sync-server',
+                                 'note': 'ignored observation note'})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -438,14 +441,20 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     assert '"online":' not in str(requests[0]['messages'])
     assert 'fixture-busy' in str(initial)  # surfaced on related topic, not broadcast
     assert '单传 view=full' in str(requests[6]['messages'][-1])
-    replies = {b['tool_use_id']: str(b) for m in requests[-1]['messages'] for b in m['content']
-               if isinstance(b, dict) and 'tool_use_id' in b}
+    blocks = {b['tool_use_id']: b for m in requests[-1]['messages'] for b in m['content']
+              if isinstance(b, dict) and 'tool_use_id' in b}
+    replies = {key: str(block) for key, block in blocks.items()}
     for field in ('peers', 'active', 'recent', 'feedback', 'resources'):
         assert f'"{field}":' in replies['tool-6-2'] and f'"{field}":' not in replies['tool-7-1']
     assert 'sampled_at' in replies['tool-7-1'] and 'online' in replies['tool-7-1']
     assert len(replies['tool-7-1']) * 2 < len(replies['tool-6-2'])
     assert '"status":"ok"' in replies['tool-7-2']
     assert all(f'"{k}":' not in replies['tool-7-2'] for k in ('online', 'observation', 'active_count'))
+    # The exact subscription replaces the related-topic match without changing the handoff note below.
+    observed = replies['tool-7-3']
+    assert not blocks['tool-7-3'].get('is_error') and '"status":"ok"' in observed
+    assert '"reason":"topic"' in observed and 'fixture-busy' in observed
+    assert 'ignored observation note' not in observed
     assert 'conflict' in replies['tool-1-3'] and 'busy.txt' in replies['tool-1-3']
     assert not (project / 'unexpected-dispatch').exists()
     assert not (project / "busy.txt").exists()
