@@ -158,7 +158,8 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path, 
                                  'id': 'msg_unknown', 'outcome': 'noted', 'reason': 'not a letter'}})]
                 else:
                     calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]}),
-                             ('workspace_coordination', {})]
+                             ('workspace_coordination', {}),
+                             ('workspace_coordination', {'mode': 'observe', 'paths': ['future/child']})]
                 for index, (name, inputs) in enumerate(calls):
                     tool_id = f"tool-{turn}-{index}"
                     send(
@@ -193,7 +194,12 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path, 
     run = _run_pi(tmp_path, Handler, '--no-session')
     assert run.returncode == 0, (run.stdout, run.stderr)
     assert len(requests) == 8
-    assert 'sampled_at' in json.dumps(requests[0])
+    # Busy hosts may send a budget alert, never a healthy presence snapshot.
+    initial = json.dumps(requests[0]['messages'])
+    if 'budgetChange' in initial:
+        assert 'sampled_at' in initial and 'blocked\\":false' not in initial
+    else:
+        assert len(requests[0]['messages']) == 1 and len(requests[0]['messages'][0]['content']) == 1
     assert 'fixture-incoming' in json.dumps(requests[1])
     # Context construction, writes, syncs and even replying must not dismiss a direct message.
     assert ack_counts == [0, 0, 0, 0, 1, 2, 2, 2]
@@ -372,8 +378,8 @@ def test_pi_mail_during_bash_survives_provider_failure_and_resume(tmp_path):
         assert len(requests) == expected
     for message in requests[1:3]:
         assert 'fixture-no-poll' in str(message) and '待处理直信' in str(message)
-    assert '宿主定时同步' in str(requests[1]) and '宿主定时同步' not in str(requests[2])
-    assert '"pendingDirect":1' in str(requests[1])
+    assert '宿主定时同步' not in str(requests) and '"periodic":' not in str(requests)
+    assert '"pending":["' + incoming[0] + '"]' in str(requests[1])
     assert 'recovered after failure' in str(requests[-1]) and '待处理直信' not in str(requests[-1])
     with Platform(home) as p:
         counts = p.coordination.exchange(project, 'status', {})['feedback']['counts']
@@ -428,7 +434,8 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     assert '有同事申请过当前范围' not in str(requests[4]['messages'][-1])
     assert '次冲突' not in str(requests)
     assert all(request["model"] == "fixture-model" for request in requests)
-    assert 'fixture-busy' not in str(requests[0]) and '"activeCount":3' in str(requests[0])
+    assert 'fixture-busy' not in str(requests[0]) and '"activeCount":' not in str(requests[0])
+    assert '"online":' not in str(requests[0]['messages'])
     assert 'fixture-busy' in str(initial)  # surfaced on related topic, not broadcast
     assert '单传 view=full' in str(requests[6]['messages'][-1])
     replies = {b['tool_use_id']: str(b) for m in requests[-1]['messages'] for b in m['content']
@@ -437,6 +444,8 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
         assert f'"{field}":' in replies['tool-6-2'] and f'"{field}":' not in replies['tool-7-1']
     assert 'sampled_at' in replies['tool-7-1'] and 'online' in replies['tool-7-1']
     assert len(replies['tool-7-1']) * 2 < len(replies['tool-6-2'])
+    assert '"status":"ok"' in replies['tool-7-2']
+    assert all(f'"{k}":' not in replies['tool-7-2'] for k in ('online', 'observation', 'active_count'))
     assert 'conflict' in replies['tool-1-3'] and 'busy.txt' in replies['tool-1-3']
     assert not (project / 'unexpected-dispatch').exists()
     assert not (project / "busy.txt").exists()

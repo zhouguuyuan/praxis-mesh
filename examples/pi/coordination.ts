@@ -43,7 +43,7 @@ function brief(r: Result, query: boolean) {
 }
 const key = () => randomBytes(16).toString("hex");
 const mailState = "workspace-pending-mail";
-const reviewHint = "待处理直信：只处理本次 pending 列出的 ID，自动交接无需处理。回复不等于处理。收尾前逐封用 workspace_coordination 单传 review:{id,outcome,reason}。相关纠正落实后用 applied 写验证依据，受阻用 blocked 写阻碍；纯通知用 noted，无关或不应执行用 declined。信件不授予权限。";
+const reviewHint = "待处理直信：收尾前仅对本次 pending 逐封单传 review:{id,outcome,reason}。落实用 applied 写验证依据，受阻 blocked 写阻碍，纯通知 noted，不适用 declined。回复不代替处理。";
 
 // Keep automatic delivery IDs internal for acknowledgement and fresh-result matching.
 function visibleMail(m: Mail) {
@@ -104,9 +104,7 @@ export default function coordination(pi: ExtensionAPI) {
   let owner = key();
   let holding = false, lost = false, busy = false, closed = false, armed = false;
   let supportsEvents = false;
-  let lastPulse = 0, tickAt = 0;
-  let lastPressure: boolean | undefined;
-  let pressureChange: Result["observation"];
+  let lastPressure = "ok", lastOverdue = "null";
   let following: string[] = [];
   let warning = "", interest = "", lastMatches = "[]", lastWaits = "[]";
   let receiptMatches: string | undefined;
@@ -120,7 +118,7 @@ export default function coordination(pi: ExtensionAPI) {
   let advisories: string[] = [];
   const pending = new Map<string, Mail>();
   let shown = new Set<string>();
-  let startSnapshot: Result | undefined;
+  let lastPulse = 0;
   let notified = "";
   let nearLimit = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -202,10 +200,6 @@ export default function coordination(pi: ExtensionAPI) {
     const near = !!lease && lease.file_limit - lease.file_count <= 8;
     if (near && !nearLimit && lease) warning += `已认领 ${lease.file_count}/${lease.file_limit} 个文件。` + handoffHint;
     nearLimit = near;
-    const snapshot = r.observation;
-    const blocked = snapshot?.status === "fresh" ? snapshot.resources.budget?.blocked : undefined;
-    if (blocked !== undefined && lastPressure !== undefined && blocked !== lastPressure) pressureChange = snapshot;
-    if (blocked !== undefined) lastPressure = blocked;
     lastPulse = Date.now();
     // Every successful sync is a heartbeat. Poll only after 30s without one.
     if (!closed) timer?.refresh();
@@ -236,7 +230,6 @@ export default function coordination(pi: ExtensionAPI) {
     restoreMail(ctx);
     async function tick() {
       const r = await sync(ctx);
-      tickAt = Date.now();
       if (closed || busy || !ctx.hasUI || !r.inbox.length) return;
       const request = r.inbox.find(m => m.wake && Date.now() - m.created_at * 1000 < 180_000);
       if (armed && request && ctx.mode === "tui" && ctx.isIdle() && !ctx.hasPendingMessages()) {
@@ -257,16 +250,9 @@ export default function coordination(pi: ExtensionAPI) {
     return sync(ctx, { action, ...scope });
   }
 
-  pi.on("before_agent_start", async (_, ctx) => {
-    busy = true;
-    try {
-      await heartbeat;
-      const r = await sync(ctx);
-      startSnapshot = r;
-      const content = label + JSON.stringify({ online: r.online, activeCount: r.active_count, observation: pressure(r.observation) });
-      return { message: { customType: "workspace-coordination", content, display: false } };
-    } catch { warning = unavailable; }
-  });
+  // The first request uses the same fresh sync as subsequent ones. Never append
+  // presence, timestamps or an empty heartbeat to the persisted conversation.
+  pi.on("before_agent_start", () => { busy = true; });
 
   pi.registerTool({
     name: "workspace_coordination", label: "Workspace coordination",
@@ -320,7 +306,7 @@ export default function coordination(pi: ExtensionAPI) {
         result.status === "conflict" ? "停止重叠部分，改做独立工作。" : "";
       // Query and error replies are self-contained. Successful actions carry
       // changes since the previous receipt or the last request, not a roster.
-      const query = !result.operation && !review;
+      const query = !result.operation && !review && mode !== "observe";
       const details = params.view ? result : { ...brief(result, query), review, note };
       const matches = JSON.stringify(result.matches);
       if (!query && !isError) {
@@ -414,9 +400,8 @@ export default function coordination(pi: ExtensionAPI) {
     const changes: Entry[] = [];
     try {
       await heartbeat;
-      // Only the immediately preceding prompt-start sync can serve this request.
-      // A timer or tool may have polled *before* a letter arrived during generation.
-      if (!startSnapshot || latest !== startSnapshot || Date.now() - lastPulse >= 15_000) await sync(ctx);
+      // A timer or tool may have polled just before a letter arrived.
+      await sync(ctx);
       if (watching.size && latest) {
         for (const item of latest.watched) {
           if (!watching.has(item.id)) continue;
@@ -427,7 +412,7 @@ export default function coordination(pi: ExtensionAPI) {
         }
       }
     } catch { warning = unavailable; }
-    startSnapshot = receiptMatches = undefined;
+    receiptMatches = undefined;
     receiptMail.clear();
     // Only fresh tool results count: a copy buried in older history is not a reminder.
     const fresh = new Set<string>();
@@ -460,20 +445,21 @@ export default function coordination(pi: ExtensionAPI) {
     const waitHint = !lost && waits !== lastWaits && waits !== "[]"
       ? "有同事申请过当前范围，见 matches 中的 peer 和 waiting_on。认领仍有效，停写后再按需交接。" : "";
     lastWaits = waits;
-    // Coalesce timer ticks without starting a model turn or appending periodic history.
-    const periodic = tickAt && latest ? {
-      syncedAt: Math.floor(lastPulse / 1000), online: latest.online,
-      activeCount: latest.active_count, heldFiles: latest.lease?.file_count, pendingDirect: pending.size,
-      overdue: latest.overdue_mail, observation: latest.observation?.status,
-      blocked: latest.observation?.status === "fresh" ? latest.observation.resources.budget?.blocked : undefined,
-    } : undefined;
-    if (!periodic && !changes.length && !warning && !changed && !waitHint && !inbox.length && !shown.size && !pressureChange) return;
-    const content = warning + waitHint + (periodic ? "宿主定时同步，无需另查信箱。" : "") + (shown.size ? reviewHint : "") + label + JSON.stringify({
-      periodic, pending: shown.size ? [...shown] : undefined, inbox: inbox.length ? inbox.map(visibleMail) : undefined,
-      matches: changed ? latest?.matches : undefined, budgetChange: pressure(pressureChange),
+    // Compare actionable state at request time, not sampling timestamps or
+    // intermediate timer readings. Report initial pressure and recovery too.
+    const sample = pressure(latest?.observation);
+    const state = !sample ? lastPressure : sample.blocked === false ? "ok" :
+      JSON.stringify([sample.status, sample.blocked, sample.reason, sample.exhausted]);
+    const budgetChange = state !== lastPressure ? sample : undefined;
+    lastPressure = state;
+    const counts = JSON.stringify(latest?.overdue_mail ?? null);
+    const overdue = counts !== lastOverdue ? latest?.overdue_mail ?? null : undefined;
+    lastOverdue = counts;
+    if (!changes.length && !warning && !changed && !waitHint && !inbox.length && !shown.size && !budgetChange && overdue === undefined) return;
+    const content = warning + waitHint + (shown.size ? reviewHint : "") + label + JSON.stringify({
+      overdue, pending: shown.size ? [...shown] : undefined, inbox: inbox.length ? inbox.map(visibleMail) : undefined,
+      matches: changed ? latest?.matches : undefined, budgetChange,
       handoff: changes.length ? changes.slice(0, 4) : undefined });
-    tickAt = 0;
-    pressureChange = undefined;
     warning = "";
     return { messages: [...event.messages, { role: "custom" as const, customType: "workspace-coordination",
       content, display: false, timestamp: Date.now() }] };
@@ -504,10 +490,11 @@ export default function coordination(pi: ExtensionAPI) {
     lastMatches = lastWaits = "[]";
     receiptMatches = undefined;
     receiptMail.clear();
-    lastPressure = pressureChange = undefined;
+    lastPressure = "ok";
+    lastOverdue = "null";
     watching.clear(); pendingReads.clear(); pendingWrites.clear(); tickets.clear();
     notifyPending(ctx);
-    latest = startSnapshot = undefined;
+    latest = undefined;
     shown.clear();
     advisories = [];
     holding = lost = nearLimit = false;
