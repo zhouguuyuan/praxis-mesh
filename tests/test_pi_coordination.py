@@ -137,6 +137,8 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('workspace_coordination', {'review': {
                                  'id': incoming[0], 'outcome': 'applied', 'reason': 'stale id'}}),
                              ('workspace_coordination', {'review': {
+                                 'id': incoming[0], 'outcome': 'noted', 'reason': 'same stale id'}}),
+                             ('workspace_coordination', {'review': {
                                  'id': incoming[1], 'outcome': 'applied', 'reason': 'guide contains revised'}}),
                              ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'revised', 'newText': 'again'}]}),
                              ('read', {'path': 'future/child'})]
@@ -145,7 +147,9 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                     calls = [('edit', {'path': 'guide.md', 'edits': [{'oldText': 'again', 'newText': 'unsafe'}]}),
                              ('write', {'path': 'future/child', 'content': 'rewritten'}),
                              ('workspace_coordination', {'view': 'full'}),
-                             ('workspace_coordination', {'view': 'full', 'note': 'must not change'})]
+                             ('workspace_coordination', {'view': 'full', 'note': 'must not change'}),
+                             ('workspace_coordination', {'review': {
+                                 'id': 'msg_unknown', 'outcome': 'noted', 'reason': 'not a letter'}})]
                 else:
                     calls = [('edit', {'path': 'future/child', 'edits': [{'oldText': 'rewritten', 'newText': 'final'}]}),
                              ('workspace_coordination', {})]
@@ -197,7 +201,13 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
     assert incoming[0] not in reminders(requests[4])[0] and incoming[1] in reminders(requests[4])[0]
     assert not any(reminders(r) for r in requests[5:])
     assert str(requests[3]['messages']).count('单传 review，写明核对结果或阻碍') == 2
-    assert '不是当前待处理直信' in str(requests[5])
+    for turn, index, remaining in [(5, 0, [incoming[1]]), (5, 1, [incoming[1]]), (6, 4, [])]:
+        result, = [b for message in requests[turn]['messages'] for b in message['content']
+                   if isinstance(b, dict) and b.get('tool_use_id') == f'tool-{turn}-{index}']
+        assert not result.get('is_error') and '勿重试此 ID' in str(result)
+        assert '"status":"not_pending"' in str(result) and '"review":' not in str(result)
+        assert '"pending":' + json.dumps(remaining) in str(result)
+    assert '不是当前待处理直信' not in str(requests)
     _check_coordination(platform, project, requests, other_id, guide, peer, waiter, claim)
 
 
@@ -378,6 +388,10 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     assert not any(f'"{field}":' in str(tool_reply) for field in ('peers', 'active', 'recent', 'observation', 'feedback'))
     assert '"waiting_on":{"paths":["free.txt"],"topic":false}' in str(tool_reply)
     assert 'paths_released' in str(tool_reply) and claim['id'] in str(tool_reply)
+    # A handoff and a direct letter arrive together. Only the latter exposes a review ID.
+    assert '"sender":"workplace"' in str(tool_reply)
+    assert str(tool_reply).count('"id":"msg_') == str(tool_reply).count('"sender":"peer_') == 2
+    assert str(requests[2]).count('paths_released') == 1
     assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
     assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])
