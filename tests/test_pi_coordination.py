@@ -113,6 +113,7 @@ def test_pi_coordination_blocks_claimed_write_and_releases_free_write(tmp_path):
                         assert second['status'] == 'queued'
                         incoming.append(second['id'])
                     calls = [('workspace_coordination', {'note': 'tests pending'}),
+                             ('workspace_coordination', {'note': 'tests pending'}),
                              ('edit', {'path': 'guide.md', 'edits': [{'oldText': 'original', 'newText': 'stale'}]}),
                              ('workspace_coordination', {'paths': ['future']}),
                              ('workspace_coordination', {'paths': ['future/child']})]
@@ -392,6 +393,11 @@ def _check_coordination(platform, project, requests, other_id, guide, peer, wait
     assert '"sender":"workplace"' in str(tool_reply)
     assert str(tool_reply).count('"id":"msg_') == str(tool_reply).count('"sender":"peer_') == 2
     assert str(requests[2]).count('paths_released') == 1
+    repeated, = [block for message in requests[2]['messages'] for block in message['content']
+                 if isinstance(block, dict) and block.get('tool_use_id') == 'tool-2-1']
+    assert 'renewed' in str(repeated) and 'tests pending' in str(repeated)
+    assert '"matches":' not in str(repeated) and '"inbox":' not in str(repeated)
+    assert len(str(repeated)) * 2 < len(str(tool_reply))
     assert str(requests[2]).count('fixture-piggyback') == 1
     assert 'fixture-final-api' not in str(requests[2])
     assert 'fixture-final-api' in str(requests[3]) and 'exclusive_read' in str(requests[3])

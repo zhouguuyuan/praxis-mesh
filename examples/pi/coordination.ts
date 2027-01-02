@@ -109,6 +109,8 @@ export default function coordination(pi: ExtensionAPI) {
   let pressureChange: Result["observation"];
   let following: string[] = [];
   let warning = "", interest = "", lastMatches = "[]", lastWaits = "[]";
+  let receiptMatches: string | undefined;
+  const receiptMail = new Set<string>();
   const watching = new Map<string, string>();
   const reads = new Map<string, string>();
   const pendingReads = new Map<string, [string, string]>();
@@ -316,7 +318,18 @@ export default function coordination(pi: ExtensionAPI) {
       const isError = ["conflict", "expired", "offline", "full"].includes(result.status);
       const hint = result.operation?.reason === "claim_capacity" ? handoffHint :
         result.status === "conflict" ? "停止重叠部分，改做独立工作。" : "";
-      const details = params.view ? result : { ...brief(result, !result.operation && !review), review, note };
+      // Query and error replies are self-contained. Successful actions carry
+      // changes since the previous receipt or the last request, not a roster.
+      const query = !result.operation && !review;
+      const details = params.view ? result : { ...brief(result, query), review, note };
+      const matches = JSON.stringify(result.matches);
+      if (!query && !isError) {
+        details.matches = matches === (receiptMatches ?? lastMatches) ? undefined : result.matches;
+        const unread = result.inbox.filter(m => !receiptMail.has(m.id));
+        details.inbox = unread.length ? unread : undefined;
+      }
+      receiptMatches = matches;
+      for (const m of result.inbox) receiptMail.add(m.id);
       const visible = details.inbox?.some(m => m.sender === "workplace")
         ? { ...details, inbox: details.inbox.map(visibleMail) } : details;
       return { content: [{ type: "text", text: hint + label + JSON.stringify(visible) }], details, isError };
@@ -409,7 +422,8 @@ export default function coordination(pi: ExtensionAPI) {
         }
       }
     } catch { warning = unavailable; }
-    startSnapshot = undefined;
+    startSnapshot = receiptMatches = undefined;
+    receiptMail.clear();
     // Only fresh tool results count: a copy buried in older history is not a reminder.
     const fresh = new Set<string>();
     let shownMatches: string | undefined;
@@ -483,6 +497,8 @@ export default function coordination(pi: ExtensionAPI) {
     owner = key();
     warning = "";
     lastMatches = lastWaits = "[]";
+    receiptMatches = undefined;
+    receiptMail.clear();
     lastPressure = pressureChange = undefined;
     watching.clear(); pendingReads.clear(); pendingWrites.clear(); tickets.clear();
     notifyPending(ctx);

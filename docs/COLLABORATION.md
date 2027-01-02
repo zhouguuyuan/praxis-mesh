@@ -124,7 +124,7 @@ repo=/absolute/path/to/PraxisMesh
 PRAXISMESH_BIN="$repo/scripts/praxismesh" pi -e "$repo/examples/pi/coordination.ts"
 ```
 
-- `workspace_coordination` 默认只展示动作回执、租约计数、相关匹配、来信及超时回执，冲突和容量错误保留原详情。无参或 `mode:observe` 还显示自己的地址、在线及活跃数、资源简报。只有需要完整同事目录、最近交接、反馈或资源详情时单传 `{"view":"full"}`，不与动作混用。内置写入检查、共享窗口和交接也走 `sync`。旧 CLI 未声明 `events` 时仍在 Pi 端精简。已开窗口等空闲后 `/reload`，不重写旧历史；回退先恢复旧扩展并重载，再恢复旧 CLI。
+- `workspace_coordination` 默认只展示动作回执、租约计数、相关匹配、来信及超时回执，冲突和容量错误保留原详情。成功动作仅附带变化的匹配（`matches:[]` 表示清空），同批回执不复述同一封信。无参或 `mode:observe` 仍返回当前匹配和信件，另显示自己的地址、在线及活跃数、资源简报。只有需要完整同事目录、最近交接、反馈或资源详情时单传 `{"view":"full"}`，不与动作混用。内置写入检查、共享窗口和交接也走 `sync`。旧 CLI 未声明 `events` 时仍在 Pi 端精简。已开窗口等空闲后 `/reload`，不重写旧历史；回退先恢复旧扩展并重载，再恢复旧 CLI。
 - Pi 主会话进程运行时，启动即加入，每次成功同步都续租并重置 30 秒定时器；连续 30 秒没有成功同步时，无论忙闲都由宿主执行 `coordinate sync`，无需模型主动查信。TUI 的「协作同步」显示最近成功的本地时间或失败状态。暂停、休眠或退出的进程不会轮询；同步不能改写已经发出的模型请求。
 - 每轮开始仅注入在线和活跃认领数、带采样时间的资源简报，不把无关同事的路径和进度逐轮写进历史。后续模型请求在 [Pi `context_with_system` 钩子](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md#context_with_system) 再同步，不把工具调用或定时器的旧结果当成请求前检查。后台心跳后下一次请求附一份合并简报（时间、在线与认领数、持有文件数、待处理数、超时回执、资源状态），相关同事变化、直信和交接即时附带，不因定时器本身启动模型。同一请求中工具已展示的相同匹配和来信正文不再由钩子重复附带。只有平台自动交接提示在模型正常响应后自动确认。
 - `contentions` 是累计被拒申请数，不是并发写入次数。持有者不再因计数增加弹警告；`waiting_on` 有值时状态栏显示「有重叠申请」，等待方或范围变化时提示模型核对 `peer` 和路径或主题。租约丢失仍告警，冲突申请仍被拒。参考 [Alertmanager 的告警分组](https://prometheus.io/docs/alerting/latest/alertmanager/)，直接复用已有匹配数据，不引入新服务。
